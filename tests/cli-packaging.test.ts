@@ -32,7 +32,7 @@ describe("Standalone CLI npm packaging integrity", () => {
       fs.readFileSync(path.resolve(process.cwd(), "packages/cli/bin/leakmeter.mjs"), "utf8"),
     ).toContain(`const VERSION = "${pkg.version}";`);
     expect(pkg.license).toBe("MIT");
-    expect(pkg.bin.leakmeter).toBe("./bin/leakmeter.mjs");
+    expect(pkg.bin.leakmeter).toBe("bin/leakmeter.mjs");
     expect(pkg.files).toContain("data/");
     expect(pkg.keywords).toEqual(
       expect.arrayContaining(["claude-code", "statusline", "prompt-cache", "ttl"]),

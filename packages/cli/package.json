@@ -17,7 +17,7 @@
   },
   "homepage": "https://github.com/lolpopach/era/tree/main/packages/cli#readme",
   "bin": {
-    "leakmeter": "./bin/leakmeter.mjs"
+    "leakmeter": "bin/leakmeter.mjs"
   },
   "engines": {
     "node": ">=22.0.0"
