@@ -54,7 +54,7 @@ Leakmeter by ERA — Claude Code의 캐시 누수·서브에이전트 5분 TTL �
 
 ## 다음 할 일
 - 커스텀/중립 뷰어 도메인 확정 시 `packages/cli/src/scanner.mjs`의 `DEFAULT_WEB_VIEWER_URL` 상수 교체 검토.
-- `packages/cli`에서 `npm publish` 실행 및 Cloudflare Workers 배포 여부 결정.
+- npm `leakmeter@0.1.0` 배포 완료(2026-12-19, staged publish 웹 승인 필요했음). Cloudflare Workers 배포 여부 결정.
 - 실제 Claude Code v2.1.251+ / v2.1.260+ 구독 세션에서 `rate_limits`·`prompt_cache` 실시간 수신 및 `leakmeter fix` 실효성 검증.
 
 ## 이어받기
