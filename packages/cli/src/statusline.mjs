@@ -5,6 +5,10 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import {
+  defaultStatuslineCacheDir,
+  recordLimitObservation,
+} from "./limitLog.mjs";
+import {
   computeCacheWriteSurchargeUsd,
   resolveModelRate,
 } from "./pricing.mjs";
@@ -33,6 +37,96 @@ function parseTimestampMs(rawTs, fallbackMs = 0) {
   return fallbackMs;
 }
 
+function toFiniteNumber(val) {
+  if (val === null || val === undefined || val === "") return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+function parseRateLimitWindow(win) {
+  if (!win || typeof win !== "object" || Array.isArray(win)) return null;
+  const pctRaw = toFiniteNumber(win.used_percentage);
+  const resetsRaw = toFiniteNumber(win.resets_at);
+  if (pctRaw === null && resetsRaw === null) return null;
+  return {
+    usedPct: pctRaw === null ? null : Math.max(0, Math.min(100, pctRaw)),
+    resetsAt: resetsRaw !== null && resetsRaw > 0 ? Math.round(resetsRaw) : null,
+  };
+}
+
+function parsePromptCache(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const causesRaw =
+    raw.last_miss_cause &&
+    typeof raw.last_miss_cause === "object" &&
+    !Array.isArray(raw.last_miss_cause)
+      ? raw.last_miss_cause
+      : null;
+
+  let lastMissCause = null;
+  if (causesRaw) {
+    const causes = Array.isArray(causesRaw.causes)
+      ? causesRaw.causes.filter((c) => typeof c === "string" && c.trim().length > 0)
+      : [];
+    const sysDelta = toFiniteNumber(causesRaw.system_char_delta);
+    lastMissCause = {
+      causes,
+      toolsAdded: Array.isArray(causesRaw.tools_added)
+        ? causesRaw.tools_added.filter((t) => typeof t === "string")
+        : toFiniteNumber(causesRaw.tools_added),
+      toolsRemoved: Array.isArray(causesRaw.tools_removed)
+        ? causesRaw.tools_removed.filter((t) => typeof t === "string")
+        : toFiniteNumber(causesRaw.tools_removed),
+      systemCharDelta: sysDelta,
+    };
+  }
+
+  let missCauses = null;
+  if (raw.miss_causes && typeof raw.miss_causes === "object" && !Array.isArray(raw.miss_causes)) {
+    const mc = {};
+    for (const [k, v] of Object.entries(raw.miss_causes)) {
+      const n = toFiniteNumber(v);
+      if (n !== null && n > 0 && /^[a-z0-9_.-]{1,48}$/i.test(k)) {
+        mc[k] = Math.floor(n);
+      }
+    }
+    if (Object.keys(mc).length > 0) missCauses = mc;
+  }
+
+  const hitRatioRaw = toFiniteNumber(raw.hit_ratio);
+  const missesRaw = toFiniteNumber(raw.misses);
+  const requestsRaw = toFiniteNumber(raw.requests);
+  const expectedRebuildsRaw = toFiniteNumber(raw.expected_rebuilds);
+  const expiresAtRaw = toFiniteNumber(raw.expires_at);
+  const cacheWriteRaw = toFiniteNumber(raw.cache_write_tokens);
+  const missRecacheRaw = toFiniteNumber(raw.miss_recache_tokens);
+  const recacheIfColdRaw = toFiniteNumber(raw.recache_tokens_if_cold);
+  const lastMissAtRaw = toFiniteNumber(raw.last_miss_at);
+
+  return {
+    ...raw,
+    warm: typeof raw.warm === "boolean" ? raw.warm : null,
+    caching_observed: typeof raw.caching_observed === "boolean" ? raw.caching_observed : null,
+    ttl: raw.ttl === "5m" || raw.ttl === "1h" ? raw.ttl : null,
+    expires_at: expiresAtRaw !== null && expiresAtRaw > 0 ? expiresAtRaw : null,
+    requests: requestsRaw !== null && requestsRaw >= 0 ? Math.floor(requestsRaw) : null,
+    misses: missesRaw !== null && missesRaw >= 0 ? Math.floor(missesRaw) : null,
+    expected_rebuilds:
+      expectedRebuildsRaw !== null && expectedRebuildsRaw >= 0
+        ? Math.floor(expectedRebuildsRaw)
+        : null,
+    hit_ratio: hitRatioRaw !== null ? Math.max(0, Math.min(1, hitRatioRaw)) : null,
+    cache_write_tokens: cacheWriteRaw !== null && cacheWriteRaw >= 0 ? Math.floor(cacheWriteRaw) : null,
+    miss_recache_tokens:
+      missRecacheRaw !== null && missRecacheRaw >= 0 ? Math.floor(missRecacheRaw) : null,
+    last_miss_at: lastMissAtRaw,
+    last_miss_cause: lastMissCause,
+    miss_causes: missCauses,
+    recache_tokens_if_cold:
+      recacheIfColdRaw !== null && recacheIfColdRaw >= 0 ? Math.floor(recacheIfColdRaw) : null,
+  };
+}
+
 /**
  * Parse JSON payload passed on stdin by Claude Code statusLine (type: "command").
  * Official schema reference: https://code.claude.com/docs/en/statusline.md
@@ -56,10 +150,15 @@ export function parseStatuslineInput(rawStdin) {
         ? { id: obj.model, display_name: obj.model }
         : {};
 
-  const promptCacheObj =
-    obj.prompt_cache && typeof obj.prompt_cache === "object"
-      ? obj.prompt_cache
+  const promptCacheObj = parsePromptCache(obj.prompt_cache);
+
+  const rlObj =
+    obj.rate_limits && typeof obj.rate_limits === "object" && !Array.isArray(obj.rate_limits)
+      ? obj.rate_limits
       : null;
+  const fiveHour = rlObj ? parseRateLimitWindow(rlObj.five_hour) : null;
+  const sevenDay = rlObj ? parseRateLimitWindow(rlObj.seven_day) : null;
+  const rateLimits = fiveHour || sevenDay ? { fiveHour, sevenDay } : null;
 
   const currentUsage =
     obj.context_window &&
@@ -94,6 +193,7 @@ export function parseStatuslineInput(rawStdin) {
     costTotalUsd,
     currentUsage,
     promptCache: promptCacheObj,
+    rateLimits,
   };
 }
 
@@ -416,17 +516,26 @@ function processJsonlLine(line, fallbackModel, defaultChainKey, forceSidechain, 
 function collectSiblingSubagentFiles(transcriptPath, sessionId) {
   if (!transcriptPath) return [];
   const dir = path.dirname(transcriptPath);
-  const baseSession = sessionId || path.basename(transcriptPath, ".jsonl");
-  const subDir = path.join(dir, baseSession, "subagents");
-  if (!fs.existsSync(subDir)) return [];
-  try {
-    return fs
-      .readdirSync(subDir, { withFileTypes: true })
-      .filter((ent) => ent.isFile() && ent.name.endsWith(".jsonl"))
-      .map((ent) => path.join(subDir, ent.name));
-  } catch {
-    return [];
+  const candidates = [];
+  const fileBase = path.basename(transcriptPath, ".jsonl");
+  if (sessionId) candidates.push(sessionId);
+  if (fileBase && fileBase !== sessionId) candidates.push(fileBase);
+
+  const found = new Set();
+  for (const baseSession of candidates) {
+    const subDir = path.join(dir, baseSession, "subagents");
+    if (!fs.existsSync(subDir)) continue;
+    try {
+      for (const ent of fs.readdirSync(subDir, { withFileTypes: true })) {
+        if (ent.isFile() && ent.name.endsWith(".jsonl")) {
+          found.add(path.join(subDir, ent.name));
+        }
+      }
+    } catch {
+      // ignore unreadable subagents dir
+    }
   }
+  return Array.from(found);
 }
 
 function loadCachedState(cachePath) {
@@ -452,7 +561,7 @@ function saveCachedState(cachePath, state) {
 }
 
 /**
- * Compute remaining cache TTL from last cache write/read timestamp or stdin prompt_cache.
+ * Compute remaining cache TTL, prioritizing official stdin `prompt_cache.expires_at` over transcript fallback.
  */
 export function computeTtlState({
   lastCacheTsMs,
@@ -463,6 +572,7 @@ export function computeTtlState({
 }) {
   let expiresAtMs = 0;
   let ttlSec = activeTtlSec || 300;
+  let source = "none";
 
   if (promptCache && typeof promptCache === "object") {
     if (promptCache.ttl === "1h") ttlSec = 3600;
@@ -473,17 +583,14 @@ export function computeTtlState({
       Number.isFinite(promptCache.expires_at) &&
       promptCache.expires_at > 0
     ) {
-      const stdinExpiresMs = promptCache.expires_at * 1000;
-      const transcriptExpiresMs =
-        lastCacheTsMs > 0 ? lastCacheTsMs + ttlSec * 1000 : 0;
-      if (stdinExpiresMs >= transcriptExpiresMs) {
-        expiresAtMs = stdinExpiresMs;
-      }
+      expiresAtMs = promptCache.expires_at * 1000;
+      source = "stdin_prompt_cache";
     }
   }
 
   if (expiresAtMs === 0 && lastCacheTsMs > 0) {
     expiresAtMs = lastCacheTsMs + ttlSec * 1000;
+    source = "transcript";
   }
 
   if (expiresAtMs === 0) {
@@ -492,6 +599,7 @@ export function computeTtlState({
       ttlSec,
       remainingSec: null,
       label: "--",
+      source: "none",
     };
   }
 
@@ -502,6 +610,7 @@ export function computeTtlState({
       ttlSec,
       remainingSec: 0,
       label: lang === "en" ? "expired" : "만료",
+      source,
     };
   }
 
@@ -512,6 +621,7 @@ export function computeTtlState({
     ttlSec,
     remainingSec,
     label: `${mins}:${String(secs).padStart(2, "0")}`,
+    source,
   };
 }
 
@@ -523,11 +633,18 @@ export function analyzeTranscriptForStatusline(options = {}) {
   const nowMs = options.nowMs ?? Date.now();
   const coldTailBytes = options.coldTailBytes ?? DEFAULT_COLD_TAIL_BYTES;
   const subTailBytes = options.subTailBytes ?? DEFAULT_SUB_TAIL_BYTES;
-  const cacheDir =
-    options.cacheDir ?? path.join(os.tmpdir(), "leakmeter-statusline-cache");
+  const cacheDir = options.cacheDir ?? defaultStatuslineCacheDir();
   const lang = options.lang === "en" ? "en" : "ko";
   const transcriptPath = options.transcriptPath || null;
   const fallbackModel = options.modelId || "claude-sonnet-5-5";
+  const promptCache =
+    options.promptCache && typeof options.promptCache === "object"
+      ? parsePromptCache(options.promptCache)
+      : null;
+  const rateLimits =
+    options.rateLimits && typeof options.rateLimits === "object"
+      ? options.rateLimits
+      : null;
 
   let state = null;
   let cachePath = null;
@@ -640,17 +757,19 @@ export function analyzeTranscriptForStatusline(options = {}) {
     }
   }
 
-  let mainHitPct =
-    mainPromptTotal > 0
-      ? Math.round((mainCacheRead / mainPromptTotal) * 100)
-      : null;
+  // 1st priority: official stdin prompt_cache.hit_ratio (main conversation).
+  // Fallback: incremental transcript parsing, then context_window.current_usage.
+  let mainHitPct = null;
+  let mainHitSource = "none";
 
-  if (mainHitPct === null && options.promptCache?.hit_ratio != null) {
-    const ratio = Number(options.promptCache.hit_ratio);
-    if (Number.isFinite(ratio)) {
-      mainHitPct = Math.round(Math.max(0, Math.min(1, ratio)) * 100);
-    }
-  } else if (mainHitPct === null && options.currentUsage) {
+  if (promptCache?.hit_ratio != null && Number.isFinite(Number(promptCache.hit_ratio))) {
+    const ratio = Number(promptCache.hit_ratio);
+    mainHitPct = Math.round(Math.max(0, Math.min(1, ratio)) * 100);
+    mainHitSource = "stdin_prompt_cache";
+  } else if (mainPromptTotal > 0) {
+    mainHitPct = Math.round((mainCacheRead / mainPromptTotal) * 100);
+    mainHitSource = "transcript";
+  } else if (options.currentUsage) {
     const u = options.currentUsage;
     const inp = Math.max(0, Number(u.input_tokens ?? 0) || 0);
     const cr = Math.max(0, Number(u.cache_read_input_tokens ?? 0) || 0);
@@ -658,9 +777,11 @@ export function analyzeTranscriptForStatusline(options = {}) {
     const total = inp + cr + cc;
     if (total > 0) {
       mainHitPct = Math.round((cr / total) * 100);
+      mainHitSource = "current_usage";
     }
   }
 
+  // Subagent hit ratio is NOT in official statusLine JSON — always read from transcript/sidechain.
   const subHitPct =
     subPromptTotal > 0
       ? Math.round((subCacheRead / subPromptTotal) * 100)
@@ -669,20 +790,67 @@ export function analyzeTranscriptForStatusline(options = {}) {
   const ttl = computeTtlState({
     lastCacheTsMs: state?.lastCacheTsMs ?? 0,
     activeTtlSec: state?.activeTtlSec ?? 300,
-    promptCache: options.promptCache,
+    promptCache,
     nowMs,
     lang,
   });
 
   const sessionLeakUsd = roundUsd(mainBustExtraUsd + subLeakExtraUsd);
 
+  const misses =
+    promptCache?.misses !== undefined && promptCache?.misses !== null
+      ? promptCache.misses
+      : null;
+  const missRecacheTokens =
+    promptCache?.miss_recache_tokens !== undefined &&
+    promptCache?.miss_recache_tokens !== null
+      ? promptCache.miss_recache_tokens
+      : null;
+  const lastMissCause = promptCache?.last_miss_cause ?? null;
+  const missCauses = promptCache?.miss_causes ?? null;
+
+  const hasRateLimits = Boolean(
+    rateLimits?.fiveHour?.usedPct != null || rateLimits?.sevenDay?.usedPct != null,
+  );
+  const mode = hasRateLimits ? "subscriber" : "api";
+
+  let newMiss = false;
+  if (
+    options.recordObservation !== false &&
+    (hasRateLimits || promptCache !== null)
+  ) {
+    const obs = recordLimitObservation({
+      cacheDir,
+      nowMs,
+      sessionId: options.sessionId ?? null,
+      rateLimits,
+      promptCache: {
+        misses,
+        missRecacheTokens,
+        missCauses,
+      },
+    });
+    newMiss = obs.newMiss;
+  } else if (misses !== null && misses > 0) {
+    newMiss = true;
+  }
+
   return {
+    mode,
+    mainHitSource,
     mainTurns,
     subTurns,
     mainHitPct,
     subHitPct,
     ttl,
     sessionLeakUsd,
+    rateLimits,
+    misses,
+    missRecacheTokens,
+    lastMissCause,
+    missCauses,
+    newMiss,
+    nowMs,
     usedCache,
     bytesReadThisCall,
   };
@@ -726,16 +894,60 @@ function truncateToCols(str, maxCols) {
   return out;
 }
 
+const MISS_CAUSE_LABELS = {
+  ko: {
+    tools_changed: "도구변경",
+    system_prompt_changed: "시스템변경",
+    ttl_expired_5m: "5m만료",
+    ttl_expired_1h: "1h만료",
+    likely_server_side: "서버측추정",
+  },
+  en: {
+    tools_changed: "tools",
+    system_prompt_changed: "sys",
+    ttl_expired_5m: "5m-exp",
+    ttl_expired_1h: "1h-exp",
+    likely_server_side: "server",
+  },
+};
+
+export function formatMissCauseLabel(cause, lang = "ko") {
+  if (!cause || typeof cause !== "string") return "";
+  const table = lang === "en" ? MISS_CAUSE_LABELS.en : MISS_CAUSE_LABELS.ko;
+  if (table[cause]) return table[cause];
+  const safe = cause.replace(/[^a-z0-9_-]/gi, "").slice(0, 12);
+  return safe;
+}
+
+export function formatResetCountdown(resetsAtEpochSec, nowMs = Date.now()) {
+  if (typeof resetsAtEpochSec !== "number" || !Number.isFinite(resetsAtEpochSec) || resetsAtEpochSec <= 0) {
+    return "";
+  }
+  const diffSec = Math.floor(resetsAtEpochSec - nowMs / 1000);
+  if (diffSec <= 0) return "";
+  const hours = Math.floor(diffSec / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24);
+    const remH = hours % 24;
+    return `${days}d${remH}h`;
+  }
+  return `${hours}:${String(mins).padStart(2, "0")}`;
+}
+
 /**
- * Format a compact single-line Claude Code statusline string.
+ * Format a compact single-line Claude Code statusline string strictly within 80 columns (or `options.columns`).
+ * Subscriber mode (when `rate_limits` present): shows 5h limit %, cache, subagent, misses/cause, TTL (no $ by default).
+ * API mode (no `rate_limits`): shows cache, subagent, misses/cause, TTL, avoidable session leak $.
  */
 export function formatStatusline(metrics, options = {}) {
   const lang = options.lang === "en" ? "en" : "ko";
   const color = Boolean(options.color);
   const maxWidth =
-    typeof options.columns === "number" && options.columns > 20
-      ? Math.max(20, options.columns - 4)
-      : null;
+    typeof options.columns === "number" && options.columns > 0
+      ? Math.max(20, options.columns)
+      : 80;
+  const nowMs = options.nowMs ?? metrics.nowMs ?? Date.now();
 
   const c = {
     green: (s) => (color ? `\x1b[32m${s}\x1b[0m` : s),
@@ -745,72 +957,144 @@ export function formatStatusline(metrics, options = {}) {
     dim: (s) => (color ? `\x1b[2m${s}\x1b[0m` : s),
   };
 
-  const cacheVal =
-    metrics.mainHitPct === null ? "--" : `${metrics.mainHitPct}%`;
-  const cacheStr =
-    metrics.mainHitPct === null
-      ? c.dim(lang === "en" ? `Cache ${cacheVal}` : `캐시 ${cacheVal}`)
-      : metrics.mainHitPct >= 90
-        ? c.green(lang === "en" ? `Cache ${cacheVal}` : `캐시 ${cacheVal}`)
-        : metrics.mainHitPct >= 70
-          ? c.yellow(lang === "en" ? `Cache ${cacheVal}` : `캐시 ${cacheVal}`)
-          : c.red(lang === "en" ? `Cache ${cacheVal}` : `캐시 ${cacheVal}`);
+  const fiveHour = metrics.rateLimits?.fiveHour ?? null;
+  const sevenDay = metrics.rateLimits?.sevenDay ?? null;
+  const isSubscriber =
+    metrics.mode === "subscriber" ||
+    fiveHour?.usedPct != null ||
+    sevenDay?.usedPct != null;
 
-  const parts = [cacheStr];
+  const primaryCauseRaw =
+    Array.isArray(metrics.lastMissCause?.causes) && metrics.lastMissCause.causes.length > 0
+      ? metrics.lastMissCause.causes[0]
+      : null;
+  const causeLabel = primaryCauseRaw ? formatMissCauseLabel(primaryCauseRaw, lang) : "";
+  const missCount =
+    typeof metrics.misses === "number" && metrics.misses > 0 ? metrics.misses : 0;
 
-  if (metrics.subHitPct !== null) {
-    const subLow =
-      metrics.subHitPct < 50 ||
-      (metrics.mainHitPct !== null && metrics.mainHitPct - metrics.subHitPct >= 25);
-    const subBase =
-      lang === "en"
-        ? `Sub ${metrics.subHitPct}%${subLow ? " ⚠" : ""}`
-        : `서브 ${metrics.subHitPct}%${subLow ? " ⚠" : ""}`;
-    parts.push(subLow ? c.yellow(subBase) : c.cyan(subBase));
+  const buildParts = ({
+    compact = false,
+    includeReset = true,
+    includeCause = true,
+    includeTtl = true,
+    useColor = color,
+    hintMode = "full", // "full" | "short" | "none"
+  } = {}) => {
+    const paint = (fn, s) => (useColor ? fn(s) : s);
+    const out = [];
+
+    // 1. Subscriber rate limits (5h preferred; 7d fallback if 5h missing)
+    if (isSubscriber) {
+      if (fiveHour?.usedPct != null) {
+        const pct = Math.round(fiveHour.usedPct);
+        const rst = includeReset ? formatResetCountdown(fiveHour.resetsAt, nowMs) : "";
+        const raw = rst ? `5h ${pct}% ↺${rst}` : `5h ${pct}%`;
+        out.push(
+          pct >= 80 ? paint(c.red, raw) : pct >= 50 ? paint(c.yellow, raw) : raw,
+        );
+      } else if (sevenDay?.usedPct != null) {
+        const pct = Math.round(sevenDay.usedPct);
+        const rst = includeReset ? formatResetCountdown(sevenDay.resetsAt, nowMs) : "";
+        const raw = rst ? `7d ${pct}% ↺${rst}` : `7d ${pct}%`;
+        out.push(
+          pct >= 80 ? paint(c.red, raw) : pct >= 50 ? paint(c.yellow, raw) : raw,
+        );
+      }
+    }
+
+    // 2. Main cache hit %
+    const cacheVal =
+      metrics.mainHitPct === null ? "--" : `${metrics.mainHitPct}%`;
+    const cacheLabel = lang === "en" ? `Cache ${cacheVal}` : `캐시 ${cacheVal}`;
+    if (metrics.mainHitPct !== null || !isSubscriber) {
+      out.push(
+        metrics.mainHitPct === null
+          ? paint(c.dim, cacheLabel)
+          : metrics.mainHitPct >= 90
+            ? paint(c.green, cacheLabel)
+            : metrics.mainHitPct >= 70
+              ? paint(c.yellow, cacheLabel)
+              : paint(c.red, cacheLabel),
+      );
+    }
+
+    // 3. Subagent hit % (only when present — official statusLine lacks this)
+    if (metrics.subHitPct !== null) {
+      const subLow =
+        metrics.subHitPct < 50 ||
+        (metrics.mainHitPct !== null && metrics.mainHitPct - metrics.subHitPct >= 25);
+      const warn = subLow && !compact ? " ⚠" : "";
+      const subBase =
+        lang === "en"
+          ? `Sub ${metrics.subHitPct}%${warn}`
+          : `서브 ${metrics.subHitPct}%${warn}`;
+      out.push(subLow ? paint(c.yellow, subBase) : paint(c.cyan, subBase));
+    }
+
+    // 4. Miss count + cause (only when misses > 0)
+    if (missCount > 0) {
+      const base =
+        lang === "en" ? `Miss ${missCount}` : `미스 ${missCount}`;
+      const withCause = includeCause && causeLabel ? `${base} ${causeLabel}` : base;
+      out.push(paint(c.yellow, withCause));
+    }
+
+    // 5. TTL countdown (omit if none in subscriber mode)
+    if (includeTtl && (metrics.ttl.state !== "none" || !isSubscriber)) {
+      const ttlBase = `TTL ${metrics.ttl.label}`;
+      out.push(
+        metrics.ttl.state === "expired"
+          ? paint(c.red, ttlBase)
+          : metrics.ttl.state === "active" &&
+              metrics.ttl.remainingSec !== null &&
+              metrics.ttl.remainingSec <= 60
+            ? paint(c.yellow, ttlBase)
+            : metrics.ttl.state === "none"
+              ? paint(c.dim, ttlBase)
+              : ttlBase,
+      );
+    }
+
+    // 6. Leak $ ONLY for API users (no rate_limits)
+    if (!isSubscriber) {
+      const leakBase = compact
+        ? `$${metrics.sessionLeakUsd.toFixed(2)}`
+        : lang === "en"
+          ? `Leak $${metrics.sessionLeakUsd.toFixed(2)}`
+          : `세션 누수 $${metrics.sessionLeakUsd.toFixed(2)}`;
+      out.push(
+        metrics.sessionLeakUsd >= 1
+          ? paint(c.red, leakBase)
+          : metrics.sessionLeakUsd > 0
+            ? paint(c.yellow, leakBase)
+            : paint(c.dim, leakBase),
+      );
+    }
+
+    let line = out.join(" · ");
+    if (metrics.newMiss && hintMode !== "none") {
+      const hint = hintMode === "short" ? "→ fix" : "→ leakmeter fix";
+      line = line ? `${line} ${paint(c.cyan, hint)}` : hint;
+    }
+    return line;
+  };
+
+  const candidates = [
+    { compact: false, includeReset: true, includeCause: true, includeTtl: true, useColor: color, hintMode: "full" },
+    { compact: false, includeReset: true, includeCause: true, includeTtl: true, useColor: color, hintMode: "short" },
+    { compact: false, includeReset: true, includeCause: true, includeTtl: true, useColor: color, hintMode: "none" },
+    { compact: false, includeReset: true, includeCause: false, includeTtl: true, useColor: color, hintMode: "none" },
+    { compact: true, includeReset: false, includeCause: false, includeTtl: true, useColor: false, hintMode: "none" },
+    { compact: true, includeReset: false, includeCause: false, includeTtl: false, useColor: false, hintMode: "none" },
+  ];
+
+  for (const opts of candidates) {
+    const line = buildParts(opts).replace(/[\r\n]+/g, " ");
+    if (visibleLength(line) <= maxWidth) return line;
   }
 
-  const ttlBase = `TTL ${metrics.ttl.label}`;
-  const ttlStr =
-    metrics.ttl.state === "expired"
-      ? c.red(ttlBase)
-      : metrics.ttl.state === "active" &&
-          metrics.ttl.remainingSec !== null &&
-          metrics.ttl.remainingSec <= 60
-        ? c.yellow(ttlBase)
-        : metrics.ttl.state === "none"
-          ? c.dim(ttlBase)
-          : ttlBase;
-  parts.push(ttlStr);
-
-  const leakBase =
-    lang === "en"
-      ? `Leak $${metrics.sessionLeakUsd.toFixed(2)}`
-      : `세션 누수 $${metrics.sessionLeakUsd.toFixed(2)}`;
-  const leakStr =
-    metrics.sessionLeakUsd >= 1
-      ? c.red(leakBase)
-      : metrics.sessionLeakUsd > 0
-        ? c.yellow(leakBase)
-        : c.dim(leakBase);
-  parts.push(leakStr);
-
-  let line = parts.join(" · ");
-  if (maxWidth !== null && visibleLength(line) > maxWidth) {
-    // Drop ANSI and use compact ASCII labels if terminal is narrow
-    const compact = [
-      lang === "en" ? `Cache ${cacheVal}` : `캐시 ${cacheVal}`,
-      ...(metrics.subHitPct !== null
-        ? [lang === "en" ? `Sub ${metrics.subHitPct}%` : `서브 ${metrics.subHitPct}%`]
-        : []),
-      `TTL ${metrics.ttl.label}`,
-      `$${metrics.sessionLeakUsd.toFixed(2)}`,
-    ].join(" · ");
-    line =
-      visibleLength(compact) <= maxWidth
-        ? compact
-        : truncateToCols(compact, maxWidth);
-  }
-  return line.replace(/[\r\n]+/g, " ");
+  const smallest = buildParts(candidates[candidates.length - 1]).replace(/[\r\n]+/g, " ");
+  return truncateToCols(smallest, maxWidth);
 }
 
 function defaultBinPath() {

@@ -16,3 +16,13 @@ export function undoLastDiet(targetDir?: string): {
   restoredFiles: string[];
   removedFiles: string[];
 };
+
+export function applyVolatileHeaderFix(targetDir?: string): {
+  status: "applied" | "noop" | "no_claude_md";
+  primaryFile: string | null;
+  backupDir: string | null;
+  archiveFile: string | null;
+  movedLineNumbers: number[];
+  movedKeys?: string[];
+  movedCount: number;
+};

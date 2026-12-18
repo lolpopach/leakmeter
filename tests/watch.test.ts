@@ -90,8 +90,33 @@ describe("leakmeter watch terminal dashboard", () => {
         targetDir: tmpDir,
         homeDir: tmpDir,
         claudeProjectsDir: path.join(tmpDir, "claude-logs"),
+        cacheDir: path.join(tmpDir, "obs-cache"),
         projectOnly: true,
         nowMs,
+        observations: [
+          {
+            ts: nowMs - 600_000,
+            sid: "aabbccddeeff",
+            h5Pct: 30,
+            h5ResetsAt: Math.floor((nowMs + 7200_000) / 1000),
+            d7Pct: 22,
+            d7ResetsAt: Math.floor((nowMs + 86400_000 * 3) / 1000),
+            misses: 1,
+            missRecacheTokens: 20_000,
+            missCauses: { tools_changed: 1 },
+          },
+          {
+            ts: nowMs - 120_000,
+            sid: "aabbccddeeff",
+            h5Pct: 38,
+            h5ResetsAt: Math.floor((nowMs + 7200_000) / 1000),
+            d7Pct: 24,
+            d7ResetsAt: Math.floor((nowMs + 86400_000 * 3) / 1000),
+            misses: 2,
+            missRecacheTokens: 55_000,
+            missCauses: { tools_changed: 2 },
+          },
+        ],
       });
 
       for (const width of [80, 100, 120]) {
@@ -101,6 +126,11 @@ describe("leakmeter watch terminal dashboard", () => {
           expect(displayWidth(line)).toBeLessThanOrEqual(width);
         }
         const plain = stripAnsi(frame);
+        expect(plain).toContain("한도 5h 38%");
+        expect(plain).toContain("7d 24%");
+        expect(plain).toContain("미스 직후 한도 변화(관찰, 인과 아님): +8%p");
+        expect(plain).toContain("미스 원인: 도구변경 2");
+        expect(plain).toContain("처방:");
         expect(plain).toContain("7일 추세");
         expect(plain).toContain("최악 세션 Top 5");
         expect(plain).toContain("설정 진단 요약");

@@ -1,0 +1,253 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { undoLastDiet } from "../packages/cli/src/applyDiet.mjs";
+import {
+  applyFixToProject,
+  buildFixReport,
+  DOC_URLS,
+  formatFixReport,
+} from "../packages/cli/src/fix.mjs";
+import {
+  observationLogPath,
+  readLimitObservations,
+  recordLimitObservation,
+  summarizeLimitObservations,
+} from "../packages/cli/src/limitLog.mjs";
+
+describe("rate-limit observation log & leakmeter fix", () => {
+  it("computes post-miss observed deltas strictly within the same session and resets_at window", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lm-obs-"));
+    const baseMs = Date.UTC(2026, 11, 19, 0, 0, 0);
+    const win1Reset = Math.floor((baseMs + 7200_000) / 1000);
+    const win2Reset = win1Reset + 5 * 3600;
+
+    try {
+      // Session A, Window 1: miss increases 0 -> 1, 5h pct 10 -> 16 (+6%p)
+      const r1 = recordLimitObservation({
+        cacheDir: tmpDir,
+        nowMs: baseMs,
+        sessionId: "sess-a",
+        rateLimits: { fiveHour: { usedPct: 10, resetsAt: win1Reset }, sevenDay: null },
+        promptCache: { misses: 0, missRecacheTokens: 0, missCauses: null },
+      });
+      expect(r1.recorded).toBe(true);
+      expect(r1.newMiss).toBe(false);
+
+      const r2 = recordLimitObservation({
+        cacheDir: tmpDir,
+        nowMs: baseMs + 60_000,
+        sessionId: "sess-a",
+        rateLimits: { fiveHour: { usedPct: 16, resetsAt: win1Reset }, sevenDay: null },
+        promptCache: {
+          misses: 1,
+          missRecacheTokens: 30_000,
+          missCauses: { tools_changed: 1 },
+        },
+      });
+      expect(r2.newMiss).toBe(true);
+
+      // Session A, Window 2 (resets_at changed!): miss increases 1 -> 2, must NOT diff!
+      recordLimitObservation({
+        cacheDir: tmpDir,
+        nowMs: baseMs + 120_000,
+        sessionId: "sess-a",
+        rateLimits: { fiveHour: { usedPct: 40, resetsAt: win2Reset }, sevenDay: null },
+        promptCache: {
+          misses: 2,
+          missRecacheTokens: 60_000,
+          missCauses: { tools_changed: 2 },
+        },
+      });
+
+      // Session B, Window 1: first obs at 50% (different session, must NOT diff against A!)
+      recordLimitObservation({
+        cacheDir: tmpDir,
+        nowMs: baseMs + 180_000,
+        sessionId: "sess-b",
+        rateLimits: { fiveHour: { usedPct: 50, resetsAt: win1Reset }, sevenDay: null },
+        promptCache: {
+          misses: 3,
+          missRecacheTokens: 80_000,
+          missCauses: { system_prompt_changed: 1 },
+        },
+      });
+
+      // Old entry > 7 days ago should be filtered out on read
+      fs.appendFileSync(
+        observationLogPath(tmpDir),
+        `${JSON.stringify({ ts: baseMs - 9 * 86_400_000, sid: "deadbeef1234", h5Pct: 99, h5ResetsAt: win1Reset, d7Pct: null, d7ResetsAt: null, misses: 9, missRecacheTokens: 0, missCauses: { likely_server_side: 9 } })}\n`,
+      );
+
+      const entries = readLimitObservations({ cacheDir: tmpDir, days: 7, nowMs: baseMs + 200_000 });
+      expect(entries.length).toBe(4);
+
+      const summary = summarizeLimitObservations(entries, { nowMs: baseMs + 200_000, days: 7 });
+      expect(summary.observed).toBe(true);
+      expect(summary.causal).toBe(false);
+      expect(summary.missWindowDeltaPct).toBe(6);
+      expect(summary.missEvents).toBe(1);
+      expect(summary.missIntervals).toBe(1);
+      expect(summary.missRecacheTokens).toBe(30_000);
+      expect(summary.missCauses).toEqual({
+        tools_changed: 2, // max per session A, not double-counted
+        system_prompt_changed: 1,
+      });
+
+      // Size cap pruning
+      const smallDir = path.join(tmpDir, "small");
+      for (let i = 0; i < 30; i++) {
+        recordLimitObservation({
+          cacheDir: smallDir,
+          nowMs: baseMs + i * 1000,
+          sessionId: "sess-cap",
+          rateLimits: { fiveHour: { usedPct: i, resetsAt: win1Reset }, sevenDay: null },
+          promptCache: { misses: i, missRecacheTokens: i * 100, missCauses: null },
+          maxBytes: 1200,
+        });
+      }
+      expect(fs.statSync(observationLogPath(smallDir)).size).toBeLessThanOrEqual(1400);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("maps every cache-miss cause accurately without leaking raw text or unverified subagent advice", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lm-fix-map-"));
+    const nowMs = Date.UTC(2026, 11, 19, 0, 0, 0);
+    const secretLine = "2026-12-19 SECRET_SHOULD_NOT_APPEAR";
+
+    try {
+      fs.writeFileSync(
+        path.join(tmpDir, "CLAUDE.md"),
+        `# Rules\nupdated: ${secretLine}\n- Keep tests green.\n`,
+      );
+      fs.writeFileSync(
+        path.join(tmpDir, ".mcp.json"),
+        JSON.stringify({ mcpServers: { alpha: { command: "echo" }, beta: { command: "echo" } } }),
+      );
+
+      const report = buildFixReport({
+        targetDir: tmpDir,
+        projectOnly: true,
+        homeDir: tmpDir,
+        cacheDir: path.join(tmpDir, "empty-cache"),
+        claudeProjectsDir: path.join(tmpDir, "empty-logs"),
+        nowMs,
+        telemetry: {
+          mainTurns: 20,
+          mainCacheHitRatePct: 92,
+          subagentTurns: 12,
+          subagentCacheHitRatePct: 19,
+          bustByReason: {
+            ttlExpiry: { events: 2, tokens: 10000, extraUsd: 0.1 },
+            prefixMutation: { events: 0, tokens: 0, extraUsd: 0 },
+            modelSwitch: { events: 0, tokens: 0, extraUsd: 0 },
+          },
+        },
+        observations: [
+          {
+            ts: nowMs - 10_000,
+            sid: "0123456789ab",
+            h5Pct: 40,
+            h5ResetsAt: Math.floor((nowMs + 3600_000) / 1000),
+            d7Pct: null,
+            d7ResetsAt: null,
+            misses: 5,
+            missRecacheTokens: 50_000,
+            missCauses: {
+              system_prompt_changed: 1,
+              tools_changed: 2,
+              ttl_expired_5m: 1,
+              likely_server_side: 1,
+            },
+          },
+        ],
+      });
+
+      const byCause = new Map(report.prescriptions.map((p) => [p.cause, p]));
+      expect(byCause.has("system_prompt_changed")).toBe(true);
+      expect(byCause.has("tools_changed")).toBe(true);
+      expect(byCause.has("ttl_expired_5m")).toBe(true);
+      expect(byCause.has("subagent_low_hit")).toBe(true);
+      expect(byCause.has("likely_server_side")).toBe(true);
+
+      const sys = byCause.get("system_prompt_changed")!;
+      expect(sys.autoFixable).toBe(true);
+      expect(sys.evidence).toContain("CLAUDE.md:2");
+      expect(sys.evidence).toContain("PROMPT_CACHE_BREAKER");
+      expect(sys.evidence).not.toContain("SECRET_SHOULD_NOT_APPEAR");
+      expect(sys.docUrl).toBe(DOC_URLS.promptCaching);
+
+      const tools = byCause.get("tools_changed")!;
+      expect(tools.evidence).toContain("alpha");
+      expect(tools.evidence).toContain("beta");
+      expect(tools.autoFixable).toBe(false);
+
+      const ttl = byCause.get("ttl_expired_5m")!;
+      expect(ttl.action).toContain("/compact");
+      expect(ttl.action).toContain("5m");
+      expect(ttl.docUrl).toBe(DOC_URLS.costs);
+
+      const sub = byCause.get("subagent_low_hit")!;
+      expect(sub.evidence).toContain("19%");
+      expect(sub.evidence).toContain("12턴");
+      expect(sub.action).toContain("공식 문서 기준 사실");
+
+      const srv = byCause.get("likely_server_side")!;
+      expect(srv.action).toContain("사용자가 할 일 없음");
+
+      const formatted = formatFixReport(report, { lang: "ko", color: false });
+      expect(formatted).not.toContain("SECRET_SHOULD_NOT_APPEAR");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("safely applies CLAUDE.md volatile header fix with .leakmeter-backup and restores byte-for-byte with --undo", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lm-fix-apply-"));
+    const claudePath = path.join(tmpDir, "CLAUDE.md");
+    const archivePath = path.join(tmpDir, "docs", "volatile-metadata.md");
+    const original = "# Project\nupdated: 2026-12-19\ndate: 2026-12-19\n- Always run npm test.\n";
+
+    try {
+      fs.writeFileSync(claudePath, original, "utf8");
+
+      const applied = applyFixToProject(tmpDir);
+      expect(applied.status).toBe("applied");
+      expect(applied.movedLineNumbers).toEqual([2, 3]);
+      expect(applied.backupDir).toContain(".leakmeter-backup");
+      expect(fs.existsSync(archivePath)).toBe(true);
+
+      const afterFix = fs.readFileSync(claudePath, "utf8");
+      expect(afterFix).not.toContain("updated:");
+      expect(afterFix).not.toContain("date:");
+      expect(afterFix).toContain("Always run npm test.");
+
+      const archived = fs.readFileSync(archivePath, "utf8");
+      expect(archived).toContain("updated: 2026-12-19");
+      expect(archived).toContain("date: 2026-12-19");
+
+      const undone = undoLastDiet(tmpDir);
+      expect(undone.restoredFiles).toContain("CLAUDE.md");
+      expect(undone.removedFiles).toContain("docs/volatile-metadata.md");
+      expect(fs.readFileSync(claudePath, "utf8")).toBe(original);
+      expect(fs.existsSync(archivePath)).toBe(false);
+
+      // End-to-end CLI smoke check
+      const cliBin = path.resolve(process.cwd(), "packages/cli/bin/leakmeter.mjs");
+      const out = execFileSync(
+        "node",
+        [cliBin, "fix", tmpDir, "--project-only", "--no-color", "--home-dir", tmpDir, "--cache-dir", path.join(tmpDir, "c"), "--claude-projects-dir", path.join(tmpDir, "l")],
+        { encoding: "utf8" },
+      );
+      expect(out).toContain("system_prompt_changed");
+      expect(out).toContain("CLAUDE.md:2");
+      expect(out).not.toContain("2026-12-19");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

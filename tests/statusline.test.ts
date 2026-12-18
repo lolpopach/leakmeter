@@ -384,4 +384,160 @@ describe("leakmeter statusline engine, TTL, incremental offset cache & --install
       fs.rmSync(tmpHome, { recursive: true, force: true });
     }
   });
+
+  it("prioritizes official stdin prompt_cache & rate_limits, keeps subagent from transcript, hides $ in subscriber mode, and enforces 80 cols", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lm-official-"));
+    const cacheDir = path.join(tmpDir, "cache");
+    const sessDir = path.join(tmpDir, "sess-sub", "subagents");
+    fs.mkdirSync(sessDir, { recursive: true });
+    const transcriptPath = path.join(tmpDir, "sess-sub.jsonl");
+    const subPath = path.join(sessDir, "agent-1.jsonl");
+    const baseMs = Date.UTC(2026, 11, 19, 0, 0, 0);
+    const resetEpoch = Math.floor((baseMs + 2 * 3600_000 + 10 * 60_000) / 1000);
+    const ttlExpiresEpoch = Math.floor((baseMs + 47 * 60_000 + 12_000) / 1000);
+
+    try {
+      // Transcript has 10% main hit (should be overridden by stdin prompt_cache.hit_ratio = 0.91)
+      fs.writeFileSync(
+        transcriptPath,
+        `${JSON.stringify({
+          sessionId: "sess-sub",
+          isSidechain: false,
+          timestamp: new Date(baseMs - 60_000).toISOString(),
+          message: {
+            id: "main-1",
+            model: "claude-opus-5-5",
+            usage: {
+              input_tokens: 100,
+              output_tokens: 100,
+              cache_read_input_tokens: 1_000,
+              cache_creation_input_tokens: 9_000,
+              cache_creation: { ephemeral_5m_input_tokens: 9_000, ephemeral_1h_input_tokens: 0 },
+            },
+          },
+        })}\n`,
+      );
+      // Subagent transcript has 18% hit (must still come from transcript)
+      fs.writeFileSync(
+        subPath,
+        `${JSON.stringify({
+          sessionId: "sess-sub",
+          isSidechain: true,
+          timestamp: new Date(baseMs - 30_000).toISOString(),
+          message: {
+            id: "sub-1",
+            model: "claude-haiku-5-5",
+            usage: {
+              input_tokens: 0,
+              output_tokens: 50,
+              cache_read_input_tokens: 1_800,
+              cache_creation_input_tokens: 8_200,
+              cache_creation: { ephemeral_5m_input_tokens: 8_200, ephemeral_1h_input_tokens: 0 },
+            },
+          },
+        })}\n`,
+      );
+
+      const stdinData = parseStatuslineInput(
+        JSON.stringify({
+          session_id: "sess-sub",
+          transcript_path: transcriptPath,
+          model: { id: "claude-opus-5-5", display_name: "Opus" },
+          rate_limits: {
+            five_hour: { used_percentage: 42, resets_at: resetEpoch },
+            seven_day: { used_percentage: 27, resets_at: resetEpoch + 86_400 * 4 },
+          },
+          prompt_cache: {
+            warm: true,
+            caching_observed: true,
+            ttl: "1h",
+            expires_at: ttlExpiresEpoch,
+            requests: 18,
+            misses: 2,
+            expected_rebuilds: 0,
+            hit_ratio: 0.91,
+            cache_write_tokens: 55_000,
+            miss_recache_tokens: 42_000,
+            last_miss_at: Math.floor((baseMs - 10_000) / 1000),
+            last_miss_cause: {
+              causes: ["tools_changed"],
+              tools_added: ["mcp__demo__ping"],
+              tools_removed: [],
+              system_char_delta: 0,
+            },
+            miss_causes: { tools_changed: 2 },
+            recache_tokens_if_cold: 110_000,
+          },
+        }),
+      );
+
+      expect(stdinData.rateLimits?.fiveHour?.usedPct).toBe(42);
+      expect(stdinData.rateLimits?.sevenDay?.usedPct).toBe(27);
+      expect(stdinData.promptCache?.hit_ratio).toBe(0.91);
+      expect(stdinData.promptCache?.last_miss_cause?.causes).toEqual(["tools_changed"]);
+
+      const metrics = analyzeTranscriptForStatusline({
+        transcriptPath: stdinData.transcriptPath,
+        sessionId: stdinData.sessionId,
+        modelId: stdinData.modelId,
+        promptCache: stdinData.promptCache,
+        rateLimits: stdinData.rateLimits,
+        nowMs: baseMs,
+        cacheDir,
+        lang: "ko",
+      });
+
+      expect(metrics.mode).toBe("subscriber");
+      expect(metrics.mainHitSource).toBe("stdin_prompt_cache");
+      expect(metrics.mainHitPct).toBe(91);
+      expect(metrics.subHitPct).toBe(18);
+      expect(metrics.ttl.source).toBe("stdin_prompt_cache");
+      expect(metrics.ttl.label).toBe("47:12");
+      expect(metrics.misses).toBe(2);
+      expect(metrics.newMiss).toBe(true);
+
+      const koLine = formatStatusline(metrics, { lang: "ko", color: false, nowMs: baseMs });
+      expect(koLine).toContain("5h 42% ↺2:10");
+      expect(koLine).toContain("캐시 91%");
+      expect(koLine).toContain("서브 18% ⚠");
+      expect(koLine).toContain("미스 2 도구변경");
+      expect(koLine).toContain("TTL 47:12");
+      expect(koLine).not.toContain("$");
+
+      // Display column width must stay <= 80
+      const visCols = (s: string) => {
+        let w = 0;
+        for (const ch of s.replace(/\x1b\[[0-9;]*m/g, "")) {
+          const cp = ch.codePointAt(0)!;
+          w +=
+            (cp >= 0xac00 && cp <= 0xd7a3) ||
+            (cp >= 0x1100 && cp <= 0x115f) ||
+            cp === 0x26a0
+              ? 2
+              : 1;
+        }
+        return w;
+      };
+      expect(visCols(koLine)).toBeLessThanOrEqual(80);
+
+      // Next call with same miss count should NOT flag newMiss
+      const metrics2 = analyzeTranscriptForStatusline({
+        transcriptPath: stdinData.transcriptPath,
+        sessionId: stdinData.sessionId,
+        modelId: stdinData.modelId,
+        promptCache: stdinData.promptCache,
+        rateLimits: stdinData.rateLimits,
+        nowMs: baseMs + 5_000,
+        cacheDir,
+        lang: "ko",
+      });
+      expect(metrics2.newMiss).toBe(false);
+
+      // Very narrow terminal still clamps cleanly
+      const narrow = formatStatusline(metrics, { lang: "ko", color: true, columns: 40, nowMs: baseMs });
+      expect(visCols(narrow)).toBeLessThanOrEqual(40);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -536,8 +536,38 @@ const CORE_HEADING_RE =
   /\b(core|invariant|security|rules?|commands?|stack|verify|verification|contract|architecture|constraints?|setup)\b|보안|필수|핵심|명령|규칙|원칙|검증/i;
 const INVARIANT_LINE_RE =
   /\b(never|always|must\s+not|do\s+not|critical|secret|rls|typecheck|security)\b|절대|반드시|금지/gi;
-const VOLATILE_CACHE_BREAKER_RE =
+export const VOLATILE_CACHE_BREAKER_RE =
   /^(?:updated|last[_\s-]?updated|date|timestamp|git[_\s-]?branch|current[_\s-]?time)\s*[:=]/i;
+
+/**
+ * Find volatile cache-breaker lines in the top `headLimit` lines (default 35).
+ * Returns ONLY line numbers and matched key names — never raw line contents.
+ */
+export function findVolatileCacheBreakerLines(content, headLimit = 35) {
+  if (!content || typeof content !== "string") return [];
+  const lines = content.split(/\r?\n/).slice(0, headLimit);
+  const matches = [];
+  let inFence = false;
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (/^(?:```|~~~)/.test(trimmed)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence || trimmed.startsWith("<!--")) continue;
+    const m = trimmed.match(
+      /^(updated|last[_\s-]?updated|date|timestamp|git[_\s-]?branch|current[_\s-]?time)\s*[:=]/i,
+    );
+    if (m) {
+      matches.push({
+        line: i + 1,
+        key: m[1].toLowerCase(),
+        ruleId: "PROMPT_CACHE_BREAKER",
+      });
+    }
+  }
+  return matches;
+}
 
 export function parseSections(content, fileName) {
   const lines = content.split(/\r?\n/);

@@ -10,9 +10,9 @@ export const DICT = {
     cliQuickBtn: "Local CLI",
     copied: "Copied!",
     heroEyebrow: "Dec 2026 · 100% Local AI Agent Cache-Leak X-Ray & Config Auditor",
-    heroTitle: "See where your AI agent leaks cache & startup tokens.",
+    heroTitle: "See why your limits & cache drain, in one line.",
     heroSubtitle:
-      "Drop your ~/.claude/projects JSONL logs for an honest 7-day Cache-Bust X-Ray (Cold Start vs Incremental vs Avoidable Busts) — or inspect CLAUDE.md, .mcp.json, and /context locally.",
+      "Official /usage & statusLine show only the main chat. Drop your ~/.claude/projects JSONL logs for subagent cache splits, cause-specific fixes, and 7-day history (rate-limit deltas are observed, not causal).",
     privacyNote:
       "Streams entirely in your browser (4MB chunks + lazy cl100k_base BPE). 0 prompt text and 0 config bytes ever leave your device.",
     targetAgentLabel: "Target Agent",
@@ -166,9 +166,9 @@ export const DICT = {
     cliQuickBtn: "로컬 CLI",
     copied: "복사됨!",
     heroEyebrow: "2026.12 · 100% 로컬 AI 에이전트 캐시 누수 X-Ray & 컨텍스트 진단",
-    heroTitle: "내 AI 에이전트가 어디서 캐시와 토큰을 흘리고 있는지 바로 찍어보세요.",
+    heroTitle: "한도가 왜 빨리 닳는지, 한 줄로 봅니다.",
     heroSubtitle:
-      "~/.claude/projects .jsonl 로그를 올리면 최근 7일 캐시 누수(초기 콜드스타트 vs 정상 증가 vs 실제 중도 붕괴)를 정직하게 분리해 주고, CLAUDE.md·MCP·/context까지 한 번에 진단합니다.",
+      "공식 /usage·statusLine은 메인 대화만 봅니다. ~/.claude/projects .jsonl 로그를 올리면 서브에이전트 캐시, 미스 원인별 처방, 7일 기록까지 로컬에서 확인합니다(한도 변화는 관찰값이며 인과 아님).",
     privacyNote:
       "4MB 청크 스트리밍과 지연 로드 BPE로 브라우저 로컬에서만 동작합니다. 프롬프트 원문과 설정 파일은 1바이트도 서버로 나가지 않습니다.",
     targetAgentLabel: "대상 에이전트",

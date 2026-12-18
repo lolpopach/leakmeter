@@ -2,8 +2,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { buildFixReport } from "./fix.mjs";
+import {
+  defaultStatuslineCacheDir,
+  readLimitObservations,
+  summarizeLimitObservations,
+} from "./limitLog.mjs";
 import { scanProject } from "./scanner.mjs";
 import { auditClaudeSessions } from "./sessionAudit.mjs";
+import { formatMissCauseLabel, formatResetCountdown } from "./statusline.mjs";
 
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 
@@ -135,7 +142,87 @@ export function renderWatchFrame(snapshot, options = {}) {
   lines.push(fitLine(`${leftHead}${" ".repeat(gapCols)}${rightHead}`, width));
   lines.push(fitLine(divider, width));
 
-  // 2. Main vs Subagent & Cache Leak Summary
+  const limitSummary = snapshot.limitSummary ?? null;
+  const fixReport = snapshot.fixReport ?? null;
+  const nowMs = snapshot.updatedAtMs ?? Date.now();
+
+  // 2. Subscriber Rate Limits & Observed Miss Delta
+  if (limitSummary && (limitSummary.latestFiveHour || limitSummary.latestSevenDay)) {
+    const winParts = [];
+    if (limitSummary.latestFiveHour) {
+      const pct = Math.round(limitSummary.latestFiveHour.usedPct);
+      const rst = formatResetCountdown(limitSummary.latestFiveHour.resetsAt, nowMs);
+      const raw = `5h ${pct}%${rst ? ` (↺${rst})` : ""}`;
+      winParts.push(pct >= 80 ? c.red(raw) : pct >= 50 ? c.yellow(raw) : raw);
+    }
+    if (limitSummary.latestSevenDay) {
+      const pct = Math.round(limitSummary.latestSevenDay.usedPct);
+      const rst = formatResetCountdown(limitSummary.latestSevenDay.resetsAt, nowMs);
+      const raw = `7d ${pct}%${rst ? ` (↺${rst})` : ""}`;
+      winParts.push(pct >= 80 ? c.red(raw) : pct >= 50 ? c.yellow(raw) : raw);
+    }
+    lines.push(fitLine(`${c.bold("한도")} ${winParts.join(" · ")}`, width));
+  }
+
+  if (limitSummary) {
+    if (limitSummary.missIntervals > 0) {
+      lines.push(
+        fitLine(
+          `${c.bold("미스 직후 한도 변화(관찰, 인과 아님):")} ` +
+            c.yellow(`+${limitSummary.missWindowDeltaPct}%p`) +
+            ` (${limitSummary.missEvents}회 미스)`,
+          width,
+        ),
+      );
+    } else if (limitSummary.totalEntries > 0) {
+      lines.push(
+        fitLine(
+          c.dim("미스 직후 한도 변화(관찰, 인과 아님): 구간 집계 대기"),
+          width,
+        ),
+      );
+    }
+
+    const causeEntries = Object.entries(limitSummary.missCauses ?? {}).sort(
+      (a, b) => b[1] - a[1],
+    );
+    if (causeEntries.length > 0) {
+      const dist = causeEntries
+        .slice(0, 4)
+        .map(([k, v]) => `${formatMissCauseLabel(k, "ko")} ${v}`)
+        .join(" · ");
+      lines.push(fitLine(`${c.bold("미스 원인:")} ${dist}`, width));
+    }
+  }
+
+  if (fixReport && Array.isArray(fixReport.prescriptions)) {
+    const count = fixReport.prescriptions.length;
+    if (count > 0) {
+      const fixCauseLabel = (cause) =>
+        cause === "subagent_low_hit" ? "서브저적중" : formatMissCauseLabel(cause, "ko");
+      const topLabels = fixReport.prescriptions
+        .slice(0, 2)
+        .map((p) => fixCauseLabel(p.cause))
+        .join(", ");
+      lines.push(
+        fitLine(
+          `${c.bold("처방:")} ${topLabels} 등 ${count}건 ${c.cyan("→ leakmeter fix")}`,
+          width,
+        ),
+      );
+    } else {
+      lines.push(fitLine(`${c.bold("처방:")} ${c.green("특이사항 없음")}`, width));
+    }
+  }
+
+  if (
+    (limitSummary && (limitSummary.latestFiveHour || limitSummary.latestSevenDay || limitSummary.totalEntries > 0)) ||
+    (fixReport && Array.isArray(fixReport.prescriptions))
+  ) {
+    lines.push(fitLine(divider, width));
+  }
+
+  // 3. Main vs Subagent & Cache Leak Summary
   const mainPct = st?.mainCacheHitRatePct ?? null;
   const subPct = st?.subagentCacheHitRatePct ?? null;
   const overallPct = st ? `${st.cacheHitRatePct}%` : "N/A";
@@ -261,12 +348,14 @@ export function collectWatchSnapshot(options = {}) {
   const days = Math.max(1, Math.min(90, Number(options.days ?? 7) || 7));
   const targetDir = options.targetDir ?? ".";
   const homeDir = options.homeDir ?? os.homedir();
+  const cacheDir = options.cacheDir ?? defaultStatuslineCacheDir();
+  const nowMs = options.nowMs ?? Date.now();
   const claudeProjectsDir =
     options.claudeProjectsDir ?? path.join(homeDir, ".claude", "projects");
 
   const telemetry = auditClaudeSessions({
     days,
-    nowMs: options.nowMs,
+    nowMs,
     claudeProjectsDir,
   });
   const scan = scanProject(targetDir, {
@@ -275,12 +364,30 @@ export function collectWatchSnapshot(options = {}) {
     includeSystemBaseline: true,
     homeDir,
   });
+  const observations =
+    options.observations ??
+    readLimitObservations({ cacheDir, days, nowMs });
+  const limitSummary = summarizeLimitObservations(observations, { nowMs, days });
+  const fixReport = buildFixReport({
+    targetDir,
+    days,
+    nowMs,
+    homeDir,
+    cacheDir,
+    claudeProjectsDir,
+    projectOnly: Boolean(options.projectOnly),
+    scan,
+    telemetry,
+    observations,
+  });
 
   return {
     days,
-    updatedAtMs: options.nowMs ?? Date.now(),
+    updatedAtMs: nowMs,
     telemetry,
     scan,
+    limitSummary,
+    fixReport,
   };
 }
 

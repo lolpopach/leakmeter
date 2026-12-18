@@ -1,3 +1,38 @@
+export interface RateLimitWindow {
+  usedPct: number | null;
+  resetsAt: number | null;
+}
+
+export interface RateLimitsData {
+  fiveHour: RateLimitWindow | null;
+  sevenDay: RateLimitWindow | null;
+}
+
+export interface PromptCacheMissCause {
+  causes: string[];
+  toolsAdded?: string[] | number | null;
+  toolsRemoved?: string[] | number | null;
+  systemCharDelta?: number | null;
+}
+
+export interface PromptCacheData {
+  warm?: boolean | null;
+  caching_observed?: boolean | null;
+  ttl?: "5m" | "1h" | null;
+  expires_at?: number | null;
+  requests?: number | null;
+  misses?: number | null;
+  expected_rebuilds?: number | null;
+  hit_ratio?: number | null;
+  cache_write_tokens?: number | null;
+  miss_recache_tokens?: number | null;
+  last_miss_at?: number | null;
+  last_miss_cause?: PromptCacheMissCause | null;
+  miss_causes?: Record<string, number> | null;
+  recache_tokens_if_cold?: number | null;
+  [key: string]: unknown;
+}
+
 export interface StatuslineStdinData {
   transcriptPath?: string | null;
   sessionId?: string | null;
@@ -5,7 +40,8 @@ export interface StatuslineStdinData {
   modelDisplayName?: string | null;
   costTotalUsd?: number | null;
   currentUsage?: Record<string, unknown> | null;
-  promptCache?: Record<string, unknown> | null;
+  promptCache?: PromptCacheData | null;
+  rateLimits?: RateLimitsData | null;
 }
 
 export interface StatuslineTtlState {
@@ -13,15 +49,25 @@ export interface StatuslineTtlState {
   ttlSec: number;
   remainingSec: number | null;
   label: string;
+  source?: "none" | "stdin_prompt_cache" | "transcript";
 }
 
 export interface StatuslineMetrics {
+  mode: "subscriber" | "api";
+  mainHitSource: "none" | "stdin_prompt_cache" | "transcript" | "current_usage";
   mainTurns: number;
   subTurns: number;
   mainHitPct: number | null;
   subHitPct: number | null;
   ttl: StatuslineTtlState;
   sessionLeakUsd: number;
+  rateLimits: RateLimitsData | null;
+  misses: number | null;
+  missRecacheTokens: number | null;
+  lastMissCause: PromptCacheMissCause | null;
+  missCauses: Record<string, number> | null;
+  newMiss: boolean;
+  nowMs?: number;
   usedCache: boolean;
   bytesReadThisCall: number;
 }
@@ -36,12 +82,17 @@ export function computeTtlState(params: {
   lang?: "ko" | "en";
 }): StatuslineTtlState;
 
+export function formatMissCauseLabel(cause: string, lang?: "ko" | "en"): string;
+export function formatResetCountdown(resetsAtEpochSec: number | null | undefined, nowMs?: number): string;
+
 export function analyzeTranscriptForStatusline(options?: {
   transcriptPath?: string | null;
   sessionId?: string | null;
   modelId?: string | null;
   promptCache?: Record<string, unknown> | null;
+  rateLimits?: RateLimitsData | null;
   currentUsage?: Record<string, unknown> | null;
+  recordObservation?: boolean;
   nowMs?: number;
   cacheDir?: string;
   coldTailBytes?: number;
@@ -55,6 +106,7 @@ export function formatStatusline(
     lang?: "ko" | "en";
     color?: boolean;
     columns?: number;
+    nowMs?: number;
   },
 ): string;
 

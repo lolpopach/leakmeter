@@ -35,7 +35,9 @@ interface StatuslineLandingProps {
 
 const INSTALL_CMD = "npx -y leakmeter statusline --install";
 const WATCH_CMD = "npx -y leakmeter watch";
-const INITIAL_TTL_SECONDS = 3 * 60 + 12; // 3:12
+const FIX_CMD = "npx -y leakmeter fix";
+const INITIAL_TTL_SECONDS = 47 * 60 + 12; // 47:12 (1h subscriber main chat TTL)
+const SEGMENT_COUNT = 5;
 
 interface LeaderGeometry {
   width: number;
@@ -105,7 +107,7 @@ export function StatuslineLanding({
       return;
     }
     const timer = window.setInterval(() => {
-      setTtlSeconds((prev) => (prev <= 1 ? 5 * 60 : prev - 1));
+      setTtlSeconds((prev) => (prev <= 1 ? 60 * 60 : prev - 1));
     }, 1000);
     return () => window.clearInterval(timer);
   }, [reducedMotion]);
@@ -203,7 +205,7 @@ export function StatuslineLanding({
       const stageRect = stage.getBoundingClientRect();
       if (stageRect.width < 100) return;
 
-      const srs = [0, 1, 2, 3].map((i) =>
+      const srs = Array.from({ length: SEGMENT_COUNT }, (_, i) =>
         segRefs.current[i]?.getBoundingClientRect(),
       );
       if (srs.some((r) => !r)) return;
@@ -214,26 +216,27 @@ export function StatuslineLanding({
         return;
       }
 
-      const gap = 20;
+      const gap = 16;
       const stageW = stageRect.width;
-      const avail = stageW - 3 * gap;
-      const minW = Math.min(160, Math.floor(avail / 4));
+      const avail = stageW - (SEGMENT_COUNT - 1) * gap;
+      const minW = Math.min(138, Math.floor(avail / SEGMENT_COUNT));
 
-      const b1 = (rects[0].right + rects[1].left) / 2 - stageRect.left;
-      const b2 = (rects[1].right + rects[2].left) / 2 - stageRect.left;
-      const b3 = (rects[2].right + rects[3].left) / 2 - stageRect.left;
+      const bounds: number[] = [];
+      for (let i = 0; i < SEGMENT_COUNT - 1; i++) {
+        bounds.push((rects[i].right + rects[i + 1].left) / 2 - stageRect.left);
+      }
 
-      const w = [
-        b1 - gap / 2,
-        b2 - b1 - gap,
-        b3 - b2 - gap,
-        stageW - (b3 + gap / 2),
-      ];
+      const w: number[] = [];
+      for (let i = 0; i < SEGMENT_COUNT; i++) {
+        const leftEdge = i === 0 ? 0 : bounds[i - 1] + gap / 2;
+        const rightEdge = i === SEGMENT_COUNT - 1 ? stageW : bounds[i] - gap / 2;
+        w.push(rightEdge - leftEdge);
+      }
 
-      for (let pass = 0; pass < 4; pass++) {
+      for (let pass = 0; pass < 5; pass++) {
         let deficit = 0;
         const flexIndices: number[] = [];
-        for (let i = 0; i < 4; i++) {
+        for (let i = 0; i < SEGMENT_COUNT; i++) {
           if (w[i] < minW) {
             deficit += minW - w[i];
             w[i] = minW;
@@ -289,7 +292,7 @@ export function StatuslineLanding({
       const startY = Math.round(plateRect.bottom - stageRect.top + 4);
       const paths: LeaderGeometry["paths"] = [];
 
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < SEGMENT_COUNT; i++) {
         const seg = segRefs.current[i];
         const note = noteRefs.current[i];
         if (!seg || !note) continue;
@@ -329,7 +332,7 @@ export function StatuslineLanding({
           startY,
           endX,
           endY,
-          isLeak: i === 1 || i === 3,
+          isLeak: i === 2 || i === 3,
         });
       }
 
@@ -379,43 +382,53 @@ export function StatuslineLanding({
     () => [
       {
         num: "01",
-        metric: lang === "ko" ? "캐시 94%" : "Cache 94%",
-        title: lang === "ko" ? "메인 적중률" : "Main Hit Rate",
+        metric: "5h 42% ↺2:10",
+        title: lang === "ko" ? "구독 5h 한도" : "5h Rate Limit",
         note:
           lang === "ko"
-            ? "캐시 읽기 비율을 잉크 굵기로 판독"
-            : "Read hit ratio expressed via ink weight",
+            ? "공식 rate_limits 필드 표시 · 미스 직후 변화는 관찰값(인과 아님)"
+            : "Official rate_limits field · post-miss deltas are observed, not causal",
         isLeak: false,
       },
       {
         num: "02",
-        metric: lang === "ko" ? "서브 18%" : "Sub 18%",
-        title: lang === "ko" ? "사이드체인 누수" : "Subagent Leak",
+        metric: lang === "ko" ? "캐시 91%" : "Cache 91%",
+        title: lang === "ko" ? "메인 적중률" : "Main Hit Rate",
         note:
           lang === "ko"
-            ? "5분 TTL 재작성 급증 경보"
-            : "5m sidechain cache rewrites flagged",
-        isLeak: true,
-      },
-      {
-        num: "03",
-        metric: `TTL ${formatCountdown(ttlSeconds)}`,
-        title: lang === "ko" ? "유효 잔여 시간" : "Active Cache TTL",
-        note:
-          lang === "ko"
-            ? "마지막 캐시 쓰기 후 5m/1h 카운트"
-            : "Live countdown to 5m / 1h expiry",
+            ? "공식 prompt_cache.hit_ratio 우선, 없으면 JSONL 폴백"
+            : "Uses official prompt_cache.hit_ratio first; JSONL fallback",
         isLeak: false,
       },
       {
-        num: "04",
-        metric: lang === "ko" ? "세션 누수 $0.84" : "Leak $0.84",
-        title: lang === "ko" ? "절감 가능 누수액" : "Avoidable Leak",
+        num: "03",
+        metric: lang === "ko" ? "서브 18%" : "Sub 18%",
+        title: lang === "ko" ? "서브에이전트 캐시" : "Subagent Cache",
         note:
           lang === "ko"
-            ? "첫 턴·정상 증가 제외한 중도 붕괴비"
-            : "Mid-session busts excl. Turn-1 cold start",
+            ? "공식 /usage·statusLine에 없는 서브에이전트 5m TTL 적중률"
+            : "5m-TTL sidechain hit rate omitted by official /usage & statusLine",
         isLeak: true,
+      },
+      {
+        num: "04",
+        metric: lang === "ko" ? "미스 2 도구변경" : "Miss 2 tools",
+        title: lang === "ko" ? "미스 횟수·원인" : "Misses & Cause",
+        note:
+          lang === "ko"
+            ? "last_miss_cause로 원인 즉시 표기 · → leakmeter fix"
+            : "Reads last_miss_cause inline · → leakmeter fix",
+        isLeak: true,
+      },
+      {
+        num: "05",
+        metric: `TTL ${formatCountdown(ttlSeconds)}`,
+        title: lang === "ko" ? "캐시 잔여 TTL" : "Active Cache TTL",
+        note:
+          lang === "ko"
+            ? "구독 메인 기본 1h · expires_at 기준 카운트다운"
+            : "1h default for subscriber main chat · expires_at countdown",
+        isLeak: false,
       },
     ],
     [lang, ttlSeconds],
@@ -427,34 +440,45 @@ export function StatuslineLanding({
         num: "01",
         title:
           lang === "ko"
-            ? "증분 tail-offset 판독 (p95 < 100ms)"
-            : "Incremental tail-offset reader (p95 < 100ms)",
+            ? "공식 statusLine 필드 + 서브에이전트 분리"
+            : "Official statusLine fields + subagent split",
         body:
           lang === "ko"
-            ? "매 턴 statusLine 훅이 JSONL 끝부분 숫자 usage 필드만 읽어 전체 로그를 재스캔하지 않습니다."
-            : "Reads only numeric usage bytes appended since the last turn via inode/offset caching.",
+            ? "rate_limits·prompt_cache를 1순위로 읽고, 공식에 없는 서브에이전트 캐시만 JSONL 숫자 usage로 보강합니다. 달러($)는 API 사용자에게만 기본 표시됩니다."
+            : "Reads rate_limits & prompt_cache first, supplementing missing subagent metrics via numeric JSONL usage. Leak $ is shown by default for API users only.",
       },
       {
         num: "02",
         title:
           lang === "ko"
-            ? "메인 vs 서브에이전트 분리 계측"
-            : "Main vs sidechain subagent isolation",
+            ? "미스 직후 한도 변화 기록 (관찰값, 인과 아님)"
+            : "Observed limit-change log (not causal)",
         body:
           lang === "ko"
-            ? "메인은 94% 적중해도 서브에이전트가 18%로 떨어지며 발생하는 1.25× 재작성 누수를 즉시 표시합니다."
-            : "Separates healthy main-thread cache hits from cold 5m-TTL sidechain rewrites.",
+            ? "7일치 작은 JSONL에 (ts, 세션 해시, 5h %, resets_at, misses)를 기록합니다. 다른 기기·claude.ai 사용과 섞일 수 있어 관찰값으로만 표기하며 창 변경 시 차분하지 않습니다."
+            : "Logs (ts, hashed session, 5h %, resets_at, misses) for 7 days. Shared with claude.ai and other devices, so deltas are strictly observational and skip window resets.",
       },
       {
         num: "03",
         title:
           lang === "ko"
-            ? "정직한 3-Bucket 누수 회계"
-            : "Honest 3-bucket leak accounting",
+            ? "leakmeter fix — 원인별 처방 · 안전 --apply"
+            : "leakmeter fix — cause prescriptions & safe --apply",
         body:
           lang === "ko"
-            ? "불가피한 첫 턴 콜드스타트와 정상 대화 증가분은 빼고, 줄일 수 있는 중도 붕괴 비용만 누수로 잡습니다."
-            : "Excludes Turn-1 cold start and normal growth; reports only avoidable mid-session busts.",
+            ? "system_prompt_changed(줄 번호·규칙명), tools_changed(.mcp.json 목록), ttl_expired_5m(/compact 권고), 서브에이전트 사실 수치, likely_server_side(할 일 없음)를 정리합니다."
+            : "Maps system_prompt_changed, tools_changed, ttl_expired_5m, factual subagent stats, and likely_server_side. --apply only moves volatile CLAUDE.md header lines with --undo backup.",
+      },
+      {
+        num: "04",
+        title:
+          lang === "ko"
+            ? "증분 tail-offset 판독 (p95 < 100ms)"
+            : "Incremental tail-offset reader (p95 < 100ms)",
+        body:
+          lang === "ko"
+            ? "매 턴 statusLine 훅이 JSONL 끝부분 숫자 usage 필드만 읽어 전체 로그를 재스캔하지 않고 원문은 0바이트 전송합니다."
+            : "Reads only newly appended numeric usage bytes via inode/offset caching with zero bytes uploaded.",
       },
     ],
     [lang],
@@ -484,15 +508,15 @@ export function StatuslineLanding({
             >
               {lang === "ko" ? (
                 <>
-                  매 턴 새는 <em className="italic text-[var(--leak-text)]">Claude</em>{" "}
-                  청구서,
-                  <br className="hidden sm:inline" /> 상태줄 계량기로 잽니다.
+                  <em className="italic text-[var(--leak-text)]">한도</em>가 왜
+                  빨리 닳는지,
+                  <br className="hidden sm:inline" /> 한 줄로 봅니다.
                 </>
               ) : (
                 <>
-                  Measure what your{" "}
-                  <em className="italic text-[var(--leak-text)]">Claude bill</em>{" "}
-                  leaks between turns.
+                  See why your{" "}
+                  <em className="italic text-[var(--leak-text)]">limits</em>{" "}
+                  drain, in one line.
                 </>
               )}
             </h1>
@@ -500,8 +524,8 @@ export function StatuslineLanding({
           <div className="min-w-0 lg:col-span-4 lg:pb-1">
             <p className="border-l-2 border-[var(--rule-strong)] pl-3.5 text-sm leading-relaxed text-[var(--ink-secondary)]">
               {lang === "ko"
-                ? "statusLine 훅 한 줄로 캐시 적중률·서브에이전트 누수·TTL 카운트다운을 잽니다. 총액만 보는 도구와 달리 첫 턴 콜드스타트를 뺀 중도 캐시 붕괴 누수액만 분리합니다."
-                : "One statusLine hook tracks cache hit rate, subagent leaks, and TTL countdown. Unlike cost-only tools, it separates avoidable mid-session cache busts from Turn-1 cold starts."}
+                ? "공식 /usage·statusLine은 메인 대화만 봅니다. Leakmeter는 구독 5h 한도와 캐시, 공식에 없는 서브에이전트 적중률, 미스 원인별 처방, 7일 기록을 한 줄로 묶습니다. 한도 변화는 관찰값이며 인과를 단정하지 않습니다."
+                : "Official /usage & statusLine show only the main chat. Leakmeter adds your 5h limit beside cache hit rate, subagent cache, cause-specific fixes, and 7-day history. Limit deltas are observed, not causal."}
             </p>
           </div>
         </div>
@@ -524,7 +548,7 @@ export function StatuslineLanding({
             </div>
 
             <div className="px-4 py-5 sm:px-6 sm:py-7">
-              <div className="statusline-typing flex flex-wrap items-baseline gap-x-2.5 gap-y-2.5 font-mono text-[1.05rem] leading-tight tracking-tight tabular-nums sm:text-xl md:flex-nowrap md:justify-between md:gap-x-3 md:text-[1.15rem] lg:text-[1.55rem] xl:text-[1.8rem]">
+              <div className="statusline-typing flex flex-wrap items-baseline gap-x-2.5 gap-y-2.5 font-mono text-[0.95rem] leading-tight tracking-tight tabular-nums sm:text-lg md:flex-nowrap md:justify-between md:gap-x-2 md:text-[0.95rem] lg:text-[1.22rem] xl:text-[1.45rem]">
                 <span className="inline-flex items-baseline gap-2 whitespace-nowrap">
                   <span
                     className="select-none text-[var(--terminal-muted)]"
@@ -540,7 +564,7 @@ export function StatuslineLanding({
                     className="inline-flex flex-col items-start gap-1"
                   >
                     <span className="font-bold text-[var(--terminal-fg)]">
-                      {lang === "ko" ? "캐시 94%" : "Cache 94%"}
+                      5h 42% ↺2:10
                     </span>
                     <span
                       aria-hidden="true"
@@ -549,7 +573,7 @@ export function StatuslineLanding({
                   </span>
                 </span>
 
-                <span className="inline-flex items-baseline gap-2.5 whitespace-nowrap md:contents">
+                <span className="inline-flex items-baseline gap-2 whitespace-nowrap md:contents">
                   <span
                     className="select-none text-[var(--terminal-muted)]"
                     aria-hidden="true"
@@ -563,18 +587,17 @@ export function StatuslineLanding({
                     }}
                     className="inline-flex flex-col items-start gap-1"
                   >
-                    <span className="inline-flex items-center gap-1.5 font-bold text-[var(--terminal-leak)]">
-                      <span>{lang === "ko" ? "서브 18%" : "Sub 18%"}</span>
-                      <WarningTriGlyph className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" />
+                    <span className="font-bold text-[var(--terminal-fg)]">
+                      {lang === "ko" ? "캐시 91%" : "Cache 91%"}
                     </span>
                     <span
                       aria-hidden="true"
-                      className="h-[2px] w-full bg-[var(--terminal-leak)]"
+                      className="h-[2px] w-full bg-white/35"
                     />
                   </span>
                 </span>
 
-                <span className="inline-flex items-baseline gap-2.5 whitespace-nowrap md:contents">
+                <span className="inline-flex items-baseline gap-2 whitespace-nowrap md:contents">
                   <span
                     className="select-none text-[var(--terminal-muted)]"
                     aria-hidden="true"
@@ -588,17 +611,18 @@ export function StatuslineLanding({
                     }}
                     className="inline-flex flex-col items-start gap-1"
                   >
-                    <span className="font-medium text-[var(--terminal-fg)]">
-                      TTL {formatCountdown(ttlSeconds)}
+                    <span className="inline-flex items-center gap-1 font-bold text-[var(--terminal-leak)]">
+                      <span>{lang === "ko" ? "서브 18%" : "Sub 18%"}</span>
+                      <WarningTriGlyph className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
                     </span>
                     <span
                       aria-hidden="true"
-                      className="h-[2px] w-full bg-white/35"
+                      className="h-[2px] w-full bg-[var(--terminal-leak)]"
                     />
                   </span>
                 </span>
 
-                <span className="inline-flex items-baseline gap-2.5 whitespace-nowrap md:contents">
+                <span className="inline-flex items-baseline gap-2 whitespace-nowrap md:contents">
                   <span
                     className="select-none text-[var(--terminal-muted)]"
                     aria-hidden="true"
@@ -613,7 +637,7 @@ export function StatuslineLanding({
                     className="inline-flex flex-col items-start gap-1"
                   >
                     <span className="font-bold text-[var(--terminal-leak)]">
-                      {lang === "ko" ? "세션 누수 $0.84" : "Leak $0.84"}
+                      {lang === "ko" ? "미스 2 도구변경" : "Miss 2 tools"}
                     </span>
                     <span
                       aria-hidden="true"
@@ -621,12 +645,41 @@ export function StatuslineLanding({
                     />
                   </span>
                 </span>
+
+                <span className="inline-flex items-baseline gap-2 whitespace-nowrap md:contents">
+                  <span
+                    className="select-none text-[var(--terminal-muted)]"
+                    aria-hidden="true"
+                  >
+                    ·
+                  </span>
+
+                  <span
+                    ref={(el) => {
+                      segRefs.current[4] = el;
+                    }}
+                    className="inline-flex flex-col items-start gap-1"
+                  >
+                    <span className="font-medium text-[var(--terminal-fg)]">
+                      TTL {formatCountdown(ttlSeconds)}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="h-[2px] w-full bg-white/35"
+                    />
+                  </span>
+                </span>
               </div>
+              <p className="mt-3 font-mono text-[10px] text-[var(--terminal-muted)]">
+                {lang === "ko"
+                  ? "※ 구독자(rate_limits 있음) 기본 출력 예시 · API 사용자는 누수 $ 표시"
+                  : "※ Subscriber mode (rate_limits present) · API mode shows avoidable leak $"}
+              </p>
             </div>
           </div>
 
           {/* Desktop SVG Leader Lines (originating from bottom datum edge of terminal plate) */}
-          {leaderGeo && leaderGeo.paths.length === 4 && (
+          {leaderGeo && leaderGeo.paths.length === SEGMENT_COUNT && (
             <svg
               aria-hidden="true"
               data-testid="hero-leaders"
@@ -647,13 +700,15 @@ export function StatuslineLanding({
                     strokeLinejoin="miter"
                     className={leadersSettled ? undefined : "leader-path"}
                     onAnimationEnd={
-                      idx === 3 ? () => setLeadersSettled(true) : undefined
+                      idx === SEGMENT_COUNT - 1
+                        ? () => setLeadersSettled(true)
+                        : undefined
                     }
                     style={
                       leadersSettled
                         ? undefined
                         : ({
-                            "--leader-delay": `${420 + idx * 100}ms`,
+                            "--leader-delay": `${420 + idx * 90}ms`,
                           } as React.CSSProperties)
                     }
                   />
@@ -677,10 +732,10 @@ export function StatuslineLanding({
             </svg>
           )}
 
-          {/* Callout Annotations (01..04) — Open Drafting Callouts (No Card Boxes) */}
+          {/* Callout Annotations (01..05) — Open Drafting Callouts (No Card Boxes) */}
           <ol
             style={calloutCols ? { gridTemplateColumns: calloutCols } : undefined}
-            className="relative z-10 mt-5 grid grid-cols-1 gap-3 border-l border-[var(--rule-strong)] pl-4 md:mt-14 md:grid-cols-4 md:gap-5 md:border-l-0 md:pl-0"
+            className="relative z-10 mt-5 grid grid-cols-1 gap-3 border-l border-[var(--rule-strong)] pl-4 md:mt-14 md:grid-cols-5 md:gap-4 md:border-l-0 md:pl-0"
           >
             {callouts.map((c, idx) => (
               <li
@@ -815,6 +870,34 @@ export function StatuslineLanding({
                       ? "복사됨"
                       : "Copied"
                     : "watch"}
+                </span>
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-white/15 bg-black/35 px-3.5 py-2.5 font-mono text-[11px] sm:text-xs">
+              <div className="min-w-0 flex-1">
+                <code className="block whitespace-pre-wrap break-words text-[var(--terminal-fg)]">
+                  <span className="select-none text-[var(--terminal-muted)]">$ </span>
+                  npx -y leakmeter{" "}
+                  <span className="whitespace-nowrap">fix</span>
+                </code>
+              </div>
+              <button
+                type="button"
+                onClick={() => void copyCommand("fix", FIX_CMD)}
+                className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[2px] border border-white/25 px-2 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--terminal-fg)] transition hover:bg-white hover:text-[#16140f]"
+              >
+                {copiedKey === "fix" ? (
+                  <CheckGlyph className="h-3 w-3" />
+                ) : (
+                  <CopyGlyph className="h-3 w-3" />
+                )}
+                <span>
+                  {copiedKey === "fix"
+                    ? lang === "ko"
+                      ? "복사됨"
+                      : "Copied"
+                    : "fix"}
                 </span>
               </button>
             </div>

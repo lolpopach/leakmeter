@@ -1,0 +1,72 @@
+import type { LimitObservationEntry, LimitObservationSummary } from "./limitLog.mjs";
+
+export interface VolatileHeaderHit {
+  file: string;
+  line: number;
+  key: string;
+  ruleId: string;
+  autoFixable: boolean;
+}
+
+export interface FixPrescription {
+  cause:
+    | "system_prompt_changed"
+    | "tools_changed"
+    | "ttl_expired_5m"
+    | "subagent_low_hit"
+    | "likely_server_side";
+  severity: "warning" | "info";
+  title: string;
+  evidence: string;
+  action: string;
+  docUrl: string;
+  autoFixable: boolean;
+  volatileHits?: VolatileHeaderHit[];
+  mcpServers?: string[];
+}
+
+export interface FixReport {
+  targetDir: string;
+  days: number;
+  lang: "ko" | "en";
+  observedDisclaimer: string;
+  limitSummary: LimitObservationSummary;
+  mcpServerNames: string[];
+  volatileHits: VolatileHeaderHit[];
+  prescriptions: FixPrescription[];
+}
+
+export const DOC_URLS: {
+  promptCaching: string;
+  costs: string;
+  statusline: string;
+};
+
+export function buildFixReport(options?: {
+  targetDir?: string;
+  lang?: "ko" | "en";
+  days?: number;
+  nowMs?: number;
+  homeDir?: string;
+  cacheDir?: string;
+  claudeProjectsDir?: string;
+  projectOnly?: boolean;
+  scan?: Record<string, unknown>;
+  telemetry?: Record<string, unknown>;
+  observations?: LimitObservationEntry[];
+}): FixReport;
+
+export function formatFixReport(
+  report: FixReport,
+  options?: { lang?: "ko" | "en"; color?: boolean },
+): string;
+
+export function applyFixToProject(targetDir?: string): {
+  status: "applied" | "noop" | "no_claude_md";
+  primaryFile: string | null;
+  backupDir: string | null;
+  archiveFile: string | null;
+  movedLineNumbers: number[];
+  movedKeys?: string[];
+  movedCount: number;
+};

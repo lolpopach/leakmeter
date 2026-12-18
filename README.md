@@ -1,8 +1,12 @@
 <img src="assets/icon.svg" width="64" height="64" alt="ERA icon">
 
-# Leakmeter (by ERA) — Dec 2026 Cache-Leak X-Ray & Context Auditor (`v4.0`)
+# Leakmeter (by ERA) — Dec 2026 Limits, Cache-Leak X-Ray & Context Auditor (`v4.0`)
 
-**100% local Claude Code statusline meter, 7-day cache-leak X-Ray, startup context & MCP auditor, Cross-Agent Sync tool, interactive diet simulator, and high-res PNG share-card studio.**
+**한도가 왜 빨리 닳는지, 한 줄로.** 100% local Claude Code statusline meter, 7-day observation & cache-leak X-Ray, cause-specific `leakmeter fix` prescriptions, startup context & MCP auditor, Cross-Agent Sync tool, and PNG share-card studio.
+
+Official Claude Code `/usage` & `statusLine` cover the **main conversation** only. Leakmeter adds **(1) subscriber 5h limits + cache on one line**, **(2) subagent cache hit rate**, **(3) cause-specific `leakmeter fix` prescriptions**, and **(4) 7-day observation history** — with dollar leak (`$`) shown by default only for API users (when `rate_limits` is absent).
+
+> **Note on rate limits**: Subscription limit `%` weighting and formula are private, and limits are shared with `claude.ai` and other devices. Post-miss limit deltas are **observational only (not causal)**.
 
 Drop `~/.claude/projects` `.jsonl` session logs directly in your browser (via OOM-proof 4 MB slice streaming) for an honest **3-bucket cache audit** — or inspect `CLAUDE.md`, `.claude/rules/*.md`, `MEMORY.md`, `.mcp.json`, `SKILL.md`, `AGENTS.md`, `.cursor/rules/*.mdc`, and verified `/context` outputs locally with **0 bytes uploaded**.
 
@@ -55,8 +59,13 @@ npm run preview:worker
 # Install Claude Code statusLine hook (backs up ~/.claude/settings.json; never overwrites existing)
 npx -y leakmeter statusline --install
 
-# Live terminal dashboard (7d trend, Main vs Sub, Top 5 worst sessions)
+# Live terminal dashboard (5h/7d limits, observed miss deltas, 7d trend, Main vs Sub, fix summary)
 npx -y leakmeter watch
+
+# Cause-by-cause cache-miss prescriptions (--apply safely moves CLAUDE.md volatile header lines)
+npx -y leakmeter fix
+npx -y leakmeter fix --apply
+npx -y leakmeter fix --undo
 
 # Scan current repo + ~/.claude configs + 7-day 3-bucket JSONL X-Ray
 npx -y leakmeter --sessions 7d
@@ -71,18 +80,26 @@ npx -y leakmeter /path/to/repo --project-only --apply
 npx -y leakmeter /path/to/repo --undo
 ```
 
-## ccusage와 차이 (vs `ccusage statusline` · 확인일: 2026-12-19)
+## 비교 (vs Claude Code 기본 `/usage`·`statusLine` · `ccusage statusline` · 확인일: 2026-12-19)
 
-`ccusage` v20.1.3의 `statusline`은 모델명·세션/일간/5시간 블록 비용(블록 남은 시간)·시간당 burn rate·컨텍스트 사용량(%)을 보여 줍니다. Leakmeter는 청구 블록 추적을 대체하지 않고, 프롬프트 캐시 누수 계측에 집중합니다.
+공식 Claude Code `/usage`·`statusLine`은 **메인 대화**의 캐시 상태·적중률·구독 한도(`rate_limits`)와 일반 권고(CLAUDE.md 줄이기, `/effort` 낮추기, 자리 비우기 전 `/compact`)를 제공합니다. `ccusage` v20.1.3은 모델명·세션/일간/5시간 블록 비용·burn rate·컨텍스트 사용량(%)에 집중합니다. Leakmeter는 공식이 보지 않는 **서브에이전트 캐시·원인별 구체 처방(`leakmeter fix`)·며칠치 관찰 기록**을 한 줄로 묶어 줍니다.
 
-| 항목 | `ccusage statusline` (v20.1.3) | Leakmeter (`leakmeter statusline`) |
-| :--- | :--- | :--- |
-| 캐시 적중률 (%) | 미표시 | 표시 (매 턴 증분 tail 읽기) |
-| 메인 vs 서브에이전트 분리 적중률 | 미표시 | 분리 표시 (`서브 XX% ⚠`) |
-| 프롬프트 캐시 TTL 카운트다운 (5m/1h) | 미표시 *(5시간 결제 블록 남은 시간만 표시)* | 표시 (`TTL M:SS` / `만료`) |
-| 콜드스타트·정상 증가 vs 중도 붕괴 누수액 분리 | 미표시 *(세션·일간·블록 총비용 표시)* | 표시 (첫 턴 콜드스타트·정상 증가 제외) |
+| 항목 | Claude Code 기본 `/usage`·`statusLine` | `ccusage statusline` (v20.1.3) | Leakmeter (`leakmeter statusline` / `watch` / `fix`) |
+| :--- | :--- | :--- | :--- |
+| 구독 한도 (`5h`/`7d` % · 리셋) | 제공 (`rate_limits`, Pro/Max/Ultra) | 미표시 *(5시간 결제 블록 추정)* | 표시 (공식 필드 1순위 · 달러는 API 사용자에게만 기본 표시) |
+| 메인 대화 캐시 적중률 · TTL | 제공 (`prompt_cache`, v2.1.251+) | 미표시 | 표시 (공식 필드 1순위, 없으면 JSONL 폴백) |
+| 미스 직후 한도 변화 기록 *(관찰값, 인과 아님)* | 미제공 *(단일 시점)* | 미표시 | 7일치 JSONL 관찰 기록 *(창 변경·타 기기 혼재 단서 표기)* |
+| **서브에이전트 캐시 적중률** | **미포함 (메인 대화만)** | 미표시 | **분리 표시 (`서브 XX% ⚠`)** |
+| **미스 원인별 구체 처방 (`fix`)** | 일반 권고만 (`/usage`, 10%+ 시) | 미제공 | **원인별 줄 번호·`.mcp.json`·안전 `--apply`/`--undo`** |
+| **며칠치 캐시·미스 기록** | 미제공 *(현재 세션 위주)* | 일간/월간 비용 집계 | **7일 추세·원인 분포 (`watch` / `--sessions 7d`)** |
+| API 누수 달러 분리 *(콜드스타트·정상 증가 제외)* | 미제공 | 총비용 표시 | API 사용자(no `rate_limits`) 기본 표시 |
+
+※ 구독 한도 % 환산 공식은 비공개이며 `claude.ai`·다른 기기 사용과 공유됩니다. 따라서 Leakmeter는 "한도의 X%를 캐시 미스로 날렸다"고 단정하지 않고 **"미스 직후 한도 변화(관찰값, 인과 아님)"**로만 표기합니다.
 
 출처 (확인일 2026-12-19):
+- [Claude Code `statusLine` 공식 문서](https://code.claude.com/docs/en/statusline.md)
+- [Claude Code `/usage` · 비용 권고 공식 문서](https://code.claude.com/docs/en/costs.md)
+- [Claude Code prompt caching 공식 문서](https://code.claude.com/docs/en/prompt-caching.md)
 - [`ryoppippi/ccusage` statusline 공식 문서](https://github.com/ryoppippi/ccusage/blob/main/docs/guide/statusline.md)
 - 로컬 검증: `npx -y ccusage@latest statusline --help` 및 샘플 stdin 실행 (`ccusage 20.1.3`)
 

@@ -1,3 +1,8 @@
+export const VOLATILE_CACHE_BREAKER_RE: RegExp;
+export function findVolatileCacheBreakerLines(
+  content: string,
+  headLimit?: number,
+): Array<{ line: number; key: string; ruleId: string }>;
 export function estimateTokens(text: string): number;
 export function parseSections(
   content: string,

@@ -11,12 +11,14 @@ function printHelp() {
 Usage:
   leakmeter statusline [--install] [--lang ko|en] [--transcript <path>]
   leakmeter watch [path] [--days 7] [--interval 3000] [--once]
+  leakmeter fix [path] [--days 7] [--apply] [--undo] [--json]
   leakmeter [path] [options]
 
-Statusline & Watch Commands:
-  statusline             Read Claude Code stdin JSON & print 1-line cache/TTL/leak status
+Statusline, Watch & Fix Commands:
+  statusline             Read Claude Code stdin JSON & print 1-line limits/cache/TTL status
   statusline --install   Add statusLine to ~/.claude/settings.json (backs up; never overwrites existing)
-  watch [path]           Live full-screen terminal dashboard (7d trend, Main vs Sub, Top 5, diagnostics)
+  watch [path]           Live full-screen terminal dashboard (limits, 7d trend, Main vs Sub, fix summary)
+  fix [path]             Show cause-by-cause cache-miss prescriptions (--apply moves CLAUDE.md volatile header lines safely)
 
 Scan Options:
   --project-only         Scan only the target project (skip ~/.claude & desktop MCPs)
@@ -157,6 +159,7 @@ Options:
     sessionId: opts.sessionId ?? stdinData.sessionId,
     modelId: stdinData.modelId,
     promptCache: stdinData.promptCache,
+    rateLimits: stdinData.rateLimits,
     currentUsage: stdinData.currentUsage,
     cacheDir: opts.cacheDir,
     lang: opts.lang === "en" ? "en" : "ko",
@@ -184,6 +187,7 @@ async function runWatchSubcommand(argv) {
     color: undefined,
     claudeProjectsDir: undefined,
     homeDir: undefined,
+    cacheDir: undefined,
     help: false,
   };
 
@@ -207,6 +211,8 @@ async function runWatchSubcommand(argv) {
       opts.claudeProjectsDir = argv[++i];
     } else if (a === "--home-dir" && argv[i + 1]) {
       opts.homeDir = argv[++i];
+    } else if (a === "--cache-dir" && argv[i + 1]) {
+      opts.cacheDir = argv[++i];
     } else if (!a.startsWith("-")) opts.targetDir = a;
   }
 
@@ -275,6 +281,116 @@ function parseScanArgs(argv) {
   return opts;
 }
 
+async function runFixSubcommand(argv) {
+  const opts = {
+    targetDir: ".",
+    days: 7,
+    lang: "ko",
+    apply: false,
+    undo: false,
+    json: false,
+    projectOnly: false,
+    color: undefined,
+    cacheDir: undefined,
+    claudeProjectsDir: undefined,
+    homeDir: undefined,
+    help: false,
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "-h" || a === "--help") opts.help = true;
+    else if (a === "--apply") opts.apply = true;
+    else if (a === "--undo") opts.undo = true;
+    else if (a === "--json") opts.json = true;
+    else if (a === "--project-only") opts.projectOnly = true;
+    else if (a === "--color") opts.color = true;
+    else if (a === "--no-color") opts.color = false;
+    else if (a === "--lang" && argv[i + 1]) opts.lang = argv[++i];
+    else if (a.startsWith("--lang=")) opts.lang = a.split("=")[1];
+    else if (a === "--days" && argv[i + 1]) opts.days = parseDaysArg(argv[++i]);
+    else if (a.startsWith("--days=")) opts.days = parseDaysArg(a.split("=")[1]);
+    else if (a === "--cache-dir" && argv[i + 1]) opts.cacheDir = argv[++i];
+    else if (a === "--claude-projects-dir" && argv[i + 1]) {
+      opts.claudeProjectsDir = argv[++i];
+    } else if (a === "--home-dir" && argv[i + 1]) opts.homeDir = argv[++i];
+    else if (!a.startsWith("-")) opts.targetDir = a;
+  }
+
+  if (opts.help) {
+    console.log(`Usage: leakmeter fix [path] [options]
+
+Options:
+  --days <N>        Observation & JSONL window in days (default: 7)
+  --apply           Safely move volatile CLAUDE.md header lines (creates .leakmeter-backup)
+  --undo            Restore the latest .leakmeter-backup snapshot byte-for-byte
+  --lang <ko|en>    Output language (default: ko)
+  --json            Output sanitized JSON report
+  --project-only    Scan only target project configs
+  -h, --help        Show help
+`);
+    process.exit(0);
+  }
+
+  if (opts.undo) {
+    const { undoLastDiet } = await import("../src/applyDiet.mjs");
+    const undone = undoLastDiet(opts.targetDir);
+    if (opts.json) {
+      console.log(JSON.stringify(undone, null, 2));
+    } else {
+      console.log(`\nRestored snapshot ${undone.snapshot}`);
+      console.log(`  Restored files: ${undone.restoredFiles.join(", ") || "none"}`);
+      console.log(`  Removed created files: ${undone.removedFiles.join(", ") || "none"}\n`);
+    }
+    process.exit(0);
+  }
+
+  const { applyFixToProject, buildFixReport, formatFixReport } =
+    await import("../src/fix.mjs");
+
+  const report = buildFixReport({
+    targetDir: opts.targetDir,
+    days: opts.days,
+    lang: opts.lang === "en" ? "en" : "ko",
+    projectOnly: opts.projectOnly,
+    cacheDir: opts.cacheDir,
+    claudeProjectsDir: opts.claudeProjectsDir,
+    homeDir: opts.homeDir,
+  });
+
+  const applied = opts.apply ? applyFixToProject(opts.targetDir) : null;
+
+  if (opts.json) {
+    console.log(JSON.stringify({ ...report, applied }, null, 2));
+    process.exit(0);
+  }
+
+  process.stdout.write(
+    formatFixReport(report, {
+      lang: opts.lang === "en" ? "en" : "ko",
+      color: opts.color ?? Boolean(process.stdout.isTTY && !process.env.NO_COLOR),
+    }),
+  );
+
+  if (applied) {
+    if (applied.status === "applied") {
+      console.log(
+        `\nApplied safe header fix: ${applied.primaryFile} lines [${applied.movedLineNumbers.join(", ")}] -> ${applied.archiveFile}`,
+      );
+      console.log(
+        `  Backup snapshot: ${applied.backupDir} (rollback anytime with \`leakmeter fix --undo\`)`,
+      );
+    } else if (applied.status === "noop") {
+      console.log(
+        `\nNo volatile header lines found in ${applied.primaryFile} top 35 lines (nothing modified).`,
+      );
+    } else {
+      console.log("\nNo CLAUDE.md found to modify (nothing modified).");
+    }
+  }
+  process.exit(0);
+}
+
 const rawArgs = process.argv.slice(2);
 const subcmd = rawArgs[0];
 
@@ -282,6 +398,8 @@ if (subcmd === "statusline") {
   await runStatuslineSubcommand(rawArgs.slice(1));
 } else if (subcmd === "watch") {
   await runWatchSubcommand(rawArgs.slice(1));
+} else if (subcmd === "fix") {
+  await runFixSubcommand(rawArgs.slice(1));
 }
 
 const opts = parseScanArgs(rawArgs);

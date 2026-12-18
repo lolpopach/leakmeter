@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { estimateTokens, parseSections } from "./scanner.mjs";
+import {
+  estimateTokens,
+  findVolatileCacheBreakerLines,
+  parseSections,
+} from "./scanner.mjs";
 
 const BACKUP_ROOT = ".leakmeter-backup";
 // Keep reading legacy backup directories created before the rename from contextdiet.
@@ -341,5 +345,117 @@ export function undoLastDiet(targetDir = ".") {
     snapshot: path.join(activeRootName, latestStamp),
     restoredFiles,
     removedFiles,
+  };
+}
+
+function createBackupSnapshotDir(absRoot) {
+  const baseStamp = new Date().toISOString().replace(/[:.]/g, "-");
+  let stamp = baseStamp;
+  let suffix = 1;
+  while (fs.existsSync(path.join(absRoot, BACKUP_ROOT, stamp))) {
+    stamp = `${baseStamp}-${suffix++}`;
+  }
+  const backupRelDir = path.join(BACKUP_ROOT, stamp);
+  const backupAbsDir = assertInsideRoot(absRoot, path.join(absRoot, backupRelDir));
+  const backupFilesDir = path.join(backupAbsDir, "files");
+  fs.mkdirSync(backupFilesDir, { recursive: true });
+  return { backupRelDir, backupAbsDir, backupFilesDir };
+}
+
+/**
+ * Safely move volatile header lines (matching PROMPT_CACHE_BREAKER in the top 35 lines)
+ * out of CLAUDE.md / .claude/CLAUDE.md into `docs/volatile-metadata.md`, using the same
+ * `.leakmeter-backup/<timestamp>/manifest.json` snapshot format that `undoLastDiet()` restores.
+ * Returns line numbers & rule metadata only (zero raw line contents).
+ */
+export function applyVolatileHeaderFix(targetDir = ".") {
+  const absRoot = fs.realpathSync(path.resolve(targetDir));
+  const candidates = ["CLAUDE.md", ".claude/CLAUDE.md"];
+  const primaryRel = candidates.find((rel) =>
+    fs.existsSync(path.join(absRoot, rel)),
+  );
+
+  if (!primaryRel) {
+    return {
+      status: "no_claude_md",
+      primaryFile: null,
+      backupDir: null,
+      archiveFile: null,
+      movedLineNumbers: [],
+      movedCount: 0,
+    };
+  }
+
+  const primaryAbs = assertInsideRoot(absRoot, path.join(absRoot, primaryRel));
+  const originalContent = fs.readFileSync(primaryAbs, "utf8");
+  const volatileMatches = findVolatileCacheBreakerLines(originalContent, 35);
+
+  if (volatileMatches.length === 0) {
+    return {
+      status: "noop",
+      primaryFile: primaryRel,
+      backupDir: null,
+      archiveFile: null,
+      movedLineNumbers: [],
+      movedCount: 0,
+    };
+  }
+
+  const movedSet = new Set(volatileMatches.map((m) => m.line));
+  const newline = originalContent.includes("\r\n") ? "\r\n" : "\n";
+  const allLines = originalContent.split(/\r?\n/);
+  const keptLines = [];
+  const movedLines = [];
+
+  for (let i = 0; i < allLines.length; i++) {
+    if (movedSet.has(i + 1)) {
+      movedLines.push(allLines[i]);
+    } else {
+      keptLines.push(allLines[i]);
+    }
+  }
+
+  const { backupRelDir, backupAbsDir, backupFilesDir } =
+    createBackupSnapshotDir(absRoot);
+  const manifest = {
+    version: 1,
+    kind: "volatile_header_fix",
+    createdAt: new Date().toISOString(),
+    backedUpFiles: [],
+    createdFiles: [],
+  };
+
+  const archiveRel = "docs/volatile-metadata.md";
+  const archiveAbs = assertInsideRoot(absRoot, path.join(absRoot, archiveRel));
+
+  backupFile(absRoot, primaryRel, backupFilesDir, manifest);
+  backupFile(absRoot, archiveRel, backupFilesDir, manifest);
+
+  fs.writeFileSync(primaryAbs, keptLines.join(newline), "utf8");
+
+  fs.mkdirSync(path.dirname(archiveAbs), { recursive: true });
+  const header = fs.existsSync(archiveAbs)
+    ? `${fs.readFileSync(archiveAbs, "utf8").trimEnd()}\n\n`
+    : `# Volatile Metadata (moved from ${primaryRel})\n\n`;
+  fs.writeFileSync(
+    archiveAbs,
+    `${header}${movedLines.join("\n")}\n`,
+    "utf8",
+  );
+
+  fs.writeFileSync(
+    path.join(backupAbsDir, "manifest.json"),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+    "utf8",
+  );
+
+  return {
+    status: "applied",
+    primaryFile: primaryRel,
+    backupDir: backupRelDir,
+    archiveFile: archiveRel,
+    movedLineNumbers: volatileMatches.map((m) => m.line),
+    movedKeys: volatileMatches.map((m) => m.key),
+    movedCount: volatileMatches.length,
   };
 }

@@ -1,4 +1,6 @@
 import type { SessionCacheTelemetry } from "../../../src/lib/engine/types";
+import type { FixReport } from "./fix.mjs";
+import type { LimitObservationEntry, LimitObservationSummary } from "./limitLog.mjs";
 
 export interface WatchSnapshot {
   days: number;
@@ -18,6 +20,8 @@ export interface WatchSnapshot {
       saveableTokens: number;
     }>;
   };
+  limitSummary?: LimitObservationSummary;
+  fixReport?: FixReport;
 }
 
 export function stripAnsi(str: string): string;
@@ -33,10 +37,12 @@ export function collectWatchSnapshot(options?: {
   days?: number;
   targetDir?: string;
   homeDir?: string;
+  cacheDir?: string;
   claudeProjectsDir?: string;
   projectOnly?: boolean;
   agent?: string;
   nowMs?: number;
+  observations?: LimitObservationEntry[];
 }): WatchSnapshot;
 
 export function runWatchDashboard(options?: {
@@ -45,6 +51,7 @@ export function runWatchDashboard(options?: {
   once?: boolean;
   targetDir?: string;
   homeDir?: string;
+  cacheDir?: string;
   claudeProjectsDir?: string;
   projectOnly?: boolean;
   agent?: string;
