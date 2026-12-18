@@ -674,7 +674,12 @@ export function parseSections(content, fileName) {
 
 function parseMcpServers(content, fileName, homeDir) {
   try {
-    const parsed = JSON.parse(stripJsonCommentsAndTrailingCommas(content));
+    let parsed;
+    try {
+      parsed = JSON.parse(content); // fast path: ~/.claude.json is plain JSON and often 200KB+
+    } catch {
+      parsed = JSON.parse(stripJsonCommentsAndTrailingCommas(content));
+    }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
     const maps = [];
     for (const key of ["mcpServers", "mcp_servers", "servers"]) {

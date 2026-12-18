@@ -307,101 +307,185 @@ function buildPrescriptions({
  * - usage.input_tokens EXCLUDES cache_read_input_tokens and cache_creation_input_tokens.
  * - Reads ONLY numeric usage metadata and booleans — 0 bytes of prompt text retained.
  */
-function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd }) {
+// Per-file parse cache: numeric usage rows only (no prompt text). Unchanged files are not reread;
+// growing (append-only) session files are read from the last consumed byte offset.
+const CLAUDE_PARSE_CACHE_VERSION = 2;
+
+function claudeParseCachePath(claudeProjectsDir, cacheDir) {
+  const dir = cacheDir ?? path.join(os.tmpdir(), "leakmeter-statusline-cache");
+  let h = 0;
+  for (const ch of path.resolve(claudeProjectsDir)) h = (Math.imul(h, 31) + ch.charCodeAt(0)) | 0;
+  return path.join(dir, `claude-parse-v${CLAUDE_PARSE_CACHE_VERSION}-${(h >>> 0).toString(36)}.json`);
+}
+
+function loadClaudeParseCache(cachePath) {
+  try {
+    const obj = JSON.parse(fs.readFileSync(cachePath, "utf8"));
+    if (obj?.v === CLAUDE_PARSE_CACHE_VERSION && obj.files && typeof obj.files === "object") return obj.files;
+  } catch {
+    // missing or corrupt cache: full parse
+  }
+  return {};
+}
+
+function saveClaudeParseCache(cachePath, files) {
+  try {
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true, mode: 0o700 });
+    const tmp = `${cachePath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ v: CLAUDE_PARSE_CACHE_VERSION, files }), { mode: 0o600 });
+    fs.renameSync(tmp, cachePath);
+  } catch {
+    // cache is an optimization only
+  }
+}
+
+/** Streams complete lines from byte `start`; returns the offset just past the last newline. */
+function streamLinesFromOffset(filePath, start, onLine) {
+  const fd = fs.openSync(filePath, "r");
+  const buf = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+  let pos = start;
+  let carry = null;
+  try {
+    let n;
+    while ((n = fs.readSync(fd, buf, 0, READ_CHUNK_BYTES, pos)) > 0) {
+      pos += n;
+      const data = carry ? Buffer.concat([carry, buf.subarray(0, n)]) : buf.subarray(0, n);
+      let s = 0;
+      let i;
+      while ((i = data.indexOf(10, s)) !== -1) {
+        onLine(data.toString("utf8", s, i));
+        s = i + 1;
+      }
+      carry = s < data.length ? Buffer.from(data.subarray(s)) : null;
+    }
+    const consumed = pos - (carry ? carry.length : 0);
+    // An unterminated tail is parsed now but re-read next time (dedupe by message id absorbs it).
+    if (carry) onLine(carry.toString("utf8"));
+    return consumed;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// Row layout: [key, sessionId, cwd|null, isSidechain(0/1), rawAgentId, ts, model, uncachedInput, cacheRead, cacheWrite, eph5m, eph1h, output]
+function parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry) {
+  let lastKnownCwd = entry.lastCwd ?? null;
+  let anon = entry.anon ?? 0;
+  const rows = entry.rows;
+  // Claude writes one line per content block with the same message id: keep the heaviest row per key.
+  const rowIdx = new Map(rows.map((r, i) => [r[0], i]));
+  entry.offset = streamLinesFromOffset(filePath, entry.offset ?? 0, (line) => {
+    if (!line || !line.includes('"usage"')) return;
+    let obj;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (typeof obj.cwd === "string" && obj.cwd.trim()) lastKnownCwd = obj.cwd.trim();
+    const usage = obj?.message?.usage;
+    if (!usage || typeof usage !== "object") return;
+    const num = (v) => Math.max(0, Number(v ?? 0) || 0);
+    const uncachedInput = num(usage.input_tokens);
+    const output = num(usage.output_tokens);
+    const cacheRead = num(usage.cache_read_input_tokens);
+    const cacheWrite = num(usage.cache_creation_input_tokens);
+    if (uncachedInput + output + cacheRead + cacheWrite === 0) return;
+    const ts = obj.timestamp !== undefined ? Math.max(0, parseTimestampMs(obj.timestamp)) : 0;
+    const key = obj.message?.id
+      ? `msg:${obj.message.id}`
+      : obj.uuid
+        ? `uuid:${obj.uuid}`
+        : `anon:${fileKey}:${anon++}`;
+    const rawAgentId =
+      typeof obj.agentId === "string" && obj.agentId.trim()
+        ? obj.agentId.trim()
+        : typeof obj.agent_id === "string" && obj.agent_id.trim()
+          ? obj.agent_id.trim()
+          : "";
+    const row = [
+      key,
+      String(obj.sessionId ?? obj.session_id ?? fallbackSession),
+      typeof obj.cwd === "string" && obj.cwd.trim() ? obj.cwd.trim() : lastKnownCwd,
+      obj.isSidechain ? 1 : 0,
+      rawAgentId,
+      ts,
+      String(obj.message?.model ?? "claude-sonnet-5-5"),
+      uncachedInput,
+      cacheRead,
+      cacheWrite,
+      num(usage.cache_creation?.ephemeral_5m_input_tokens),
+      num(usage.cache_creation?.ephemeral_1h_input_tokens),
+      output,
+    ];
+    const prev = rowIdx.get(key);
+    if (prev === undefined) {
+      rowIdx.set(key, rows.length);
+      rows.push(row);
+    } else if (uncachedInput + output + cacheRead + cacheWrite >= rows[prev][7] + rows[prev][12] + rows[prev][8] + rows[prev][9]) {
+      rows[prev] = row;
+    }
+  });
+  entry.lastCwd = lastKnownCwd;
+  entry.anon = anon;
+}
+
+function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheDir, useCache = true }) {
   const filterCandidates = resolveCwdCandidates(filterCwd);
   const jsonlFiles = collectJsonlFiles(claudeProjectsDir, 3);
   const turnMap = new Map();
-  let anonIdx = 0;
   let filesScanned = 0;
   let totalBytesScanned = 0;
+
+  const cachePath = useCache ? claudeParseCachePath(claudeProjectsDir, cacheDir) : null;
+  const oldCache = cachePath ? loadClaudeParseCache(cachePath) : {};
+  // Cache holds files in this run's time window; a --cwd filter must not evict them.
+  const newCache = {};
+  let cacheDirty = false;
 
   for (const filePath of jsonlFiles) {
     try {
       const stat = fs.statSync(filePath);
       if (stat.mtimeMs < cutoffMs - 86_400_000) continue;
       const dirMatched = claudeDirMatchesFilter(filePath, claudeProjectsDir, filterCandidates);
-      if (filterCandidates && !dirMatched) continue;
+      if (filterCandidates && !dirMatched) {
+        if (oldCache[filePath]) newCache[filePath] = oldCache[filePath];
+        continue;
+      }
       filesScanned++;
       totalBytesScanned += stat.size;
       const fallbackSession = path.basename(filePath, ".jsonl");
       const fileKey = path.relative(claudeProjectsDir, filePath) || path.basename(filePath);
       const topProjectDir = fileKey.split(path.sep)[0] || "";
-      let lastKnownCwd = null;
 
-      streamLinesSync(filePath, (line) => {
-        if (!line || !line.includes('"usage"')) return;
-        let obj;
-        try {
-          obj = JSON.parse(line);
-        } catch {
-          return;
+      let entry = oldCache[filePath];
+      const unchanged = entry && entry.size === stat.size && entry.mtimeMs === stat.mtimeMs;
+      if (!unchanged) {
+        // Appended file: continue from offset. Shrunk/replaced file: start over.
+        if (!entry || !(stat.size > entry.size) || !Array.isArray(entry.rows)) {
+          entry = { offset: 0, rows: [], lastCwd: null, anon: 0 };
         }
-        if (typeof obj.cwd === "string" && obj.cwd.trim()) {
-          lastKnownCwd = obj.cwd.trim();
-        }
-        const usage = obj?.message?.usage;
-        if (!usage || typeof usage !== "object") return;
+        parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry);
+        entry.size = stat.size;
+        entry.mtimeMs = stat.mtimeMs;
+        cacheDirty = true;
+      }
+      newCache[filePath] = entry;
 
-        let tsMs = 0;
-        if (obj.timestamp !== undefined) {
-          const parsedTs = parseTimestampMs(obj.timestamp);
-          if (parsedTs > 0) {
-            if (parsedTs < cutoffMs) return;
-            tsMs = parsedTs;
-          }
-        }
-
-        const turnCwd =
-          typeof obj.cwd === "string" && obj.cwd.trim()
-            ? obj.cwd.trim()
-            : lastKnownCwd;
+      for (const r of entry.rows) {
+        const [key, sessionId, rowCwd, sidechain, rawAgentId, tsMs, model, uncachedInput, cacheRead, cacheWrite, eph5m, eph1h, output] = r;
+        if (tsMs > 0 && tsMs < cutoffMs) continue;
         if (filterCandidates) {
-          const okByEvent = turnCwd ? matchesCwdFilter(turnCwd, filterCandidates) : dirMatched;
-          if (!okByEvent) return;
+          const okByEvent = rowCwd ? matchesCwdFilter(rowCwd, filterCandidates) : dirMatched;
+          if (!okByEvent) continue;
         }
-
-        const uncachedInput = Math.max(0, Number(usage.input_tokens ?? 0) || 0);
-        const output = Math.max(0, Number(usage.output_tokens ?? 0) || 0);
-        const cacheRead = Math.max(
-          0,
-          Number(usage.cache_read_input_tokens ?? 0) || 0,
-        );
-        const cacheWrite = Math.max(
-          0,
-          Number(usage.cache_creation_input_tokens ?? 0) || 0,
-        );
-        const eph5m = Math.max(
-          0,
-          Number(usage.cache_creation?.ephemeral_5m_input_tokens ?? 0) || 0,
-        );
-        const eph1h = Math.max(
-          0,
-          Number(usage.cache_creation?.ephemeral_1h_input_tokens ?? 0) || 0,
-        );
-
-        const weight = uncachedInput + output + cacheRead + cacheWrite;
-        if (weight === 0) return;
-
-        const key = obj.message?.id
-          ? `msg:${obj.message.id}`
-          : obj.uuid
-            ? `uuid:${obj.uuid}`
-            : `anon:${anonIdx++}`;
-
-        const rawAgentId =
-          typeof obj.agentId === "string" && obj.agentId.trim()
-            ? obj.agentId.trim()
-            : typeof obj.agent_id === "string" && obj.agent_id.trim()
-              ? obj.agent_id.trim()
-              : "";
-        const isSidechain = Boolean(obj.isSidechain);
+        const isSidechain = sidechain === 1;
         const subChainId = rawAgentId ? `agent:${rawAgentId}` : `file:${fileKey}`;
-        const model = String(obj.message?.model ?? "claude-sonnet-5-5");
-
+        const weight = uncachedInput + output + cacheRead + cacheWrite;
         const candidate = {
           agent: "claude",
-          sessionId: String(obj.sessionId ?? obj.session_id ?? fallbackSession),
-          cwd: turnCwd || (topProjectDir ? `claude-project:${topProjectDir}` : null),
+          sessionId,
+          cwd: rowCwd || (topProjectDir ? `claude-project:${topProjectDir}` : null),
           isSidechain,
           chainId: isSidechain ? `sub:${subChainId}` : "main",
           ts: tsMs,
@@ -417,15 +501,16 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd }) {
           output,
           weight,
         };
-
         const existing = turnMap.get(key);
-        if (!existing || candidate.weight >= existing.weight) {
-          turnMap.set(key, candidate);
-        }
-      });
+        if (!existing || candidate.weight >= existing.weight) turnMap.set(key, candidate);
+      }
     } catch {
       // skip unreadable file
     }
+  }
+
+  if (cachePath && (cacheDirty || Object.keys(oldCache).length !== Object.keys(newCache).length)) {
+    saveClaudeParseCache(cachePath, newCache);
   }
 
   return {
@@ -1618,6 +1703,8 @@ export function auditClaudeSessions(options = {}) {
     cutoffMs,
     nowMs,
     filterCwd: options.cwd,
+    cacheDir: options.parseCacheDir,
+    useCache: options.parseCache !== false,
   });
   return aggregateNormalizedTurns(readRes.turns, {
     ...readRes,
@@ -1771,6 +1858,8 @@ export function auditSessionsByAgent(options = {}) {
       cutoffMs,
       nowMs,
       filterCwd: options.cwd,
+      cacheDir: options.parseCacheDir,
+      useCache: options.parseCache !== false,
     });
     readResults.push(r);
     byAgent.claude = aggregateNormalizedTurns(r.turns, { ...r, days, nowMs, startedAt });

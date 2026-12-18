@@ -77,6 +77,10 @@ export interface SessionAuditOptions {
   cwd?: string;
   includeWorktrees?: boolean;
   maxWorktrees?: number;
+  /** Directory for the Claude per-file parse cache (default: OS temp). */
+  parseCacheDir?: string;
+  /** Set false to bypass the parse cache. */
+  parseCache?: boolean;
 }
 
 export const SUPPORTED_SESSION_AGENTS: readonly SessionAgentId[];
@@ -97,6 +101,8 @@ export function auditClaudeSessions(options?: {
   homeDir?: string;
   claudeProjectsDir?: string;
   cwd?: string;
+  parseCacheDir?: string;
+  parseCache?: boolean;
 }): AgentSessionTelemetry;
 
 export function auditCodexSessions(options?: {
