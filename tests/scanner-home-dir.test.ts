@@ -18,7 +18,7 @@ describe("scanProject run from the home directory", () => {
     fs.writeFileSync(path.join(home, "repo/CLAUDE.md"), "# nested repo\n".repeat(50));
 
     const r = scanProject(home, { homeDir: home });
-    const names = r.files.map((f: { name: string }) => f.name);
+    const names = (r.files as { name: string }[]).map((f) => f.name);
     expect(names.some((n: string) => n.includes(".agent/skills"))).toBe(false);
     expect(names.some((n: string) => n.includes("repo/CLAUDE.md"))).toBe(false);
     expect(names.some((n: string) => n.endsWith(".claude/CLAUDE.md"))).toBe(true);

@@ -28,7 +28,9 @@ describe("Standalone CLI npm packaging integrity", () => {
 
     expect(bundled).toBe(shared);
     expect(pkg.name).toBe("leakmeter");
-    expect(pkg.version).toBe("0.1.0");
+    expect(
+      fs.readFileSync(path.resolve(process.cwd(), "packages/cli/bin/leakmeter.mjs"), "utf8"),
+    ).toContain(`const VERSION = "${pkg.version}";`);
     expect(pkg.license).toBe("MIT");
     expect(pkg.bin.leakmeter).toBe("./bin/leakmeter.mjs");
     expect(pkg.files).toContain("data/");
