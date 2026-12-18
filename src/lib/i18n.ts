@@ -128,7 +128,8 @@ export const DICT = {
     shareTitle: "Viral X-Ray & Diet Share Card Studio",
     shareSub:
       "Export a high-res PNG card for Threads, Reddit r/ClaudeCode, or X. Strictly anonymized — 0 prompt text, 0 paths, 0 secrets.",
-    cardModeCache: "Cache X-Ray Card",
+    cardModeSubscriber: "Subscriber Limit Card",
+    cardModeCache: "API ($) Cache Card",
     cardModeDiet: "Context Diet Card",
     formatSquare: "Threads Square (1080×1080)",
     formatLandscape: "Reddit / X Wide (1200×630)",
@@ -284,7 +285,8 @@ export const DICT = {
     shareTitle: "바이럴 X-Ray & 다이어트 공유 카드 스튜디오",
     shareSub:
       "Threads, Reddit r/ClaudeCode, X에 바로 올릴 수 있는 고해상도 PNG 카드를 생성합니다. 프롬프트 원문·경로·비밀값은 1바이트도 포함되지 않습니다.",
-    cardModeCache: "캐시 X-Ray 카드",
+    cardModeSubscriber: "구독 한도 카드",
+    cardModeCache: "API ($) 캐시 카드",
     cardModeDiet: "컨텍스트 다이어트 카드",
     formatSquare: "Threads 정사각형 (1080×1080)",
     formatLandscape: "Reddit / X 가로형 (1200×630)",

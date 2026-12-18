@@ -9,7 +9,7 @@ import type { Lang } from "./i18n";
 
 export type CardFormat = "square" | "landscape";
 export type CardTheme = "light" | "dark";
-export type CardMode = "cache" | "diet";
+export type CardMode = "subscriber" | "cache" | "diet";
 
 interface Palette {
   bgOuter: string;
@@ -25,6 +25,7 @@ interface Palette {
   barTrack: string;
   barCold: string;
   barIncr: string;
+  barServer: string;
 }
 
 const LIGHT_PALETTE: Palette = {
@@ -41,6 +42,7 @@ const LIGHT_PALETTE: Palette = {
   barTrack: "#DED6C6",
   barCold: "#8C8475",
   barIncr: "#474238",
+  barServer: "#B5AD9E",
 };
 
 const DARK_PALETTE: Palette = {
@@ -57,6 +59,7 @@ const DARK_PALETTE: Palette = {
   barTrack: "#2E2A22",
   barCold: "#6E675A",
   barIncr: "#C6BFB1",
+  barServer: "#4F493E",
 };
 
 const FONT_SERIF = '"Instrument Serif", "IBM Plex Sans KR", Georgia, serif';
@@ -282,6 +285,532 @@ function fmtCompact(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(0)}K`;
   return n.toLocaleString();
+}
+
+function getSubscriberBreakdown(st: SessionCacheTelemetry) {
+  const mc = st.subscriberSummary?.missCauses;
+  if (mc) {
+    const tools = Math.max(0, Math.round(mc.toolsChanged ?? 0));
+    const sys = Math.max(0, Math.round(mc.systemPromptChanged ?? 0));
+    const ttl = Math.max(0, Math.round(mc.ttlExpired ?? 0));
+    const server = Math.max(0, Math.round(mc.serverSide ?? 0));
+    const total = tools + sys + ttl + server;
+    return { tools, sys, ttl, server, total, hasExactCauses: true };
+  }
+  const ttl = Math.max(0, Math.round(st.bustByReason.ttlExpiry.events));
+  const sys = Math.max(0, Math.round(st.bustByReason.prefixMutation.events));
+  const tools = 0;
+  const server = 0;
+  const total = Math.max(st.cacheBustEvents, ttl + sys);
+  return { tools, sys, ttl, server, total, hasExactCauses: false };
+}
+
+function getSubscriberOneLineFix(
+  st: SessionCacheTelemetry,
+  lang: Lang,
+  causes: ReturnType<typeof getSubscriberBreakdown>,
+): string {
+  if (lang === "ko" && st.subscriberSummary?.topPrescriptionKo) {
+    return st.subscriberSummary.topPrescriptionKo;
+  }
+  if (lang === "en" && st.subscriberSummary?.topPrescriptionEn) {
+    return st.subscriberSummary.topPrescriptionEn;
+  }
+  const ranked: Array<{ key: "ttl" | "tools" | "sys" | "server"; count: number }> = [
+    { key: "ttl", count: causes.ttl },
+    { key: "tools", count: causes.tools },
+    { key: "sys", count: causes.sys },
+    { key: "server", count: causes.server },
+  ];
+  ranked.sort((a, b) => b.count - a.count);
+
+  const top = ranked[0];
+  if (!top || top.count === 0) {
+    return lang === "ko"
+      ? "leakmeter fix 로 원인별 처방 확인"
+      : "Run leakmeter fix for cause-specific next steps";
+  }
+  if (top.key === "ttl") {
+    return lang === "ko"
+      ? "자리 비우기 전 /compact 실행 (공식 권고)"
+      : "Run /compact before stepping away (official tip)";
+  }
+  if (top.key === "tools") {
+    return lang === "ko"
+      ? "세션 중 MCP 서버 연결·해제 변경 피하기"
+      : "Keep MCP server/tool list fixed during a session";
+  }
+  if (top.key === "sys") {
+    return lang === "ko"
+      ? "지침 상단의 시각·동적 출력 항목 분리 (leakmeter fix)"
+      : "Move timestamps/dynamic header lines out (leakmeter fix)";
+  }
+  return lang === "ko"
+    ? "서버 측 추정 미스 — 사용자가 할 일 없음"
+    : "Likely server-side miss — no user action needed";
+}
+
+function drawFittedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  fallbackFont?: string,
+) {
+  if (ctx.measureText(text).width <= maxWidth) {
+    ctx.fillText(text, x, y);
+    return;
+  }
+  if (fallbackFont) {
+    const prev = ctx.font;
+    ctx.font = fallbackFont;
+    if (ctx.measureText(text).width <= maxWidth) {
+      ctx.fillText(text, x, y);
+      ctx.font = prev;
+      return;
+    }
+    ctx.font = prev;
+  }
+  let out = text;
+  while (out.length > 4 && ctx.measureText(`${out}…`).width > maxWidth) {
+    out = out.slice(0, -1);
+  }
+  ctx.fillText(`${out}…`, x, y);
+}
+
+function renderSubscriberCard(params: {
+  ctx: CanvasRenderingContext2D;
+  width: number;
+  height: number;
+  telemetry: SessionCacheTelemetry;
+  format: CardFormat;
+  lang: Lang;
+  p: Palette;
+}) {
+  const { ctx, width, height, telemetry: st, format, lang, p } = params;
+  const isDemo = Boolean(st.isDemoSample);
+  const badgeText = isDemo
+    ? lang === "ko"
+      ? `데모 · SAMPLE ${st.days}D`
+      : `DEMO SAMPLE · ${st.days}D`
+    : `LOCAL · ${st.days}D`;
+
+  const { pad, cardH, innerX, innerW, contentTopY } = drawCardFrame({
+    ctx,
+    width,
+    height,
+    format,
+    p,
+    subtitle:
+      lang === "ko"
+        ? "by ERA · 구독 한도 계량기"
+        : "by ERA · Subscriber Limit Meter",
+    badgeText,
+    badgeIsAlert: isDemo,
+  });
+
+  const isSq = format === "square";
+  let y = contentTopY;
+
+  ctx.fillStyle = p.textPrimary;
+  ctx.font = `400 ${isSq ? 38 : 29}px ${FONT_SERIF}`;
+  ctx.fillText(
+    lang === "ko"
+      ? `최근 ${st.days}일 캐시 · 한도 계측${isDemo ? " (데모)" : ""}`
+      : `${st.days}-Day Cache & Limit Meter${isDemo ? " (Demo)" : ""}`,
+    innerX,
+    y + 18,
+  );
+  y += isSq ? 54 : 38;
+
+  // Row 1: Main vs Subagent hit bars (left 56%) + Observed post-miss limit delta (right 44%)
+  const heroH = isSq ? 222 : 156;
+  const gap = 20;
+  const leftW = Math.round(innerW * 0.56);
+  const rightW = innerW - leftW - gap;
+
+  strokeSharpRect(ctx, innerX, y, leftW, heroH, p.borderStrong, 1);
+
+  const lx = innerX + 24;
+  const lw = leftW - 48;
+  ctx.fillStyle = p.textMuted;
+  ctx.font = `700 12px ${FONT_MONO}`;
+  ctx.fillText(
+    lang === "ko"
+      ? "01 / 메인 vs 서브에이전트 적중률"
+      : "01 / MAIN VS SUBAGENT HIT RATE",
+    lx,
+    y + (isSq ? 26 : 21),
+  );
+
+  const mainRate = st.mainCacheHitRatePct ?? st.cacheHitRatePct;
+  const subRate = st.subagentCacheHitRatePct;
+
+  const mY = y + (isSq ? 66 : 50);
+  ctx.fillStyle = p.textPrimary;
+  ctx.font = `600 ${isSq ? 18 : 14}px ${FONT_SANS}`;
+  ctx.fillText(
+    lang === "ko"
+      ? `메인 (${st.mainTurns.toLocaleString()}턴)`
+      : `Main (${st.mainTurns.toLocaleString()} turns)`,
+    lx,
+    mY,
+  );
+  ctx.textAlign = "right";
+  ctx.fillStyle = p.textPrimary;
+  ctx.font = `700 ${isSq ? 26 : 20}px ${FONT_MONO}`;
+  ctx.fillText(`${mainRate}%`, lx + lw, mY);
+  ctx.textAlign = "left";
+
+  ctx.fillStyle = p.barTrack;
+  ctx.fillRect(lx, mY + 16, lw, 12);
+  ctx.fillStyle = p.textPrimary;
+  ctx.fillRect(
+    lx,
+    mY + 16,
+    Math.max(10, Math.round((mainRate / 100) * lw)),
+    12,
+  );
+
+  const sY = y + (isSq ? 138 : 102);
+  const subLow = subRate !== null && subRate < 50;
+  ctx.fillStyle = p.textPrimary;
+  ctx.font = `600 ${isSq ? 18 : 14}px ${FONT_SANS}`;
+  ctx.fillText(
+    lang === "ko"
+      ? `서브에이전트 (${st.subagentTurns.toLocaleString()}턴)`
+      : `Subagent (${st.subagentTurns.toLocaleString()} turns)`,
+    lx,
+    sY,
+  );
+  ctx.textAlign = "right";
+  ctx.fillStyle = subLow ? p.leak : p.textPrimary;
+  ctx.font = `700 ${isSq ? 26 : 20}px ${FONT_MONO}`;
+  ctx.fillText(subRate !== null ? `${subRate}%` : "N/A", lx + lw, sY);
+  ctx.textAlign = "left";
+
+  ctx.fillStyle = p.barTrack;
+  ctx.fillRect(lx, sY + 16, lw, 12);
+  ctx.fillStyle = subLow ? p.leak : p.textSecondary;
+  ctx.fillRect(
+    lx,
+    sY + 16,
+    subRate !== null ? Math.max(8, Math.round((subRate / 100) * lw)) : 0,
+    12,
+  );
+
+  ctx.fillStyle = p.textMuted;
+  ctx.font = `500 ${isSq ? 12 : 11}px ${FONT_SANS}`;
+  ctx.fillText(
+    lang === "ko"
+      ? "구독 메인 기본 1시간 · 서브에이전트 5분 유지"
+      : "Main default 1h cache · Subagent 5m cache",
+    lx,
+    y + heroH - (isSq ? 22 : 15),
+  );
+
+  // Right Box: Post-miss observed limit delta (NOT causal)
+  const rx = innerX + leftW + gap;
+  fillSharpRect(ctx, rx, y, rightW, heroH, p.leakSoft);
+  strokeSharpRect(ctx, rx, y, rightW, heroH, p.leak, 1);
+
+  const rPad = 24;
+  ctx.fillStyle = p.leak;
+  ctx.font = `700 12px ${FONT_MONO}`;
+  ctx.fillText(
+    lang === "ko" ? "02 / 미스 직후 한도 변화" : "02 / POST-MISS LIMIT DELTA",
+    rx + rPad,
+    y + (isSq ? 26 : 21),
+  );
+
+  ctx.fillStyle = p.textSecondary;
+  ctx.font = `600 ${isSq ? 13 : 11}px ${FONT_SANS}`;
+  ctx.fillText(
+    isDemo
+      ? lang === "ko"
+        ? "데모 · 관찰값, 인과 아님"
+        : "Demo · observed, not causal"
+      : lang === "ko"
+        ? "관찰값, 인과 아님"
+        : "Observed, not causal",
+    rx + rPad,
+    y + (isSq ? 48 : 39),
+  );
+
+  const delta = st.subscriberSummary?.observedMissLimitDeltaPct;
+  const intervals = st.subscriberSummary?.observedMissIntervals;
+  const hasDelta = typeof delta === "number" && Number.isFinite(delta);
+
+  ctx.fillStyle = hasDelta ? p.leak : p.textMuted;
+  ctx.font = `700 ${isSq ? (hasDelta ? 58 : 44) : hasDelta ? 42 : 30}px ${FONT_MONO}`;
+  ctx.fillText(
+    hasDelta ? `${delta >= 0 ? "+" : ""}${delta}%p` : lang === "ko" ? "미수집" : "N/A",
+    rx + rPad,
+    y + (isSq ? 114 : 84),
+  );
+
+  const causes = getSubscriberBreakdown(st);
+  ctx.fillStyle = p.textPrimary;
+  ctx.font = `600 ${isSq ? 15 : 12}px ${FONT_SANS}`;
+  const subDeltaLine = hasDelta
+    ? lang === "ko"
+      ? `${st.days}일 미스 ${causes.total}회${intervals ? ` · 관찰 구간 ${intervals}회` : ""}`
+      : `${causes.total} misses / ${st.days}d${intervals ? ` · ${intervals} intervals` : ""}`
+    : lang === "ko"
+      ? "상태줄 훅 설치 후 7일 누적"
+      : "Install statusLine hook to log 7d";
+  drawFittedText(ctx, subDeltaLine, rx + rPad, y + (isSq ? 164 : 116), rightW - rPad * 2);
+
+  ctx.fillStyle = p.textMuted;
+  ctx.font = `500 ${isSq ? 12 : 10}px ${FONT_SANS}`;
+  drawFittedText(
+    ctx,
+    lang === "ko"
+      ? "claude.ai · 다른 기기 사용과 섞일 수 있음"
+      : "Shared with claude.ai & other devices",
+    rx + rPad,
+    y + heroH - (isSq ? 22 : 15),
+    rightW - rPad * 2,
+  );
+
+  y += heroH + (isSq ? 28 : 18);
+
+  // Row 2: 7-day miss count & cause distribution (4 causes)
+  ctx.fillStyle = p.textMuted;
+  ctx.font = `700 12px ${FONT_MONO}`;
+  ctx.fillText(
+    lang === "ko"
+      ? `03 / ${st.days}일 미스 원인 분포`
+      : `03 / ${st.days}D MISS CAUSES`,
+    innerX,
+    y,
+  );
+  ctx.textAlign = "right";
+  ctx.fillStyle = p.textPrimary;
+  ctx.font = `700 12px ${FONT_MONO}`;
+  ctx.fillText(
+    lang === "ko"
+      ? `총 ${causes.total}회 미스${isDemo ? " (데모)" : ""}`
+      : `${causes.total} TOTAL MISSES${isDemo ? " (DEMO)" : ""}`,
+    innerX + innerW,
+    y,
+  );
+  ctx.textAlign = "left";
+  y += isSq ? 18 : 14;
+
+  const barH = isSq ? 18 : 14;
+  const barTotal = Math.max(1, causes.tools + causes.sys + causes.ttl + causes.server);
+  const wTools = Math.round((causes.tools / barTotal) * innerW);
+  const wSys = Math.round((causes.sys / barTotal) * innerW);
+  const wTtl = Math.round((causes.ttl / barTotal) * innerW);
+  const wServer = Math.max(0, innerW - wTools - wSys - wTtl);
+
+  ctx.fillStyle = p.barTrack;
+  ctx.fillRect(innerX, y, innerW, barH);
+  ctx.fillStyle = p.leak;
+  ctx.fillRect(innerX, y, wTools, barH);
+  ctx.fillStyle = p.textPrimary;
+  ctx.fillRect(innerX + wTools, y, wSys, barH);
+  ctx.fillStyle = p.barCold;
+  ctx.fillRect(innerX + wTools + wSys, y, wTtl, barH);
+  ctx.fillStyle = p.barServer;
+  ctx.fillRect(innerX + wTools + wSys + wTtl, y, wServer, barH);
+  strokeSharpRect(ctx, innerX, y, innerW, barH, p.borderStrong, 1);
+
+  y += barH + (isSq ? 16 : 12);
+
+  const causeItems = [
+    {
+      label: lang === "ko" ? "도구변경" : "Tools changed",
+      count: causes.tools,
+      color: p.leak,
+      highlight: causes.tools > 0,
+      na: !causes.hasExactCauses && causes.tools === 0,
+    },
+    {
+      label: lang === "ko" ? "시스템프롬프트변경" : "Prompt changed",
+      count: causes.sys,
+      color: p.textPrimary,
+      highlight: false,
+      na: false,
+    },
+    {
+      label: lang === "ko" ? "TTL만료" : "TTL expired",
+      count: causes.ttl,
+      color: p.barCold,
+      highlight: false,
+      na: false,
+    },
+    {
+      label: lang === "ko" ? "서버" : "Server-side",
+      count: causes.server,
+      color: p.barServer,
+      highlight: false,
+      na: !causes.hasExactCauses && causes.server === 0,
+    },
+  ];
+
+  const tileGap = 12;
+  const tileW = (innerW - tileGap * 3) / 4;
+  const tileH = isSq ? 108 : 70;
+
+  causeItems.forEach((item, idx) => {
+    const bx = innerX + idx * (tileW + tileGap);
+    if (item.highlight) {
+      fillSharpRect(ctx, bx, y, tileW, tileH, p.leakSoft);
+    }
+    strokeSharpRect(
+      ctx,
+      bx,
+      y,
+      tileW,
+      tileH,
+      item.highlight ? p.leak : p.borderStrong,
+      1,
+    );
+
+    ctx.fillStyle = item.color;
+    ctx.fillRect(bx + 14, y + (isSq ? 16 : 11), 9, 9);
+
+    ctx.fillStyle = item.highlight ? p.leak : p.textSecondary;
+    ctx.font = `700 ${isSq ? 14 : 11}px ${FONT_SANS}`;
+    drawFittedText(ctx, item.label, bx + 28, y + (isSq ? 21 : 16), tileW - 40);
+
+    const valStr = item.na
+      ? "—"
+      : lang === "ko"
+        ? `${item.count}회`
+        : `${item.count}`;
+    ctx.fillStyle = item.highlight ? p.leak : p.textPrimary;
+    ctx.font = `700 ${isSq ? 30 : 22}px ${FONT_MONO}`;
+    ctx.fillText(valStr, bx + 14, y + (isSq ? 60 : 42));
+
+    const pctStr = item.na
+      ? lang === "ko"
+        ? "훅 필요"
+        : "hook req."
+      : `${Math.round((item.count / barTotal) * 100)}%`;
+    ctx.fillStyle = p.textMuted;
+    ctx.font = `500 ${isSq ? 12 : 10}px ${FONT_MONO}`;
+    ctx.fillText(pctStr, bx + 14, y + tileH - (isSq ? 16 : 11));
+  });
+
+  y += tileH + (isSq ? 26 : 18);
+
+  // Row 3: One-line prescription
+  const rxBoxH = isSq ? 112 : 74;
+  strokeSharpRect(ctx, innerX, y, innerW, rxBoxH, p.borderStrong, 1);
+  fillSharpRect(ctx, innerX, y, 6, rxBoxH, p.borderStrong);
+
+  ctx.fillStyle = p.textMuted;
+  ctx.font = `700 12px ${FONT_MONO}`;
+  ctx.fillText(
+    lang === "ko" ? "04 / 처방 1줄" : "04 / ONE-LINE FIX",
+    innerX + 24,
+    y + (isSq ? 26 : 20),
+  );
+  ctx.textAlign = "right";
+  ctx.fillStyle = p.textMuted;
+  ctx.font = `600 11px ${FONT_MONO}`;
+  ctx.fillText("npx -y leakmeter fix", innerX + innerW - 22, y + (isSq ? 26 : 20));
+  ctx.textAlign = "left";
+
+  const oneLineFix = getSubscriberOneLineFix(st, lang, causes);
+  ctx.fillStyle = p.textPrimary;
+  ctx.font = `700 ${isSq ? 22 : 17}px ${FONT_SANS}`;
+  drawFittedText(
+    ctx,
+    oneLineFix,
+    innerX + 24,
+    y + (isSq ? 70 : 48),
+    innerW - 48,
+    `700 ${isSq ? 17 : 14}px ${FONT_SANS}`,
+  );
+
+  // Row 4 (Square only): 7-day daily miss count bars (counts, NOT dollars)
+  if (isSq) {
+    y += rxBoxH + 24;
+    const trendH = 192;
+    strokeSharpRect(ctx, innerX, y, innerW, trendH, p.borderStrong, 1);
+
+    ctx.fillStyle = p.textMuted;
+    ctx.font = `700 12px ${FONT_MONO}`;
+    ctx.fillText(
+      lang === "ko"
+        ? `05 / ${st.days}일 일별 미스 횟수 추이 (${st.sessionsCount}세션 · ${st.turnsCount.toLocaleString()}턴)`
+        : `05 / DAILY MISS COUNT (${st.sessionsCount} SESSIONS · ${st.turnsCount.toLocaleString()} TURNS)`,
+      innerX + 22,
+      y + 24,
+    );
+
+    const pts = st.dailyTrend.slice(-7);
+    if (pts.length > 0) {
+      const maxBust = Math.max(1, ...pts.map((d) => d.bustEvents));
+      const chartX = innerX + 34;
+      const chartW = innerW - 68;
+      const slotW = chartW / pts.length;
+      const colW = Math.min(48, Math.max(18, slotW * 0.52));
+      const baseLineY = y + trendH - 48;
+
+      ctx.strokeStyle = p.border;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(chartX, baseLineY);
+      ctx.lineTo(chartX + chartW, baseLineY);
+      ctx.stroke();
+
+      pts.forEach((d, idx) => {
+        const cx = chartX + idx * slotW + slotW / 2;
+        const colH = Math.max(6, Math.round((d.bustEvents / maxBust) * 86));
+        const by = baseLineY - colH;
+        ctx.fillStyle = d.bustEvents > 0 ? p.leak : p.textPrimary;
+        ctx.fillRect(cx - colW / 2, by, colW, colH);
+
+        ctx.textAlign = "center";
+        ctx.fillStyle = p.textPrimary;
+        ctx.font = `700 13px ${FONT_MONO}`;
+        ctx.fillText(`${d.bustEvents}`, cx, by - 10);
+
+        ctx.fillStyle = p.textMuted;
+        ctx.font = `600 12px ${FONT_MONO}`;
+        ctx.fillText(d.date.slice(5), cx, baseLineY + 18);
+        ctx.fillStyle = p.textSecondary;
+        ctx.font = `600 11px ${FONT_MONO}`;
+        ctx.fillText(`${d.cacheHitRatePct}%`, cx, baseLineY + 34);
+      });
+      ctx.textAlign = "left";
+    }
+  }
+
+  // Footer
+  const footerY = pad + cardH - (isSq ? 34 : 22);
+  ctx.strokeStyle = p.borderStrong;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(innerX, footerY - (isSq ? 24 : 20));
+  ctx.lineTo(innerX + innerW, footerY - (isSq ? 24 : 20));
+  ctx.stroke();
+
+  ctx.fillStyle = p.textSecondary;
+  ctx.font = `600 ${isSq ? 13 : 12}px ${FONT_SANS}`;
+  ctx.fillText(
+    isDemo
+      ? lang === "ko"
+        ? "데모 샘플 수치 · 원문 전송 0바이트 · 달러($)는 API 사용자 모드"
+        : "Demo sample data · 0 bytes uploaded · Dollars ($) in API mode"
+      : lang === "ko"
+        ? "로컬 기록 기반 · 원문 전송 0바이트 · 달러($)는 API 사용자 모드"
+        : "Local telemetry · 0 bytes uploaded · Dollars ($) in API mode",
+    innerX,
+    footerY,
+  );
+
+  ctx.textAlign = "right";
+  ctx.fillStyle = p.textPrimary;
+  ctx.font = `700 14px ${FONT_MONO}`;
+  ctx.fillText("leakmeter · by ERA", innerX + innerW, footerY);
+  ctx.textAlign = "left";
 }
 
 function renderCacheXrayCard(params: {
@@ -900,7 +1429,30 @@ export function renderShareCard(params: {
 
   const p = theme === "light" ? LIGHT_PALETTE : DARK_PALETTE;
   const resolvedMode: CardMode =
-    params.mode === "cache" && report.sessionTelemetry ? "cache" : "diet";
+    params.mode === "subscriber" && report.sessionTelemetry
+      ? "subscriber"
+      : params.mode === "cache" && report.sessionTelemetry
+        ? "cache"
+        : params.mode === "diet"
+          ? "diet"
+          : report.sessionTelemetry
+            ? report.sessionTelemetry.subscriberSummary?.hasRateLimits
+              ? "subscriber"
+              : "cache"
+            : "diet";
+
+  if (resolvedMode === "subscriber" && report.sessionTelemetry) {
+    renderSubscriberCard({
+      ctx,
+      width,
+      height,
+      telemetry: report.sessionTelemetry,
+      format,
+      lang,
+      p,
+    });
+    return;
+  }
 
   if (resolvedMode === "cache" && report.sessionTelemetry) {
     renderCacheXrayCard({
@@ -969,7 +1521,34 @@ export function generateSocialCaption(
   mode?: CardMode,
 ): string {
   const st = report.sessionTelemetry;
-  const activeMode = mode ?? (st ? "cache" : "diet");
+  const activeMode: CardMode =
+    mode ??
+    (st
+      ? st.subscriberSummary?.hasRateLimits
+        ? "subscriber"
+        : "cache"
+      : "diet");
+
+  if (activeMode === "subscriber" && st) {
+    const mainPct = st.mainCacheHitRatePct ?? st.cacheHitRatePct;
+    const subStr =
+      st.subagentCacheHitRatePct !== null
+        ? `${st.subagentCacheHitRatePct}%`
+        : "N/A";
+    const causes = getSubscriberBreakdown(st);
+    const delta = st.subscriberSummary?.observedMissLimitDeltaPct;
+    const hasDelta = typeof delta === "number" && Number.isFinite(delta);
+    const rx = getSubscriberOneLineFix(st, lang, causes);
+    const demoTag = st.isDemoSample
+      ? lang === "ko"
+        ? " [데모 샘플]"
+        : " [Demo sample]"
+      : "";
+    if (lang === "ko") {
+      return `최근 ${st.days}일 Claude Code 로컬 계측 요약${demoTag} (${st.sessionsCount}세션 · ${st.turnsCount.toLocaleString()}턴).\n\n메인 적중률 ${mainPct}% vs 서브에이전트 ${subStr}.\n7일 미스 ${causes.total}회 (도구변경 ${causes.tools} / 시스템프롬프트변경 ${causes.sys} / TTL만료 ${causes.ttl} / 서버 ${causes.server}).${hasDelta ? `\n미스 직후 한도 변화(관찰값, 인과 아님): ${delta >= 0 ? "+" : ""}${delta}%p.` : ""}\n처방 1줄: ${rx}`;
+    }
+    return `${st.days}d local Claude Code summary${demoTag} (${st.sessionsCount} sessions · ${st.turnsCount.toLocaleString()} turns, zero uploads).\n\nMain cache hit: ${mainPct}% vs Subagent: ${subStr}.\n7d misses: ${causes.total} (tools ${causes.tools} / prompt ${causes.sys} / TTL ${causes.ttl} / server ${causes.server}).${hasDelta ? `\nPost-miss limit delta (observed, not causal): ${delta >= 0 ? "+" : ""}${delta}%p.` : ""}\nOne-line fix: ${rx}`;
+  }
 
   if (activeMode === "cache" && st) {
     const mainPct = st.mainCacheHitRatePct ?? st.cacheHitRatePct;

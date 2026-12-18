@@ -244,10 +244,96 @@ describe("rate-limit observation log & leakmeter fix", () => {
         { encoding: "utf8" },
       );
       expect(out).toContain("system_prompt_changed");
+      expect(out).toContain("[INFO]");
+      expect(out).toContain("낮은 영향");
       expect(out).toContain("CLAUDE.md:2");
       expect(out).not.toContain("2026-12-19");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("classifies date-only headers as INFO low-impact and time/timestamp/dynamic lines as WARN", () => {
+    const dateOnlyDir = fs.mkdtempSync(path.join(os.tmpdir(), "lm-date-only-"));
+    const dynamicDir = fs.mkdtempSync(path.join(os.tmpdir(), "lm-dynamic-"));
+    const nowMs = Date.UTC(2026, 11, 19, 0, 0, 0);
+
+    try {
+      // Case 1: date-only frontmatter (e.g. updated: 2026-12-18) -> INFO "낮은 영향"
+      fs.mkdirSync(path.join(dateOnlyDir, ".claude"), { recursive: true });
+      fs.writeFileSync(
+        path.join(dateOnlyDir, ".claude", "note.md"),
+        "---\npath: ~/proj\nupdated: 2026-12-18\n---\n# Note\n",
+      );
+      const lowReport = buildFixReport({
+        targetDir: dateOnlyDir,
+        projectOnly: true,
+        homeDir: dateOnlyDir,
+        cacheDir: path.join(dateOnlyDir, "c"),
+        claudeProjectsDir: path.join(dateOnlyDir, "l"),
+        nowMs,
+        observations: [],
+      });
+      const lowSys = lowReport.prescriptions.find((p) => p.cause === "system_prompt_changed");
+      expect(lowSys).toBeDefined();
+      expect(lowSys!.severity).toBe("info");
+      expect(lowSys!.title).toContain("낮은 영향");
+      const lowFormatted = formatFixReport(lowReport, { lang: "ko", color: false });
+      expect(lowFormatted).toContain("[INFO]");
+      expect(lowFormatted).not.toContain("[WARN]");
+      expect(lowFormatted).not.toContain("2026-12-18");
+
+      // Case 2: HH:MM time -> WARN
+      fs.writeFileSync(
+        path.join(dynamicDir, "CLAUDE.md"),
+        "# Rules\nupdated: 2026-12-18 14:30\n- Keep tests green.\n",
+      );
+      const timeReport = buildFixReport({
+        targetDir: dynamicDir,
+        projectOnly: true,
+        homeDir: dynamicDir,
+        cacheDir: path.join(dynamicDir, "c"),
+        claudeProjectsDir: path.join(dynamicDir, "l"),
+        nowMs,
+        observations: [],
+      });
+      const timeSys = timeReport.prescriptions.find((p) => p.cause === "system_prompt_changed");
+      expect(timeSys?.severity).toBe("warning");
+
+      // Case 3: unix timestamp key -> WARN
+      fs.writeFileSync(
+        path.join(dynamicDir, "CLAUDE.md"),
+        "# Rules\ntimestamp: 2026-12-18\n- Keep tests green.\n",
+      );
+      const tsReport = buildFixReport({
+        targetDir: dynamicDir,
+        projectOnly: true,
+        homeDir: dynamicDir,
+        cacheDir: path.join(dynamicDir, "c"),
+        claudeProjectsDir: path.join(dynamicDir, "l"),
+        nowMs,
+        observations: [],
+      });
+      expect(tsReport.prescriptions.find((p) => p.cause === "system_prompt_changed")?.severity).toBe("warning");
+
+      // Case 4: dynamic shell command -> WARN
+      fs.writeFileSync(
+        path.join(dynamicDir, "CLAUDE.md"),
+        "# Rules\ndate: $(date +%F)\n- Keep tests green.\n",
+      );
+      const dynReport = buildFixReport({
+        targetDir: dynamicDir,
+        projectOnly: true,
+        homeDir: dynamicDir,
+        cacheDir: path.join(dynamicDir, "c"),
+        claudeProjectsDir: path.join(dynamicDir, "l"),
+        nowMs,
+        observations: [],
+      });
+      expect(dynReport.prescriptions.find((p) => p.cause === "system_prompt_changed")?.severity).toBe("warning");
+    } finally {
+      fs.rmSync(dateOnlyDir, { recursive: true, force: true });
+      fs.rmSync(dynamicDir, { recursive: true, force: true });
     }
   });
 });

@@ -68,6 +68,7 @@ function collectVolatileFindings(absRoot) {
         line: m.line,
         key: m.key,
         ruleId: m.ruleId,
+        impact: m.impact ?? "high",
         autoFixable: isClaudeMd,
       });
     }
@@ -139,15 +140,25 @@ export function buildFixReport(options = {}) {
 
   // 1. system_prompt_changed
   const sysMissCount = missCauses.system_prompt_changed ?? 0;
-  const hasBreakerRule = (scan?.findings ?? []).some(
+  const breakerFindings = (scan?.findings ?? []).filter(
     (f) => f.ruleId === "PROMPT_CACHE_BREAKER",
   );
+  const hasBreakerRule = breakerFindings.length > 0;
+  const hasWarningBreaker = breakerFindings.some(
+    (f) => f.severity === "warning" || f.severity === "critical",
+  );
+  const hasHighImpactVolatile = volatileHits.some((h) => h.impact === "high");
+  const isHighImpact = sysMissCount > 0 || hasHighImpactVolatile || hasWarningBreaker;
+
   if (sysMissCount > 0 || volatileHits.length > 0 || hasBreakerRule) {
     const locSummary =
       volatileHits.length > 0
         ? volatileHits
             .slice(0, 8)
-            .map((h) => `${h.file}:${h.line} (${h.ruleId}, key:${h.key})`)
+            .map(
+              (h) =>
+                `${h.file}:${h.line} (${h.ruleId}, key:${h.key}${h.impact === "low" ? ", 낮은 영향·날짜만" : ""})`,
+            )
             .join(", ")
         : lang === "en"
           ? "PROMPT_CACHE_BREAKER rule triggered"
@@ -160,23 +171,34 @@ export function buildFixReport(options = {}) {
           : `system_prompt_changed 미스 ${sysMissCount}회`,
       );
     }
-    evidenceParts.push(locSummary);
+    evidenceParts.push(
+      lang === "en"
+        ? locSummary.replace(/, 낮은 영향·날짜만/g, ", low impact·date-only")
+        : locSummary,
+    );
 
     prescriptions.push({
       cause: "system_prompt_changed",
-      severity: "warning",
-      title:
-        lang === "en"
-          ? "Dynamic header/rule content may invalidate the prompt cache prefix"
-          : "지침 상단의 변동 항목이 프롬프트 캐시 프리픽스를 바꿀 수 있음",
-      evidence: evidenceParts.join(" · "),
-      action: hasAutoFixableClaudeMd
+      severity: isHighImpact ? "warning" : "info",
+      title: isHighImpact
         ? lang === "en"
-          ? "Move volatile header lines (dates/timestamps) out of CLAUDE.md top 35 lines. Run `leakmeter fix --apply` to move them safely to docs/volatile-metadata.md (backup + --undo)."
-          : "CLAUDE.md 상단 35줄의 변동 줄(날짜·타임스탬프 등)을 분리하세요. `leakmeter fix --apply`로 docs/volatile-metadata.md에 안전 이동 가능(백업·--undo 지원)."
+          ? "Dynamic header/rule content may invalidate the prompt cache prefix"
+          : "지침 상단의 변동 항목(시각·타임스탬프·동적 출력)이 캐시 프리픽스를 바꿀 수 있음"
         : lang === "en"
-          ? "Keep static rules at the top of CLAUDE.md/MEMORY.md/rules and move volatile fields (e.g. updated:) out of always-loaded files."
-          : "CLAUDE.md·MEMORY.md·규칙 파일 상단에는 고정 규칙만 두고, 변동 항목(updated 등)은 별도 문서로 옮기세요.",
+          ? "Date-only header metadata (low impact — changes once a day vs 1h main TTL)"
+          : "날짜만 있는 상단 항목 (낮은 영향 — 하루 1회 변경, 메인 캐시 1h TTL)",
+      evidence: evidenceParts.join(" · "),
+      action: isHighImpact
+        ? hasAutoFixableClaudeMd
+          ? lang === "en"
+            ? "Move volatile header lines (timestamps/dynamic output) out of CLAUDE.md top 35 lines. Run `leakmeter fix --apply` to move them safely to docs/volatile-metadata.md (backup + --undo)."
+            : "CLAUDE.md 상단 35줄의 변동 줄(시각·타임스탬프·동적 출력 등)을 분리하세요. `leakmeter fix --apply`로 docs/volatile-metadata.md에 안전 이동 가능(백업·--undo 지원)."
+          : lang === "en"
+            ? "Keep static rules at the top of CLAUDE.md/MEMORY.md/rules and move timestamps or dynamic fields out of always-loaded files."
+            : "CLAUDE.md·MEMORY.md·규칙 파일 상단에는 고정 규칙만 두고, 시각·타임스탬프·동적 항목은 별도 문서로 옮기세요."
+        : lang === "en"
+          ? "Date-only values change once per day and are unlikely to be the main cause of cache misses against the 1h main-chat TTL. Separation is optional."
+          : "날짜만(시간 없음) 있는 값은 하루에 한 번 바뀌고 메인 캐시 TTL이 1h라서 캐시를 깨는 주원인이 아닙니다. 원할 때만 분리하세요.",
       docUrl: DOC_URLS.promptCaching,
       autoFixable: hasAutoFixableClaudeMd,
       volatileHits,
@@ -353,14 +375,15 @@ export function formatFixReport(report, options = {}) {
 
   report.prescriptions.forEach((p, idx) => {
     const tag = p.severity === "warning" ? c.yellow("[WARN]") : c.dim("[INFO]");
-    const fixTag = p.autoFixable ? c.green(" [--apply 가능]") : "";
+    const fixTag =
+      p.autoFixable && p.severity === "warning" ? c.green(" [--apply 가능]") : "";
     lines.push(`${idx + 1}. ${tag} ${c.bold(p.cause)} — ${p.title}${fixTag}`);
     lines.push(`   ${lang === "en" ? "Evidence" : "근거"}: ${p.evidence}`);
     lines.push(`   ${lang === "en" ? "Action" : "할 일"}: ${p.action}`);
     lines.push(`   ${lang === "en" ? "Docs" : "문서"}: ${p.docUrl}`);
   });
 
-  if (report.prescriptions.some((p) => p.autoFixable)) {
+  if (report.prescriptions.some((p) => p.autoFixable && p.severity === "warning")) {
     lines.push("");
     lines.push(
       c.dim(

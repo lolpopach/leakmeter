@@ -437,5 +437,20 @@ alwaysApply: true
         impactUsd: 4.8,
       },
     ],
+    subscriberSummary: {
+      hasRateLimits: true,
+      observedMissLimitDeltaPct: 14,
+      observedMissIntervals: 6,
+      missCauses: {
+        toolsChanged: 5,
+        systemPromptChanged: 2,
+        ttlExpired: 29,
+        serverSide: 2,
+      },
+      topPrescriptionEn:
+        "Run /compact before breaks · keep MCP tools fixed mid-session",
+      topPrescriptionKo:
+        "자리 비우기 전 /compact · 세션 중 MCP 연결 변경 피하기",
+    },
   },
 };

@@ -265,6 +265,25 @@ export interface CacheRecoveryPrescription {
   impactUsd: number;
 }
 
+export interface SubscriberLimitSummary {
+  /** True when official rate_limits telemetry was present (subscriber mode). */
+  hasRateLimits: boolean;
+  /** Total observed 5h limit delta (%p) immediately after cache misses (not causal). */
+  observedMissLimitDeltaPct?: number | null;
+  /** Number of miss intervals included in the observation sum. */
+  observedMissIntervals?: number;
+  /** 7-day miss counts grouped by cause for subscriber share card. */
+  missCauses?: {
+    toolsChanged?: number;
+    systemPromptChanged?: number;
+    ttlExpired?: number;
+    serverSide?: number;
+  };
+  /** Pre-sanitized one-line prescription (no raw text or paths). */
+  topPrescriptionEn?: string;
+  topPrescriptionKo?: string;
+}
+
 export interface SessionCacheTelemetry {
   days: number;
   isDemoSample?: boolean;
@@ -304,6 +323,7 @@ export interface SessionCacheTelemetry {
   modelBreakdown: ModelUsageSummary[];
   worstSessions: WorstCacheSessionSummary[];
   prescriptions: CacheRecoveryPrescription[];
+  subscriberSummary?: SubscriberLimitSummary;
 }
 
 export interface JsonlStreamProgress {

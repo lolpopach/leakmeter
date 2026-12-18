@@ -5,6 +5,7 @@ export interface VolatileHeaderHit {
   line: number;
   key: string;
   ruleId: string;
+  impact: "high" | "low";
   autoFixable: boolean;
 }
 

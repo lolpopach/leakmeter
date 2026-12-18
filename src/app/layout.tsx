@@ -48,6 +48,9 @@ const THEME_INIT_SCRIPT = `
 (function() {
   try {
     var params = new URLSearchParams(window.location.search);
+    if (params.get('lang') === 'ko') {
+      document.documentElement.lang = 'ko';
+    }
     var urlTheme = params.get('theme');
     var saved = localStorage.getItem('leakmeter_theme') || localStorage.getItem('contextdiet_theme');
     var useDark = urlTheme === 'dark' || (urlTheme !== 'light' && saved === 'dark');

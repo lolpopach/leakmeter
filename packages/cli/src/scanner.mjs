@@ -538,10 +538,40 @@ const INVARIANT_LINE_RE =
   /\b(never|always|must\s+not|do\s+not|critical|secret|rls|typecheck|security)\b|절대|반드시|금지/gi;
 export const VOLATILE_CACHE_BREAKER_RE =
   /^(?:updated|last[_\s-]?updated|date|timestamp|git[_\s-]?branch|current[_\s-]?time)\s*[:=]/i;
+export const DATE_ONLY_VALUE_RE =
+  /^(?:20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|20\d{2}[-/.]\d{1,2}|20\d{2}년\s*\d{1,2}월(?:\s*\d{1,2}일)?|\d{1,2}[-/.]\d{1,2}[-/.]20\d{2}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+20\d{2}|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+20\d{2})$/i;
+const ALWAYS_HIGH_IMPACT_KEYS = new Set([
+  "timestamp",
+  "git_branch",
+  "git-branch",
+  "git branch",
+  "current_time",
+  "current-time",
+  "current time",
+]);
+
+function classifyVolatileImpact(rawKey, rawValue) {
+  const key = rawKey.toLowerCase();
+  if (ALWAYS_HIGH_IMPACT_KEYS.has(key)) return "high";
+  const cleaned = String(rawValue ?? "")
+    .trim()
+    .replace(/^["'`]|["'`]$/g, "")
+    .replace(/\s+#.*$/, "")
+    .trim();
+  if (!cleaned) return "high";
+  if (/\b\d{1,2}:\d{2}(?::\d{2})?\b|T\d{2}:\d{2}|\b\d{9,13}\b|\$\(|\$\{|`|%Y|%H|%M|now\(\)/i.test(cleaned)) {
+    return "high";
+  }
+  if (DATE_ONLY_VALUE_RE.test(cleaned)) {
+    return "low";
+  }
+  return "high";
+}
 
 /**
  * Find volatile cache-breaker lines in the top `headLimit` lines (default 35).
- * Returns ONLY line numbers and matched key names — never raw line contents.
+ * Returns ONLY line numbers, matched key names, ruleId, and impact ("high" | "low") — never raw line contents.
+ * Date-only values (e.g. `updated: 2026-12-18`) are classified as "low" impact (daily change vs 1h main TTL).
  */
 export function findVolatileCacheBreakerLines(content, headLimit = 35) {
   if (!content || typeof content !== "string") return [];
@@ -556,13 +586,14 @@ export function findVolatileCacheBreakerLines(content, headLimit = 35) {
     }
     if (inFence || trimmed.startsWith("<!--")) continue;
     const m = trimmed.match(
-      /^(updated|last[_\s-]?updated|date|timestamp|git[_\s-]?branch|current[_\s-]?time)\s*[:=]/i,
+      /^(updated|last[_\s-]?updated|date|timestamp|git[_\s-]?branch|current[_\s-]?time)\s*[:=]\s*(.*)$/i,
     );
     if (m) {
       matches.push({
         line: i + 1,
         key: m[1].toLowerCase(),
         ruleId: "PROMPT_CACHE_BREAKER",
+        impact: classifyVolatileImpact(m[1], m[2]),
       });
     }
   }
@@ -1106,24 +1137,29 @@ export function scanProject(targetDir = ".", options = {}) {
 
   // Rule 11: PROMPT_CACHE_BREAKER
   const prefixBreakers = [];
+  let hasHighImpactBreaker = false;
   for (const f of alwaysFiles) {
-    const head = (f.content ?? "").split(/\r?\n/).slice(0, 35);
-    const hasVolatile = head.some((l) => VOLATILE_CACHE_BREAKER_RE.test(l.trim()));
+    const volatileMatches = findVolatileCacheBreakerLines(f.content ?? "", 35);
+    const hasHighVolatile = volatileMatches.some((m) => m.impact === "high");
+    const hasLowVolatile = volatileMatches.some((m) => m.impact === "low");
     const hasLogsInMain =
       (f.kind === "claude_md" || f.kind === "agents_md") &&
       f.sections.some((s) => s.looksLikeChangelog);
-    if (hasVolatile || hasLogsInMain) {
+    if (hasHighVolatile || hasLogsInMain) {
+      hasHighImpactBreaker = true;
       prefixBreakers.push(
-        hasVolatile
-          ? `${f.name} (volatile metadata in top 35 lines)`
+        hasHighVolatile
+          ? `${f.name} (dynamic/timestamp metadata in top 35 lines)`
           : `${f.name} (changelog mutates prefix)`,
       );
+    } else if (hasLowVolatile) {
+      prefixBreakers.push(`${f.name} (date-only metadata, low impact)`);
     }
   }
   if (prefixBreakers.length > 0) {
     findings.push({
       ruleId: "PROMPT_CACHE_BREAKER",
-      severity: "warning",
+      severity: hasHighImpactBreaker ? "warning" : "info",
       saveableTokens: 0,
       affected: prefixBreakers,
     });

@@ -16,7 +16,7 @@ import {
 import { FEATURED_XRAY_PRESET } from "@/lib/engine/presets";
 import type { AuditReport, DietSimulationResult } from "@/lib/engine/types";
 import type { Lang } from "@/lib/i18n";
-import { type CardTheme, renderShareCard } from "@/lib/shareCard";
+import { type CardMode, type CardTheme, renderShareCard } from "@/lib/shareCard";
 import {
   ArrowRightGlyph,
   CheckGlyph,
@@ -75,6 +75,7 @@ export function StatuslineLanding({
 
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [cardTheme, setCardTheme] = useState<CardTheme>(appTheme);
+  const [cardMode, setCardMode] = useState<CardMode>("subscriber");
   const [ttlSeconds, setTtlSeconds] = useState<number>(INITIAL_TTL_SECONDS);
   const [reducedMotion, setReducedMotion] = useState<boolean>(false);
   const [leadersSettled, setLeadersSettled] = useState<boolean>(false);
@@ -183,7 +184,7 @@ export function StatuslineLanding({
         format: "square",
         theme: cardTheme,
         lang,
-        mode: "cache",
+        mode: cardMode,
       });
     };
     draw();
@@ -193,7 +194,7 @@ export function StatuslineLanding({
     return () => {
       cancelled = true;
     };
-  }, [demoPreview, cardTheme, lang]);
+  }, [demoPreview, cardTheme, cardMode, lang]);
 
   useLayoutEffect(() => {
     const computeColumns = () => {
@@ -386,8 +387,8 @@ export function StatuslineLanding({
         title: lang === "ko" ? "구독 5h 한도" : "5h Rate Limit",
         note:
           lang === "ko"
-            ? "공식 rate_limits 필드 표시 · 미스 직후 변화는 관찰값(인과 아님)"
-            : "Official rate_limits field · post-miss deltas are observed, not causal",
+            ? "Claude가 알려 주는 5시간 한도 사용률 · 미스 직후 변화는 관찰값(인과 아님)"
+            : "5-hour limit usage reported by Claude · post-miss changes are observed, not causal",
         isLeak: false,
       },
       {
@@ -396,8 +397,8 @@ export function StatuslineLanding({
         title: lang === "ko" ? "메인 적중률" : "Main Hit Rate",
         note:
           lang === "ko"
-            ? "공식 prompt_cache.hit_ratio 우선, 없으면 JSONL 폴백"
-            : "Uses official prompt_cache.hit_ratio first; JSONL fallback",
+            ? "메인 대화가 이전 캐시를 재사용한 비율(기록 없으면 로그로 보완)"
+            : "Share of main-chat turns reusing cached context (log fallback if missing)",
         isLeak: false,
       },
       {
@@ -406,8 +407,8 @@ export function StatuslineLanding({
         title: lang === "ko" ? "서브에이전트 캐시" : "Subagent Cache",
         note:
           lang === "ko"
-            ? "공식 /usage·statusLine에 없는 서브에이전트 5m TTL 적중률"
-            : "5m-TTL sidechain hit rate omitted by official /usage & statusLine",
+            ? "기본 화면에 안 보이는 서브에이전트 캐시 적중률(5분 유지)"
+            : "Subagent cache hit rate hidden from the default view (5-min lifetime)",
         isLeak: true,
       },
       {
@@ -416,18 +417,18 @@ export function StatuslineLanding({
         title: lang === "ko" ? "미스 횟수·원인" : "Misses & Cause",
         note:
           lang === "ko"
-            ? "last_miss_cause로 원인 즉시 표기 · → leakmeter fix"
-            : "Reads last_miss_cause inline · → leakmeter fix",
+            ? "캐시가 깨진 횟수와 최근 원인 · 원인별 처방은 leakmeter fix"
+            : "Cache-miss count and latest cause · run leakmeter fix for next steps",
         isLeak: true,
       },
       {
         num: "05",
         metric: `TTL ${formatCountdown(ttlSeconds)}`,
-        title: lang === "ko" ? "캐시 잔여 TTL" : "Active Cache TTL",
+        title: lang === "ko" ? "캐시 잔여 시간" : "Cache Time Left",
         note:
           lang === "ko"
-            ? "구독 메인 기본 1h · expires_at 기준 카운트다운"
-            : "1h default for subscriber main chat · expires_at countdown",
+            ? "캐시가 식기까지 남은 시간(구독 메인 대화 기본 1시간)"
+            : "Time left before cache goes cold (1h default for subscriber main chat)",
         isLeak: false,
       },
     ],
@@ -440,12 +441,12 @@ export function StatuslineLanding({
         num: "01",
         title:
           lang === "ko"
-            ? "공식 statusLine 필드 + 서브에이전트 분리"
-            : "Official statusLine fields + subagent split",
+            ? "기본 한도·캐시 표시 + 서브에이전트 분리"
+            : "Limit & cache readout + subagent split",
         body:
           lang === "ko"
-            ? "rate_limits·prompt_cache를 1순위로 읽고, 공식에 없는 서브에이전트 캐시만 JSONL 숫자 usage로 보강합니다. 달러($)는 API 사용자에게만 기본 표시됩니다."
-            : "Reads rate_limits & prompt_cache first, supplementing missing subagent metrics via numeric JSONL usage. Leak $ is shown by default for API users only.",
+            ? "Claude가 알려 주는 한도와 캐시 수치를 먼저 읽고, 빠진 서브에이전트 캐시만 로컬 기록 숫자로 보강합니다. 달러($)는 API 사용자에게만 기본 표시됩니다."
+            : "Reads Claude's reported limit and cache numbers first, filling in missing subagent stats from local numeric logs. Dollars ($) appear by default for API users only.",
       },
       {
         num: "02",
@@ -455,8 +456,8 @@ export function StatuslineLanding({
             : "Observed limit-change log (not causal)",
         body:
           lang === "ko"
-            ? "7일치 작은 JSONL에 (ts, 세션 해시, 5h %, resets_at, misses)를 기록합니다. 다른 기기·claude.ai 사용과 섞일 수 있어 관찰값으로만 표기하며 창 변경 시 차분하지 않습니다."
-            : "Logs (ts, hashed session, 5h %, resets_at, misses) for 7 days. Shared with claude.ai and other devices, so deltas are strictly observational and skip window resets.",
+            ? "최근 7일간의 시각·세션 식별값·5시간 사용률·리셋 시각·미스 횟수만 작게 저장합니다. 다른 기기·claude.ai 사용과 섞일 수 있어 관찰값으로만 표기하며, 한도 구간이 바뀌면 계산에서 뺍니다."
+            : "Stores 7 days of timestamps, hashed sessions, 5h usage, reset times, and miss counts. Shared with claude.ai and other devices, so deltas are strictly observational and skip window resets.",
       },
       {
         num: "03",
@@ -466,26 +467,30 @@ export function StatuslineLanding({
             : "leakmeter fix — cause prescriptions & safe --apply",
         body:
           lang === "ko"
-            ? "system_prompt_changed(줄 번호·규칙명), tools_changed(.mcp.json 목록), ttl_expired_5m(/compact 권고), 서브에이전트 사실 수치, likely_server_side(할 일 없음)를 정리합니다."
-            : "Maps system_prompt_changed, tools_changed, ttl_expired_5m, factual subagent stats, and likely_server_side. --apply only moves volatile CLAUDE.md header lines with --undo backup.",
+            ? "지침 변경(줄 번호·규칙명), 도구 변경(.mcp.json 서버 목록), 유지 시간 만료(/compact 권고), 서브에이전트 적중률 사실, 서버 측 추정(할 일 없음)을 정리합니다."
+            : "Maps prompt changes (line numbers & rules), tool changes (.mcp.json servers), cache expirations (/compact tip), factual subagent stats, and likely server-side misses (no action needed).",
       },
       {
         num: "04",
         title:
           lang === "ko"
-            ? "증분 tail-offset 판독 (p95 < 100ms)"
-            : "Incremental tail-offset reader (p95 < 100ms)",
+            ? "새 기록만 증분 판독 (p95 < 100ms)"
+            : "Incremental log reader (p95 < 100ms)",
         body:
           lang === "ko"
-            ? "매 턴 statusLine 훅이 JSONL 끝부분 숫자 usage 필드만 읽어 전체 로그를 재스캔하지 않고 원문은 0바이트 전송합니다."
-            : "Reads only newly appended numeric usage bytes via inode/offset caching with zero bytes uploaded.",
+            ? "매 턴 새로 추가된 로그 끝부분의 숫자만 읽어 전체를 다시 훑지 않으며, 대화 원문은 0바이트 전송합니다."
+            : "Reads only newly appended numeric stats at the end of each log file, with zero prompt text uploaded.",
       },
     ],
     [lang],
   );
 
   return (
-    <div className="min-w-0 space-y-12 py-2 sm:space-y-16">
+    <div
+      className={`min-w-0 space-y-12 py-2 sm:space-y-16 ${
+        lang === "ko" ? "break-keep [overflow-wrap:break-word]" : ""
+      }`}
+    >
       {/* ================================================================= */}
       {/* HERO: Annotated Instrument Blueprint                              */}
       {/* ================================================================= */}
@@ -524,8 +529,8 @@ export function StatuslineLanding({
           <div className="min-w-0 lg:col-span-4 lg:pb-1">
             <p className="border-l-2 border-[var(--rule-strong)] pl-3.5 text-sm leading-relaxed text-[var(--ink-secondary)]">
               {lang === "ko"
-                ? "공식 /usage·statusLine은 메인 대화만 봅니다. Leakmeter는 구독 5h 한도와 캐시, 공식에 없는 서브에이전트 적중률, 미스 원인별 처방, 7일 기록을 한 줄로 묶습니다. 한도 변화는 관찰값이며 인과를 단정하지 않습니다."
-                : "Official /usage & statusLine show only the main chat. Leakmeter adds your 5h limit beside cache hit rate, subagent cache, cause-specific fixes, and 7-day history. Limit deltas are observed, not causal."}
+                ? "Claude 기본 화면은 메인 대화만 보여 줍니다. Leakmeter는 5시간 한도 사용률과 캐시, 안 보이던 서브에이전트 캐시, 깨진 원인별 처방, 최근 7일 기록을 한 줄로 묶어 줍니다. 한도 변화는 관찰값이며 인과를 단정하지 않습니다."
+                : "Claude's built-in view only covers the main chat. Leakmeter puts your 5-hour limit, cache reuse, hidden subagent cache, cause-specific fixes, and 7-day history on one line. Limit changes are observed, not causal."}
             </p>
           </div>
         </div>
@@ -672,8 +677,8 @@ export function StatuslineLanding({
               </div>
               <p className="mt-3 font-mono text-[10px] text-[var(--terminal-muted)]">
                 {lang === "ko"
-                  ? "※ 구독자(rate_limits 있음) 기본 출력 예시 · API 사용자는 누수 $ 표시"
-                  : "※ Subscriber mode (rate_limits present) · API mode shows avoidable leak $"}
+                  ? "※ 구독자 기본 출력 예시 · API 사용자는 예상 누수 금액($) 표시"
+                  : "※ Default subscriber readout · API mode shows avoidable leak $"}
               </p>
             </div>
           </div>
@@ -967,48 +972,76 @@ export function StatuslineLanding({
           <p className="text-xs leading-relaxed text-[var(--ink-secondary)] sm:text-sm">
             {lang === "ko" ? (
               <>
-                로컬에서{" "}
-                <code className="rounded-[2px] border border-[var(--rule)] bg-[var(--paper-recessed)] px-1 py-0.5 font-mono text-[11px] text-[var(--ink)]">
+                구독자 카드를 기본으로 메인 vs 서브 적중률, 7일 미스 원인 분포, 미스 직후 한도 변화(관찰값, 인과 아님), 처방 1줄을 한 장에 담습니다. API 사용자는{" "}
+                <code className="whitespace-nowrap rounded-[2px] border border-[var(--rule)] bg-[var(--paper-recessed)] px-1 py-0.5 font-mono text-[11px] text-[var(--ink)]">
                   --sessions 7d --url
                 </code>
-                을 실행하면 프롬프트 원문이나 경로 없이 숫자 요약만 URL 해시로 열어 PNG 카드를 생성합니다.
+                로 달러($) 누수 카드로 전환할 수 있습니다.
               </>
             ) : (
               <>
-                Run{" "}
-                <code className="rounded-[2px] border border-[var(--rule)] bg-[var(--paper-recessed)] px-1 py-0.5 font-mono text-[11px] text-[var(--ink)]">
+                Defaults to the subscriber plate: main vs subagent hit rate, 7d miss causes, observed post-miss limit delta (not causal), and a one-line fix. API users can switch to the dollar ($) leak card via{" "}
+                <code className="whitespace-nowrap rounded-[2px] border border-[var(--rule)] bg-[var(--paper-recessed)] px-1 py-0.5 font-mono text-[11px] text-[var(--ink)]">
                   --sessions 7d --url
-                </code>{" "}
-                locally to open your real numeric telemetry via URL fragment — zero prompt text, zero paths, zero server storage.
+                </code>
+                .
               </>
             )}
           </p>
 
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
-              {lang === "ko" ? "카드 용지" : "PLATE"}
-            </span>
-            <div className="inline-flex rounded-[2px] border border-[var(--rule-strong)] bg-[var(--paper-elevated)] p-0.5">
-              {(["light", "dark"] as const).map((tm) => (
-                <button
-                  key={tm}
-                  type="button"
-                  onClick={() => setCardTheme(tm)}
-                  className={`rounded-[1px] px-2.5 py-1 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] transition ${
-                    cardTheme === tm
-                      ? "bg-[var(--ink)] text-[var(--paper)]"
-                      : "text-[var(--ink-secondary)] hover:text-[var(--ink)]"
-                  }`}
-                >
-                  {tm === "light"
-                    ? lang === "ko"
-                      ? "라이트"
-                      : "Paper"
-                    : lang === "ko"
-                      ? "다크"
-                      : "Ink"}
-                </button>
-              ))}
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+                {lang === "ko" ? "모드" : "MODE"}
+              </span>
+              <div className="inline-flex rounded-[2px] border border-[var(--rule-strong)] bg-[var(--paper-elevated)] p-0.5">
+                {(["subscriber", "cache"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setCardMode(m)}
+                    className={`rounded-[1px] px-2.5 py-1 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] transition ${
+                      cardMode === m
+                        ? "bg-[var(--ink)] text-[var(--paper)]"
+                        : "text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    {m === "subscriber"
+                      ? lang === "ko"
+                        ? "구독자"
+                        : "Sub"
+                      : "API ($)"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+                {lang === "ko" ? "카드 용지" : "PLATE"}
+              </span>
+              <div className="inline-flex rounded-[2px] border border-[var(--rule-strong)] bg-[var(--paper-elevated)] p-0.5">
+                {(["light", "dark"] as const).map((tm) => (
+                  <button
+                    key={tm}
+                    type="button"
+                    onClick={() => setCardTheme(tm)}
+                    className={`rounded-[1px] px-2.5 py-1 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] transition ${
+                      cardTheme === tm
+                        ? "bg-[var(--ink)] text-[var(--paper)]"
+                        : "text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    {tm === "light"
+                      ? lang === "ko"
+                        ? "라이트"
+                        : "Paper"
+                      : lang === "ko"
+                        ? "다크"
+                        : "Ink"}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -1046,6 +1079,7 @@ export function StatuslineLanding({
           <canvas
             ref={canvasRef}
             data-testid="landing-share-card-preview"
+            data-mode={cardMode}
             className="mx-auto block aspect-square h-auto w-full max-w-[560px] lg:ml-auto lg:mr-0"
           />
         </div>

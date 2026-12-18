@@ -134,4 +134,47 @@ describe("12 audit rules, 2026.12 pricing, and agent modes", () => {
       ),
     ).toBe(st.totalCacheWriteSurchargeUsd);
   });
+
+  it("aligns PROMPT_CACHE_BREAKER severity with CLI: date-only is info, HH:MM/timestamp/dynamic is warning", () => {
+    const dateOnly = analyzeConfigs([
+      {
+        name: "CLAUDE.md",
+        content: "---\nupdated: 2026-12-18\n---\n# Static Contract\n- Run npm test.\n",
+      },
+    ]);
+    const fDateOnly = dateOnly.findings.find((f) => f.ruleId === "PROMPT_CACHE_BREAKER");
+    expect(fDateOnly).toBeDefined();
+    expect(fDateOnly!.severity).toBe("info");
+    expect(fDateOnly!.titleKo).toContain("낮은 영향");
+
+    const withTime = analyzeConfigs([
+      {
+        name: "CLAUDE.md",
+        content: "# Static Contract\nupdated: 2026-12-18 09:42\n- Run npm test.\n",
+      },
+    ]);
+    expect(
+      withTime.findings.find((f) => f.ruleId === "PROMPT_CACHE_BREAKER")?.severity,
+    ).toBe("warning");
+
+    const withTimestamp = analyzeConfigs([
+      {
+        name: "CLAUDE.md",
+        content: "# Static Contract\ntimestamp: 1734520000\n- Run npm test.\n",
+      },
+    ]);
+    expect(
+      withTimestamp.findings.find((f) => f.ruleId === "PROMPT_CACHE_BREAKER")?.severity,
+    ).toBe("warning");
+
+    const withDynamic = analyzeConfigs([
+      {
+        name: "CLAUDE.md",
+        content: "# Static Contract\ndate: $(date +%F)\n- Run npm test.\n",
+      },
+    ]);
+    expect(
+      withDynamic.findings.find((f) => f.ruleId === "PROMPT_CACHE_BREAKER")?.severity,
+    ).toBe("warning");
+  });
 });

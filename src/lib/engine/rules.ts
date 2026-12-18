@@ -19,7 +19,62 @@ const ALWAYS_ON_INSTRUCTION_KINDS = new Set([
 ]);
 
 const VOLATILE_CACHE_BREAKER_RE =
-  /^(?:updated|last[_\s-]?updated|date|timestamp|git[_\s-]?branch|current[_\s-]?time)\s*[:=]/i;
+  /^(updated|last[_\s-]?updated|date|timestamp|git[_\s-]?branch|current[_\s-]?time)\s*[:=]\s*(.*)$/i;
+const DATE_ONLY_VALUE_RE =
+  /^(?:20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|20\d{2}[-/.]\d{1,2}|20\d{2}년\s*\d{1,2}월(?:\s*\d{1,2}일)?|\d{1,2}[-/.]\d{1,2}[-/.]20\d{2}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+20\d{2}|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+20\d{2})$/i;
+const ALWAYS_HIGH_IMPACT_KEYS = new Set([
+  "timestamp",
+  "git_branch",
+  "git-branch",
+  "git branch",
+  "current_time",
+  "current-time",
+  "current time",
+]);
+
+function classifyVolatileImpact(rawKey: string, rawValue: string): "high" | "low" {
+  if (ALWAYS_HIGH_IMPACT_KEYS.has(rawKey.toLowerCase())) return "high";
+  const cleaned = rawValue
+    .trim()
+    .replace(/^["'`]|["'`]$/g, "")
+    .replace(/\s+#.*$/, "")
+    .trim();
+  if (!cleaned) return "high";
+  if (
+    /\b\d{1,2}:\d{2}(?::\d{2})?\b|T\d{2}:\d{2}|\b\d{9,13}\b|\$\(|\$\{|`|%Y|%H|%M|now\(\)/i.test(
+      cleaned,
+    )
+  ) {
+    return "high";
+  }
+  return DATE_ONLY_VALUE_RE.test(cleaned) ? "low" : "high";
+}
+
+function scanTopVolatileImpact(content: string, headLimit = 35): {
+  hasHigh: boolean;
+  hasLow: boolean;
+} {
+  let hasHigh = false;
+  let hasLow = false;
+  let inFence = false;
+  const lines = content.split(/\r?\n/).slice(0, headLimit);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^(?:```|~~~)/.test(trimmed)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence || trimmed.startsWith("<!--")) continue;
+    const m = trimmed.match(VOLATILE_CACHE_BREAKER_RE);
+    if (!m) continue;
+    if (classifyVolatileImpact(m[1], m[2]) === "high") {
+      hasHigh = true;
+    } else {
+      hasLow = true;
+    }
+  }
+  return { hasHigh, hasLow };
+}
 
 function normalizeLine(line: string): string {
   return line
@@ -461,37 +516,47 @@ export function evaluateAuditRules(params: {
   }
 
   // 11. PROMPT_CACHE_BREAKER (Dec 2026 subagent 5-min TTL & prefix invalidation check)
+  // Matches CLI scanner.mjs: date-only headers are low-impact INFO; timestamps/dynamic output/changelogs are WARN.
   const prefixBreakers: string[] = [];
+  let hasHighImpactBreaker = false;
   for (const f of alwaysFiles) {
-    const headLines = f.content.split(/\r?\n/).slice(0, 35);
-    const hasTopVolatile = headLines.some((l) =>
-      VOLATILE_CACHE_BREAKER_RE.test(l.trim()),
-    );
+    const { hasHigh, hasLow } = scanTopVolatileImpact(f.content, 35);
     const hasLogsInMain =
       (f.kind === "claude_md" || f.kind === "agents_md") &&
       f.sections.some((s) => s.looksLikeChangelog);
-    if (hasTopVolatile || hasLogsInMain) {
+    if (hasHigh || hasLogsInMain) {
+      hasHighImpactBreaker = true;
       prefixBreakers.push(
-        hasTopVolatile
-          ? `${f.name} (volatile metadata in top 35 lines)`
+        hasHigh
+          ? `${f.name} (dynamic/timestamp metadata in top 35 lines)`
           : `${f.name} (append-only changelog mutates prefix)`,
       );
+    } else if (hasLow) {
+      prefixBreakers.push(`${f.name} (date-only metadata, low impact)`);
     }
   }
   if (prefixBreakers.length > 0) {
     findings.push({
       ruleId: "PROMPT_CACHE_BREAKER",
-      severity: "warning",
-      titleEn: `Volatile header metadata or logs risk invalidating prompt cache (0.05x → 1.25x = 25× cost spike)`,
-      titleKo: `지침 상단의 변동 날짜·로그가 프롬프트 캐시 프리픽스를 깨뜨릴 위험이 있습니다 (0.05x → 1.25x = 25배 비용 차이)`,
-      detailEn:
-        "When top lines of CLAUDE.md/MEMORY.md change between turns or across subagents (5-min cache TTL), Anthropic cache reads (0.05x) fall back to cache writes (1.25x).",
-      detailKo:
-        "CLAUDE.md·MEMORY.md 앞부분이나 날짜가 바뀌면 캐시 적중(0.05x)이 깨져 캐시 재작성(1.25x) 요금으로 급등하며, 5분 TTL 서브에이전트에서 특히 치명적입니다.",
-      recommendationEn:
-        "Keep static invariant rules at the top of CLAUDE.md and move volatile dates/handoff status to separate files.",
-      recommendationKo:
-        "상단에는 절대 변하지 않는 불변 규칙만 두고 날짜·진행 상태·로그는 별도 파일로 분리하세요.",
+      severity: hasHighImpactBreaker ? "warning" : "info",
+      titleEn: hasHighImpactBreaker
+        ? "Volatile header metadata or logs risk invalidating prompt cache (0.05x → 1.25x = 25× cost spike)"
+        : "Date-only header metadata detected (low impact — changes once daily vs 1h main TTL)",
+      titleKo: hasHighImpactBreaker
+        ? "지침 상단의 동적 값·타임스탬프·로그가 프롬프트 캐시 프리픽스를 깨뜨릴 위험이 있습니다 (0.05x → 1.25x = 25배 비용 차이)"
+        : "지침 상단에 날짜만 있는 항목이 있습니다 (낮은 영향 — 하루 1회 변경, 메인 캐시 1h TTL)",
+      detailEn: hasHighImpactBreaker
+        ? "When timestamps, dynamic outputs, or logs in CLAUDE.md/MEMORY.md change between turns or across subagents (5-min cache TTL), cache reads (0.05x) fall back to cache writes (1.25x)."
+        : "Date-only values (without HH:MM time) change at most once a day and are unlikely to be the main cause of cache misses against the 1h main-chat cache TTL.",
+      detailKo: hasHighImpactBreaker
+        ? "CLAUDE.md·MEMORY.md 상단의 시각·타임스탬프·동적 출력이나 로그가 바뀌면 캐시 적중(0.05x)이 깨져 캐시 재작성(1.25x) 비용으로 증가합니다."
+        : "시각 정보가 없는 날짜 값은 하루에 한 번만 바뀌며 메인 대화 캐시 TTL(1h) 대비 캐시를 깨는 주원인이 아닙니다.",
+      recommendationEn: hasHighImpactBreaker
+        ? "Keep static invariant rules at the top of CLAUDE.md and move timestamps/dynamic outputs/handoff status to separate files."
+        : "Separation is optional — move date-only metadata only if you want strictly static headers.",
+      recommendationKo: hasHighImpactBreaker
+        ? "상단에는 고정 규칙만 두고 시각·타임스탬프·동적 출력·로그는 별도 파일로 분리하세요."
+        : "필수는 아니며, 상단을 완전히 고정하고 싶을 때만 별도 파일로 옮기세요.",
       affected: prefixBreakers,
       saveableTokens: 0,
     });

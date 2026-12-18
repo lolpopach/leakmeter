@@ -25,11 +25,14 @@ Leakmeter by ERA — Claude Code의 캐시 누수·서브에이전트 5분 TTL �
 
 - `packages/cli` 리브랜딩(`leakmeter` v0.1.0, `bin/leakmeter.mjs`, README 추가) 및 구독 한도 중심 개편 완료: `statusline` 공식 필드 우선+폴백, `limitLog.mjs` 7일 관찰 기록, `leakmeter fix [--apply|--undo]`, `watch` 한도·관찰·처방 요약, 웹 히어로/5세그먼트 데모/범례, README 3열 비교표(Claude Code 기본 `/usage`·`statusLine` 포함) 반영.
 - `npm test`(20스위트 66테스트), `typecheck`, `next build` 및 1440×900 한국어 캡처 확인 완료.
+- 홍보 전 4대 마감 반영 완료: (1) 구독자용 공유 카드(`subscriber` 모드) 기본화(메인 vs 서브 적중률, 7일 미스 원인 분포 4종, 미스 직후 한도 변화 관찰값/인과 아님, 처방 1줄; 달러 카드는 API 사용자 모드로 유지), (2) 랜딩 히어로·콜아웃 01~05·설계 범례 평범한 문구화(필드명은 푸터 "측정 방법 자세히"로 이동) 및 한국어 `word-break: keep-all` 전역 적용, (3) `scanner.mjs`/`fix.mjs`/`rules.ts` 날짜만(시간 없음) 항목을 INFO "낮은 영향"으로 하향(시각·타임스탬프·동적 출력만 WARN), (4) README 상단 10줄 홍보용 개편(비교표 하단 유지).
+- 최종 검증: `npm test`(20스위트 69테스트), `npm run typecheck`, `npm run build` 통과, `leakmeter fix .`에서 `.claude/note.md:3` `updated` 항목 `[INFO]`(낮은 영향·날짜만) 확인, 데스크톱/모바일/구독자 공유 카드 `-v8.png` 캡처 확인.
 
 ## 다음 할 일
 - `packages/cli`에서 `npm publish` 실행 및 Cloudflare Workers(`era-leakmeter`) 배포(`wrangler deploy`).
 - 실제 Claude Code v2.1.251+ / v2.1.260+ 구독 세션에서 `rate_limits`·`prompt_cache` 실시간 수신 및 `leakmeter fix` 실효성 검증.
 
 ## 이어받기
-1) 현재 변경은 미커밋 상태이므로 작업 시작 전 `git status`와 `npm test`로 변경 범위를 확인하세요(`git commit`/`push`/`publish`/`deploy` 보류 상태).
-2) 구독 한도 변화 문구는 반드시 "관찰값, 인과 아님"을 유지하고, 설치 안내는 `statusline --install`·`watch`·`fix` 기준으로 유지하세요.
+1) 브랜치 `leakmeter-v0.1`에서 홍보 전 4대 수정 사항이 작업 트리에 반영돼 있습니다(`git commit`/`push`/`publish`/`deploy` 미실행 상태). 작업 전 `git status`로 변경 범위를 확인하세요.
+2) 구독 한도 변화 문구는 반드시 "관찰값, 인과 아님"을 유지하고, 공유 카드 기본 모드는 `subscriber`(API 사용자만 `cache` 달러 모드), 랜딩 본문에는 개발자 필드명을 노출하지 않고 푸터 "측정 방법 자세히" 안에만 유지하세요.
+3) 날짜만 있는 frontmatter(`updated: YYYY-MM-DD`)는 `scanner.mjs`·`rules.ts` 모두 `info`("낮은 영향") 기준을 유지하세요.

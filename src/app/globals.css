@@ -55,6 +55,12 @@
     -moz-osx-font-smoothing: grayscale;
   }
 
+  html[lang="ko"],
+  :lang(ko) {
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+
   body {
     position: relative;
     background-color: var(--paper);

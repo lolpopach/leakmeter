@@ -60,7 +60,10 @@ export function Footer({ lang }: { lang: Lang }) {
               {lang === "ko" ? (
                 <>
                   <li>
-                    JSONL X-Ray는 4MB 청크 스트리밍으로 숫자형 usage 필드만 로컬 판독합니다.
+                    공식 statusLine 입력 필드: <code className="font-mono text-[11px]">rate_limits</code>(5h/7d 사용률·<code className="font-mono text-[11px]">resets_at</code>), <code className="font-mono text-[11px]">prompt_cache.hit_ratio</code>, <code className="font-mono text-[11px]">expires_at</code>, <code className="font-mono text-[11px]">last_miss_cause</code>(<code className="font-mono text-[11px]">system_prompt_changed</code>, <code className="font-mono text-[11px]">tools_changed</code>, <code className="font-mono text-[11px]">ttl_expired_5m</code>, <code className="font-mono text-[11px]">likely_server_side</code>)를 1순위로 읽고, 미제공 항목과 서브에이전트 캐시만 로컬 JSONL 숫자 <code className="font-mono text-[11px]">usage</code> 필드로 보강합니다.
+                  </li>
+                  <li>
+                    JSONL X-Ray는 4MB 청크 스트리밍으로 숫자형 <code className="font-mono text-[11px]">usage</code> 필드만 로컬 판독하며, 7일 관찰 기록은 <code className="font-mono text-[11px]">(ts, sid 해시, h5Pct, resets_at, misses)</code>만 저장합니다. 한도 변화는 관찰값(인과 아님)입니다.
                   </li>
                   <li>
                     첫 턴 콜드스타트와 정상 대화 증가분은 절감 가능 누수액에서 제외합니다.
@@ -72,7 +75,10 @@ export function Footer({ lang }: { lang: Lang }) {
               ) : (
                 <>
                   <li>
-                    JSONL X-Ray streams in 4MB chunks, reading only numeric token usage fields locally.
+                    Official statusLine fields read first: <code className="font-mono text-[11px]">rate_limits</code> (5h/7d % &amp; <code className="font-mono text-[11px]">resets_at</code>), <code className="font-mono text-[11px]">prompt_cache.hit_ratio</code>, <code className="font-mono text-[11px]">expires_at</code>, and <code className="font-mono text-[11px]">last_miss_cause</code> (<code className="font-mono text-[11px]">system_prompt_changed</code>, <code className="font-mono text-[11px]">tools_changed</code>, <code className="font-mono text-[11px]">ttl_expired_5m</code>, <code className="font-mono text-[11px]">likely_server_side</code>). Missing fields and subagent cache fall back to local numeric JSONL <code className="font-mono text-[11px]">usage</code>.
+                  </li>
+                  <li>
+                    JSONL X-Ray streams in 4MB chunks reading only numeric <code className="font-mono text-[11px]">usage</code> fields locally; the 7-day log stores only <code className="font-mono text-[11px]">(ts, hashed sid, h5Pct, resets_at, misses)</code>. Limit deltas are observational, not causal.
                   </li>
                   <li>
                     Turn-1 cold starts and normal incremental writes are excluded from avoidable cache-bust totals.

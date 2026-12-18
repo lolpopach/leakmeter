@@ -30,27 +30,43 @@ export function ShareCardStudio({
   const t = DICT[lang];
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const hasTelemetry = Boolean(report.sessionTelemetry);
+  const hasRateLimits = Boolean(
+    report.sessionTelemetry?.subscriberSummary?.hasRateLimits,
+  );
   const hasConfig =
     report.source !== "jsonl_xray" &&
     (report.files.length > 0 ||
       report.mcpServers.length > 0 ||
       report.isVerifiedGroundTruth);
 
-  const [mode, setMode] = useState<CardMode>(hasTelemetry ? "cache" : "diet");
+  const defaultMode: CardMode = hasTelemetry
+    ? hasRateLimits
+      ? "subscriber"
+      : "cache"
+    : "diet";
+
+  const [mode, setMode] = useState<CardMode>(defaultMode);
   const [format, setFormat] = useState<CardFormat>("square");
   const [cardTheme, setCardTheme] = useState<CardTheme>(appTheme);
   const [copiedImg, setCopiedImg] = useState(false);
   const [copiedCaption, setCopiedCaption] = useState(false);
 
   const resolvedMode: CardMode =
-    mode === "cache" && hasTelemetry
-      ? "cache"
-      : !hasConfig && hasTelemetry
+    mode === "subscriber" && hasTelemetry
+      ? "subscriber"
+      : mode === "cache" && hasTelemetry
         ? "cache"
-        : "diet";
+        : mode === "diet" && hasConfig
+          ? "diet"
+          : defaultMode;
 
   useEffect(() => {
-    setMode(report.sessionTelemetry ? "cache" : "diet");
+    const nextDefault: CardMode = report.sessionTelemetry
+      ? report.sessionTelemetry.subscriberSummary?.hasRateLimits
+        ? "subscriber"
+        : "cache"
+      : "diet";
+    setMode(nextDefault);
   }, [report.id, report.sessionTelemetry]);
 
   const caption = generateSocialCaption(report, sim, lang, resolvedMode);
@@ -81,9 +97,11 @@ export function ShareCardStudio({
   const handleDownload = () => {
     if (!canvasRef.current) return;
     const prefix =
-      resolvedMode === "cache"
-        ? `leakmeter-cache-xray-${report.sessionTelemetry?.days ?? 7}d`
-        : `leakmeter-${report.grade}-to-${sim.afterGrade}`;
+      resolvedMode === "subscriber"
+        ? `leakmeter-subscriber-${report.sessionTelemetry?.days ?? 7}d`
+        : resolvedMode === "cache"
+          ? `leakmeter-api-xray-${report.sessionTelemetry?.days ?? 7}d`
+          : `leakmeter-${report.grade}-to-${sim.afterGrade}`;
     downloadShareCardPng(canvasRef.current, `${prefix}-${format}.png`);
   };
 
@@ -123,8 +141,19 @@ export function ShareCardStudio({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {hasTelemetry && hasConfig && (
+          {hasTelemetry && (
             <div className="inline-flex rounded-[2px] border border-[var(--rule-strong)] bg-[var(--paper-elevated)] p-0.5">
+              <button
+                type="button"
+                onClick={() => setMode("subscriber")}
+                className={`h-7 rounded-[1px] px-2.5 font-mono text-xs font-semibold transition ${
+                  resolvedMode === "subscriber"
+                    ? "bg-[var(--ink)] text-[var(--paper)]"
+                    : "text-[var(--ink-secondary)]"
+                }`}
+              >
+                {t.cardModeSubscriber}
+              </button>
               <button
                 type="button"
                 onClick={() => setMode("cache")}
@@ -136,17 +165,19 @@ export function ShareCardStudio({
               >
                 {t.cardModeCache}
               </button>
-              <button
-                type="button"
-                onClick={() => setMode("diet")}
-                className={`h-7 rounded-[1px] px-2.5 font-mono text-xs font-semibold transition ${
-                  resolvedMode === "diet"
-                    ? "bg-[var(--ink)] text-[var(--paper)]"
-                    : "text-[var(--ink-secondary)]"
-                }`}
-              >
-                {t.cardModeDiet}
-              </button>
+              {hasConfig && (
+                <button
+                  type="button"
+                  onClick={() => setMode("diet")}
+                  className={`h-7 rounded-[1px] px-2.5 font-mono text-xs font-semibold transition ${
+                    resolvedMode === "diet"
+                      ? "bg-[var(--ink)] text-[var(--paper)]"
+                      : "text-[var(--ink-secondary)]"
+                  }`}
+                >
+                  {t.cardModeDiet}
+                </button>
+              )}
             </div>
           )}
 

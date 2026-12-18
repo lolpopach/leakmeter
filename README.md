@@ -1,10 +1,19 @@
-<img src="assets/icon.svg" width="64" height="64" alt="ERA icon">
+# Leakmeter — 한도가 왜 빨리 닳는지, 한 줄로.
 
-# Leakmeter (by ERA) — Dec 2026 Limits, Cache-Leak X-Ray & Context Auditor (`v4.0`)
+```text
+› 5h 42% ↺2:10 · 캐시 91% · 서브 18% ⚠ · 미스 2 도구변경 · TTL 47:12  (데모 예시)
+```
+설치: `npx -y leakmeter statusline --install`
 
-**한도가 왜 빨리 닳는지, 한 줄로.** 100% local Claude Code statusline meter, 7-day observation & cache-leak X-Ray, cause-specific `leakmeter fix` prescriptions, startup context & MCP auditor, Cross-Agent Sync tool, and PNG share-card studio.
+- **서브에이전트 캐시 분리**: 공식 `/usage`·`statusLine`에 없는 서브에이전트(5분 TTL) 적중률을 따로 표시
+- **원인별 처방 (`leakmeter fix`)**: 일반 권고 대신 줄 번호·`.mcp.json` 목록·안전 `--apply`/`--undo` 제공
+- **7일 관찰 기록 (`leakmeter watch`)**: 미스 직후 한도 변화(관찰값, 인과 아님)와 원인 분포를 로컬에 7일 누적
 
-Official Claude Code `/usage` & `statusLine` cover the **main conversation** only. Leakmeter adds **(1) subscriber 5h limits + cache on one line**, **(2) subagent cache hit rate**, **(3) cause-specific `leakmeter fix` prescriptions**, and **(4) 7-day observation history** — with dollar leak (`$`) shown by default only for API users (when `rate_limits` is absent).
+---
+
+<img src="assets/icon.svg" width="48" height="48" alt="ERA icon">
+
+Leakmeter (by ERA) is a 100% local Claude Code statusline meter, 7-day observation & cache-leak X-Ray, cause-specific `leakmeter fix` tool, startup context & MCP auditor, Cross-Agent Sync tool, and PNG share-card studio. Dollar leak (`$`) is shown by default only for API users (when `rate_limits` is absent).
 
 > **Note on rate limits**: Subscription limit `%` weighting and formula are private, and limits are shared with `claude.ai` and other devices. Post-miss limit deltas are **observational only (not causal)**.
 
