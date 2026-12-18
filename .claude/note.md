@@ -45,6 +45,12 @@ Leakmeter by ERA — Claude Code의 캐시 누수·서브에이전트 5분 TTL �
   - 지표 2층 구조: (1) 공통 **놓친 할인(Missed Savings)** = 중도 붕괴 시 반복 입력이 못 받은 읽기 할인액(미확인 단가는 토큰+`미확인`), (2) **쓰기 할증(Write Surcharge)** = `1.0x` 초과 할증 부과 모델만 계산, 아니면 `N/A (할증 없음)` 또는 `미확인`. best-effort 캐시 공백 하락은 `"캐시 축출 가능(제공사 best-effort)"`로 표기.
   - CLI·경로: `watch`·`fix`·`--sessions`에 `--agent claude|codex|opencode|all`(기본 `all`, 데이터/상태 안내가 있는 에이전트만 표시) 및 `--opencode-dir` 추가. Orca 격리 OpenCode 경로는 존재할 때만 스캔. `statusline`은 Claude Code 전용 유지. OpenCode 1.2+ `opencode.db`는 Node 22+ `node:sqlite` 내장 모듈만 사용(미지원 시 건너뛰고 안내, 무의존성 유지).
   - v11 검증: `npm test`(21스위트 81테스트), `npm run typecheck`, `npm run build` 통과. 이 Mac 7d 실측 `watch --once --agent all`·`fix . --agent all`에서 Claude(메인 97.7%/n=2352 vs 서브 17.2%/n=8, 놓친 $22.55, 쓰기 $51.00) · Codex(`이 버전은 캐시 정보 없음 — 최근 세션 로그 1개에 token_count 이벤트 없음`) · OpenCode(최근 7일 데이터 없어 숨김) 확인.
+- Orca 플러그인 & 기계용 리포트(v12):
+  - Orca 공식 계약 확인(`stablyai/orca` `docs/reference/plugin-*.md`, `orca-plugin.v2.schema.json`, `stablyai/orca-plugins/CONTRIBUTING.md`): `sandboxed-ui` 패널 프레임은 파일 시스템·프로세스·네트워크 차단 → 최소 `trusted-worker`(`worker/main.mjs`, 권한 `workspace:read` + `agent:read`만)가 `execFile`(셸 미사용)로 로컬 `leakmeter report --json` 실행 + CLI 미설치 시 JSON 붙여넣기 폴백. 서드파티 플러그인은 `stablyai/orca-plugins` PR이 아니라 공개 저장소 + `orca-plugin` 토픽 + `vX.Y.Z` 태그로 자동 등재.
+  - CLI 추가: `packages/cli/src/report.mjs`(+`.d.mts`), `sessionAudit.mjs` `--cwd` 필터(Claude 인코딩 디렉터리+`obj.cwd`, Codex `session_meta`/`turn_context.cwd`, OpenCode `session.directory`/SQLite `directory`) 및 `includeWorktrees` 그룹핑(`~` 익명화, 원문 0), `bin/leakmeter.mjs` `report` 서브커맨드. 이 Mac `--cwd ~/.t3/projects/era` 실측 69ms.
+  - 구독자 모드 일관성: `fix.mjs`(`buildFixReport` 비-Claude 처방 근거 + `formatFixReport` 에이전트 요약 줄)에서 `rate_limits` 관찰 시 `$` 숨김·토큰 표시로 통일(`watch.mjs` 에이전트별 줄은 이미 숨김 처리돼 있어 회귀 테스트 추가).
+  - `packages/orca-plugin/`: `orca-plugin.json`(manifest v2, `publisher` 생략, `pluginApi: 1`, `engines.orca: ">=1.4.246"`), `LICENSE`, `worker/main.mjs`, `panel/index.html`, `panel/panel.css`(종이/잉크/신호 빨강·모노스페이스 도면 스타일 + Orca `--orca-*` 테마 연동), `panel/panel.js`, `README.md`.
+  - 검증: `npm test`(22스위트 84테스트), `typecheck`, `next build`, Orca v2 JSON Schema 검증(오류 0), 단독 하네스 PNG 4종(`orca-panel-{demo-light,demo-dark,real-mac,empty-install}.png`) 캡처·육안 확인. **미검증**: 이 Mac에 Orca 미설치로 실제 Orca 내부 로딩 및 `orca plugin validate` 실행 미검증.
 
 ## 다음 할 일
 - 커스텀/중립 뷰어 도메인 확정 시 `packages/cli/src/scanner.mjs`의 `DEFAULT_WEB_VIEWER_URL` 상수 교체 검토.

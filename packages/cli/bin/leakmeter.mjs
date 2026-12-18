@@ -12,13 +12,15 @@ Usage:
   leakmeter statusline [--install] [--lang ko|en] [--transcript <path>]
   leakmeter watch [path] [--days 7] [--interval 3000] [--once]
   leakmeter fix [path] [--days 7] [--apply] [--include-low-impact] [--undo] [--json]
+  leakmeter report [--json] [--agent all|claude|codex|opencode] [--cwd <path>] [--days 7]
   leakmeter [path] [options]
 
-Statusline, Watch & Fix Commands:
+Statusline, Watch, Fix & Report Commands:
   statusline             Read Claude Code stdin JSON & print 1-line subagent/cache/limits/TTL status
   statusline --install   Add direct node statusLine hook to ~/.claude/settings.json (backs up; never overwrites)
   watch [path]           Live full-screen terminal dashboard (limits, 7d trend, Main vs Sub, fix summary)
   fix [path]             Show cause-by-cause cache-miss prescriptions (--apply moves high-impact volatile lines)
+  report                 Machine-readable per-agent & per-worktree cache report (use --json for Orca/scripts)
 
 Scan Options:
   --project-only         Scan only the target project (skip ~/.claude & desktop MCPs)
@@ -467,6 +469,80 @@ Options:
   process.exit(0);
 }
 
+async function runReportSubcommand(argv) {
+  const opts = {
+    agent: "all",
+    cwd: undefined,
+    days: 7,
+    json: false,
+    mode: undefined,
+    claudeProjectsDir: undefined,
+    codexSessionsDir: undefined,
+    opencodeDir: undefined,
+    homeDir: undefined,
+    cacheDir: undefined,
+    help: false,
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "-h" || a === "--help") opts.help = true;
+    else if (a === "--json") opts.json = true;
+    else if (a === "--agent" && argv[i + 1]) opts.agent = argv[++i];
+    else if (a.startsWith("--agent=")) opts.agent = a.split("=")[1];
+    else if (a === "--cwd" && argv[i + 1]) opts.cwd = argv[++i];
+    else if (a.startsWith("--cwd=")) opts.cwd = a.slice("--cwd=".length);
+    else if (a === "--days" && argv[i + 1]) opts.days = parseDaysArg(argv[++i]);
+    else if (a.startsWith("--days=")) opts.days = parseDaysArg(a.split("=")[1]);
+    else if (a === "--mode" && argv[i + 1]) opts.mode = argv[++i];
+    else if (a.startsWith("--mode=")) opts.mode = a.split("=")[1];
+    else if (a === "--claude-projects-dir" && argv[i + 1]) {
+      opts.claudeProjectsDir = argv[++i];
+    } else if (a === "--codex-sessions-dir" && argv[i + 1]) {
+      opts.codexSessionsDir = argv[++i];
+    } else if (a === "--opencode-dir" && argv[i + 1]) {
+      opts.opencodeDir = argv[++i];
+    } else if (a === "--home-dir" && argv[i + 1]) opts.homeDir = argv[++i];
+    else if (a === "--cache-dir" && argv[i + 1]) opts.cacheDir = argv[++i];
+  }
+
+  if (opts.help) {
+    console.log(`Usage: leakmeter report [options]
+
+Options:
+  --json                 Output sanitized machine-readable JSON (numbers & labels only, ~ home paths)
+  --agent <id>           claude | codex | opencode | all (default: all)
+  --cwd <path>           Filter sessions to project/worktree path
+  --days <N>             Rolling window in days (default: 7)
+  --mode <subscriber|api> Override display mode (default: auto from observed rate_limits)
+  --opencode-dir <dir>   Override OpenCode data directory
+  -h, --help             Show help
+`);
+    process.exit(0);
+  }
+
+  const { buildLeakmeterReport, formatLeakmeterReportText } =
+    await import("../src/report.mjs");
+  const report = buildLeakmeterReport({
+    agent: opts.agent,
+    cwd: opts.cwd,
+    days: opts.days,
+    mode: opts.mode === "api" || opts.mode === "subscriber" ? opts.mode : undefined,
+    claudeProjectsDir: opts.claudeProjectsDir,
+    codexSessionsDir: opts.codexSessionsDir,
+    opencodeDir: opts.opencodeDir,
+    homeDir: opts.homeDir,
+    cacheDir: opts.cacheDir,
+  });
+
+  if (opts.json) {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  } else {
+    process.stdout.write(formatLeakmeterReportText(report));
+  }
+  process.exit(0);
+}
+
 const rawArgs = process.argv.slice(2);
 const subcmd = rawArgs[0];
 
@@ -476,6 +552,8 @@ if (subcmd === "statusline") {
   await runWatchSubcommand(rawArgs.slice(1));
 } else if (subcmd === "fix") {
   await runFixSubcommand(rawArgs.slice(1));
+} else if (subcmd === "report") {
+  await runReportSubcommand(rawArgs.slice(1));
 }
 
 const opts = parseScanArgs(rawArgs);

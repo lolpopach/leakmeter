@@ -37,6 +37,91 @@ function formatDayKey(tsMs) {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
 }
 
+function normalizeCwdPath(inputPath) {
+  if (!inputPath || typeof inputPath !== "string") return null;
+  const trimmed = inputPath.trim();
+  if (!trimmed) return null;
+  try {
+    return path.resolve(trimmed).replace(/\\/g, "/").replace(/\/+$/, "") || "/";
+  } catch {
+    return null;
+  }
+}
+
+function resolveCwdCandidates(filterCwd) {
+  const norm = normalizeCwdPath(filterCwd);
+  if (!norm) return null;
+  const set = new Set([norm]);
+  try {
+    if (fs.existsSync(filterCwd)) {
+      const real = normalizeCwdPath(fs.realpathSync(filterCwd));
+      if (real) set.add(real);
+    }
+  } catch {
+    // ignore realpath errors
+  }
+  return Array.from(set);
+}
+
+export function encodeClaudeProjectDir(dirPath) {
+  const norm = normalizeCwdPath(dirPath);
+  if (!norm) return "";
+  return norm.replace(/[^a-zA-Z0-9-]/g, "-");
+}
+
+function anonymizeCwd(inputPath, homeDir = os.homedir()) {
+  if (!inputPath || typeof inputPath !== "string") return null;
+  let out = inputPath.replace(/\\/g, "/").replace(/\/+$/, "") || "/";
+  if (homeDir) {
+    const normHome = homeDir.replace(/\\/g, "/").replace(/\/+$/, "");
+    if (normHome && (out === normHome || out.startsWith(`${normHome}/`))) {
+      out = `~${out.slice(normHome.length)}`;
+    }
+  }
+  return out
+    .replace(/\/Users\/[^/\s"'`]+/g, "~")
+    .replace(/\/home\/[^/\s"'`]+/g, "~")
+    .replace(/[A-Za-z]:\/Users\/[^/\s"'`]+/g, "~");
+}
+
+function matchesCwdFilter(candidateCwd, filterCandidates) {
+  if (!filterCandidates || filterCandidates.length === 0) return true;
+  if (!candidateCwd) return false;
+  const candNorm = normalizeCwdPath(candidateCwd);
+  if (!candNorm) return false;
+  let candReal = null;
+  for (const target of filterCandidates) {
+    if (candNorm === target || candNorm.startsWith(`${target}/`)) return true;
+  }
+  try {
+    if (fs.existsSync(candidateCwd)) {
+      candReal = normalizeCwdPath(fs.realpathSync(candidateCwd));
+      if (candReal) {
+        for (const target of filterCandidates) {
+          if (candReal === target || candReal.startsWith(`${target}/`)) return true;
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+function claudeDirMatchesFilter(filePath, claudeProjectsDir, filterCandidates) {
+  if (!filterCandidates || filterCandidates.length === 0) return true;
+  const rel = path.relative(claudeProjectsDir, filePath);
+  const topDir = rel.split(path.sep)[0] ?? "";
+  if (!topDir) return false;
+  for (const target of filterCandidates) {
+    const enc = encodeClaudeProjectDir(target);
+    if (enc && (topDir === enc || topDir.startsWith(`${enc}-`))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function parseTimestampMs(val) {
   if (val === undefined || val === null) return 0;
   if (typeof val === "number" && Number.isFinite(val)) {
@@ -222,7 +307,8 @@ function buildPrescriptions({
  * - usage.input_tokens EXCLUDES cache_read_input_tokens and cache_creation_input_tokens.
  * - Reads ONLY numeric usage metadata and booleans — 0 bytes of prompt text retained.
  */
-function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs }) {
+function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd }) {
+  const filterCandidates = resolveCwdCandidates(filterCwd);
   const jsonlFiles = collectJsonlFiles(claudeProjectsDir, 3);
   const turnMap = new Map();
   let anonIdx = 0;
@@ -233,10 +319,14 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs }) {
     try {
       const stat = fs.statSync(filePath);
       if (stat.mtimeMs < cutoffMs - 86_400_000) continue;
+      const dirMatched = claudeDirMatchesFilter(filePath, claudeProjectsDir, filterCandidates);
+      if (filterCandidates && !dirMatched) continue;
       filesScanned++;
       totalBytesScanned += stat.size;
       const fallbackSession = path.basename(filePath, ".jsonl");
       const fileKey = path.relative(claudeProjectsDir, filePath) || path.basename(filePath);
+      const topProjectDir = fileKey.split(path.sep)[0] || "";
+      let lastKnownCwd = null;
 
       streamLinesSync(filePath, (line) => {
         if (!line || !line.includes('"usage"')) return;
@@ -245,6 +335,9 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs }) {
           obj = JSON.parse(line);
         } catch {
           return;
+        }
+        if (typeof obj.cwd === "string" && obj.cwd.trim()) {
+          lastKnownCwd = obj.cwd.trim();
         }
         const usage = obj?.message?.usage;
         if (!usage || typeof usage !== "object") return;
@@ -256,6 +349,15 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs }) {
             if (parsedTs < cutoffMs) return;
             tsMs = parsedTs;
           }
+        }
+
+        const turnCwd =
+          typeof obj.cwd === "string" && obj.cwd.trim()
+            ? obj.cwd.trim()
+            : lastKnownCwd;
+        if (filterCandidates) {
+          const okByEvent = turnCwd ? matchesCwdFilter(turnCwd, filterCandidates) : dirMatched;
+          if (!okByEvent) return;
         }
 
         const uncachedInput = Math.max(0, Number(usage.input_tokens ?? 0) || 0);
@@ -299,6 +401,7 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs }) {
         const candidate = {
           agent: "claude",
           sessionId: String(obj.sessionId ?? obj.session_id ?? fallbackSession),
+          cwd: turnCwd || (topProjectDir ? `claude-project:${topProjectDir}` : null),
           isSidechain,
           chainId: isSidechain ? `sub:${subChainId}` : "main",
           ts: tsMs,
@@ -346,7 +449,8 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs }) {
  * - Consecutive token_count events can emit identical total_token_usage snapshots -> deduped.
  * - Reads ONLY numeric usage metadata, model/provider/version strings, and IDs — 0 bytes of prompt text retained.
  */
-function readCodexTurns({ codexSessionsDir, cutoffMs, nowMs }) {
+function readCodexTurns({ codexSessionsDir, cutoffMs, nowMs, filterCwd }) {
+  const filterCandidates = resolveCwdCandidates(filterCwd);
   const jsonlFiles = collectJsonlFiles(codexSessionsDir, 4);
   const turns = [];
   let filesScanned = 0;
@@ -366,11 +470,13 @@ function readCodexTurns({ codexSessionsDir, cutoffMs, nowMs }) {
       let sessionId = path.basename(filePath, ".jsonl");
       let currentModel = "codex-unknown";
       let currentProvider = "openai";
+      let currentCwd = null;
       let isSidechain = false;
       let chainId = "main";
       let fileHasTokenCount = false;
       let fileHasRecentLine = stat.mtimeMs >= cutoffMs;
       let prevTotalSignature = null;
+      let fileMatchedCwd = !filterCandidates;
 
       streamLinesSync(filePath, (line) => {
         if (!line) return;
@@ -392,6 +498,12 @@ function readCodexTurns({ codexSessionsDir, cutoffMs, nowMs }) {
         if (obj.type === "session_meta" && obj.payload && typeof obj.payload === "object") {
           const p = obj.payload;
           if (typeof p.id === "string" && p.id.trim()) sessionId = p.id.trim();
+          if (typeof p.cwd === "string" && p.cwd.trim()) {
+            currentCwd = p.cwd.trim();
+            if (filterCandidates && matchesCwdFilter(currentCwd, filterCandidates)) {
+              fileMatchedCwd = true;
+            }
+          }
           if (typeof p.cli_version === "string" && p.cli_version.trim()) {
             cliVersions.add(p.cli_version.trim());
           }
@@ -418,6 +530,12 @@ function readCodexTurns({ codexSessionsDir, cutoffMs, nowMs }) {
         }
 
         if (obj.type === "turn_context" && obj.payload && typeof obj.payload === "object") {
+          if (typeof obj.payload.cwd === "string" && obj.payload.cwd.trim()) {
+            currentCwd = obj.payload.cwd.trim();
+            if (filterCandidates && matchesCwdFilter(currentCwd, filterCandidates)) {
+              fileMatchedCwd = true;
+            }
+          }
           if (typeof obj.payload.model === "string" && obj.payload.model.trim()) {
             currentModel = obj.payload.model.trim();
             currentProvider = normalizeProviderName(currentProvider, currentModel);
@@ -443,6 +561,7 @@ function readCodexTurns({ codexSessionsDir, cutoffMs, nowMs }) {
           }
 
           if (tsMs > 0 && tsMs < cutoffMs) return;
+          if (filterCandidates && !matchesCwdFilter(currentCwd, filterCandidates)) return;
 
           const totalInput = Math.max(0, Number(last.input_tokens ?? 0) || 0);
           const cacheRead = Math.min(
@@ -457,6 +576,7 @@ function readCodexTurns({ codexSessionsDir, cutoffMs, nowMs }) {
           turns.push({
             agent: "codex",
             sessionId,
+            cwd: currentCwd,
             isSidechain,
             chainId,
             ts: tsMs,
@@ -476,8 +596,8 @@ function readCodexTurns({ codexSessionsDir, cutoffMs, nowMs }) {
       });
 
       if (fileHasTokenCount) {
-        filesWithTokenCount++;
-      } else {
+        if (fileMatchedCwd) filesWithTokenCount++;
+      } else if (fileMatchedCwd) {
         filesWithoutTokenCount++;
         if (fileHasRecentLine) recentFilesWithoutTokenCount++;
       }
@@ -516,10 +636,11 @@ function readCodexTurns({ codexSessionsDir, cutoffMs, nowMs }) {
   };
 }
 
-function loadLegacyOpenCodeSessionParents(storageDir) {
+function loadLegacyOpenCodeSessionMeta(storageDir) {
   const parentMap = new Map();
+  const dirMap = new Map();
   const sesDir = path.join(storageDir, "session");
-  if (!fs.existsSync(sesDir)) return parentMap;
+  if (!fs.existsSync(sesDir)) return { parentMap, dirMap };
   try {
     for (const proj of fs.readdirSync(sesDir, { withFileTypes: true })) {
       if (!proj.isDirectory()) continue;
@@ -535,7 +656,14 @@ function loadLegacyOpenCodeSessionParents(storageDir) {
               : typeof obj?.parent_id === "string" && obj.parent_id.trim()
                 ? obj.parent_id.trim()
                 : null;
+          const dir =
+            typeof obj?.directory === "string" && obj.directory.trim()
+              ? obj.directory.trim()
+              : typeof obj?.cwd === "string" && obj.cwd.trim()
+                ? obj.cwd.trim()
+                : null;
           if (sid && pid) parentMap.set(sid, pid);
+          if (sid && dir) dirMap.set(sid, dir);
         } catch {
           // skip invalid session json
         }
@@ -544,10 +672,10 @@ function loadLegacyOpenCodeSessionParents(storageDir) {
   } catch {
     // skip unreadable dir
   }
-  return parentMap;
+  return { parentMap, dirMap };
 }
 
-function readOpenCodeLegacyJsonDir(dataDir, { cutoffMs, nowMs, turns }) {
+function readOpenCodeLegacyJsonDir(dataDir, { cutoffMs, nowMs, turns, filterCandidates }) {
   const storageDir = path.join(dataDir, "storage");
   const msgDir = path.join(storageDir, "message");
   if (!fs.existsSync(msgDir)) return { filesScanned: 0, totalBytesScanned: 0 };
@@ -555,7 +683,8 @@ function readOpenCodeLegacyJsonDir(dataDir, { cutoffMs, nowMs, turns }) {
   // Session parentID marks subagent/child sessions.
   // NOTE: In OpenCode message JSON, parentID starts with "msg_" (previous message ID inside same session),
   // NOT a session parentID! Only session.parentID (or message parentID starting with "ses_") denotes a child session.
-  const sessionParents = loadLegacyOpenCodeSessionParents(storageDir);
+  const { parentMap: sessionParents, dirMap: sessionDirs } =
+    loadLegacyOpenCodeSessionMeta(storageDir);
   let filesScanned = 0;
   let totalBytesScanned = 0;
 
@@ -597,6 +726,16 @@ function readOpenCodeLegacyJsonDir(dataDir, { cutoffMs, nowMs, turns }) {
         );
         if (tsMs > 0 && tsMs < cutoffMs) continue;
 
+        const sessionId = String(obj.sessionID ?? sesEnt.name);
+        const turnCwd =
+          sessionDirs.get(sessionId) ??
+          (typeof obj?.directory === "string" && obj.directory.trim()
+            ? obj.directory.trim()
+            : typeof obj?.cwd === "string" && obj.cwd.trim()
+              ? obj.cwd.trim()
+              : null);
+        if (filterCandidates && !matchesCwdFilter(turnCwd, filterCandidates)) continue;
+
         // Verified from anomalyco/opencode packages/schema/src/token-usage.ts:
         // total(tokens) = tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write
         // => tokens.input EXCLUDES cache.read and cache.write.
@@ -610,7 +749,6 @@ function readOpenCodeLegacyJsonDir(dataDir, { cutoffMs, nowMs, turns }) {
         const weight = uncachedInput + cacheRead + cacheWrite + output;
         if (weight === 0) continue;
 
-        const sessionId = String(obj.sessionID ?? sesEnt.name);
         const msgParentIsSession =
           typeof obj.parentID === "string" && obj.parentID.startsWith("ses_");
         const isChildSession =
@@ -621,6 +759,7 @@ function readOpenCodeLegacyJsonDir(dataDir, { cutoffMs, nowMs, turns }) {
         turns.push({
           agent: "opencode",
           sessionId,
+          cwd: turnCwd,
           isSidechain: isChildSession,
           chainId: isChildSession ? `sub:ses:${sessionId}` : "main",
           ts: tsMs,
@@ -655,7 +794,7 @@ function tryLoadNodeSqlite() {
   return null;
 }
 
-function readOpenCodeSqliteDb(dbPath, { cutoffMs, nowMs, turns }) {
+function readOpenCodeSqliteDb(dbPath, { cutoffMs, nowMs, turns, filterCandidates }) {
   const sqliteMod = tryLoadNodeSqlite();
   if (!sqliteMod) {
     return {
@@ -698,6 +837,7 @@ function readOpenCodeSqliteDb(dbPath, { cutoffMs, nowMs, turns }) {
     }
 
     const sessionParents = new Map();
+    const sessionDirs = new Map();
     if (sessionTable) {
       const sCols = new Set(
         db
@@ -710,12 +850,23 @@ function readOpenCodeSqliteDb(dbPath, { cutoffMs, nowMs, turns }) {
         : sCols.has("parentID")
           ? "parentID"
           : null;
-      if (sCols.has("id") && parentCol) {
+      const dirCol = sCols.has("directory")
+        ? "directory"
+        : sCols.has("cwd")
+          ? "cwd"
+          : null;
+      if (sCols.has("id") && (parentCol || dirCol)) {
+        const sSelect = ["id"];
+        if (parentCol) sSelect.push(`${parentCol} AS pid`);
+        if (dirCol) sSelect.push(`${dirCol} AS dir`);
         const rows = db
-          .prepare(`SELECT id, ${parentCol} AS pid FROM ${sessionTable} WHERE ${parentCol} IS NOT NULL AND ${parentCol} != ''`)
+          .prepare(`SELECT ${sSelect.join(", ")} FROM ${sessionTable}`)
           .all();
         for (const r of rows) {
-          if (r.id && r.pid) sessionParents.set(String(r.id), String(r.pid));
+          if (!r.id) continue;
+          const sid = String(r.id);
+          if (r.pid) sessionParents.set(sid, String(r.pid));
+          if (r.dir) sessionDirs.set(sid, String(r.dir));
         }
       }
     }
@@ -770,6 +921,16 @@ function readOpenCodeSqliteDb(dbPath, { cutoffMs, nowMs, turns }) {
       );
       if (tsMs > 0 && tsMs < cutoffMs) continue;
 
+      const sessionId = String(obj.sessionID ?? row.sid ?? "unknown");
+      const turnCwd =
+        sessionDirs.get(sessionId) ??
+        (typeof obj?.directory === "string" && obj.directory.trim()
+          ? obj.directory.trim()
+          : typeof obj?.cwd === "string" && obj.cwd.trim()
+            ? obj.cwd.trim()
+            : null);
+      if (filterCandidates && !matchesCwdFilter(turnCwd, filterCandidates)) continue;
+
       const uncachedInput = Math.max(0, Number(tokens.input ?? 0) || 0);
       const cacheRead = Math.max(0, Number(tokens.cache?.read ?? 0) || 0);
       const cacheWrite = Math.max(0, Number(tokens.cache?.write ?? 0) || 0);
@@ -780,7 +941,6 @@ function readOpenCodeSqliteDb(dbPath, { cutoffMs, nowMs, turns }) {
       const weight = uncachedInput + cacheRead + cacheWrite + output;
       if (weight === 0) continue;
 
-      const sessionId = String(obj.sessionID ?? row.sid ?? "unknown");
       const msgParentIsSession =
         typeof obj.parentID === "string" && obj.parentID.startsWith("ses_");
       const isChildSession =
@@ -791,6 +951,7 @@ function readOpenCodeSqliteDb(dbPath, { cutoffMs, nowMs, turns }) {
       turns.push({
         agent: "opencode",
         sessionId,
+        cwd: turnCwd,
         isSidechain: isChildSession,
         chainId: isChildSession ? `sub:ses:${sessionId}` : "main",
         ts: tsMs,
@@ -824,7 +985,8 @@ function readOpenCodeSqliteDb(dbPath, { cutoffMs, nowMs, turns }) {
  * Adapter 3: OpenCode (~/.local/share/opencode, plus optional Orca isolated dir if present)
  * Supports both legacy storage/message/<ses>/<msg>.json and 1.2+ opencode.db (via Node 22+ node:sqlite).
  */
-function readOpenCodeTurns({ opencodeDir, homeDir, cutoffMs, nowMs }) {
+function readOpenCodeTurns({ opencodeDir, homeDir, cutoffMs, nowMs, filterCwd }) {
+  const filterCandidates = resolveCwdCandidates(filterCwd);
   const roots = discoverOpenCodeDirs({ opencodeDir, homeDir });
   const turns = [];
   let filesScanned = 0;
@@ -839,6 +1001,7 @@ function readOpenCodeTurns({ opencodeDir, homeDir, cutoffMs, nowMs }) {
       cutoffMs,
       nowMs,
       turns,
+      filterCandidates,
     });
     filesScanned += legacyRes.filesScanned;
     totalBytesScanned += legacyRes.totalBytesScanned;
@@ -846,7 +1009,12 @@ function readOpenCodeTurns({ opencodeDir, homeDir, cutoffMs, nowMs }) {
     const dbPath = path.join(dir, "opencode.db");
     if (fs.existsSync(dbPath)) {
       dbFound = true;
-      const dbRes = readOpenCodeSqliteDb(dbPath, { cutoffMs, nowMs, turns });
+      const dbRes = readOpenCodeSqliteDb(dbPath, {
+        cutoffMs,
+        nowMs,
+        turns,
+        filterCandidates,
+      });
       filesScanned += dbRes.filesScanned;
       totalBytesScanned += dbRes.totalBytesScanned;
       if (dbRes.sqliteSkipped) {
@@ -1445,7 +1613,12 @@ export function auditClaudeSessions(options = {}) {
   const claudeProjectsDir =
     options.claudeProjectsDir ?? path.join(homeDir, ".claude/projects");
 
-  const readRes = readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs });
+  const readRes = readClaudeTurns({
+    claudeProjectsDir,
+    cutoffMs,
+    nowMs,
+    filterCwd: options.cwd,
+  });
   return aggregateNormalizedTurns(readRes.turns, {
     ...readRes,
     days,
@@ -1463,7 +1636,12 @@ export function auditCodexSessions(options = {}) {
   const codexSessionsDir =
     options.codexSessionsDir ?? path.join(homeDir, ".codex", "sessions");
 
-  const readRes = readCodexTurns({ codexSessionsDir, cutoffMs, nowMs });
+  const readRes = readCodexTurns({
+    codexSessionsDir,
+    cutoffMs,
+    nowMs,
+    filterCwd: options.cwd,
+  });
   return aggregateNormalizedTurns(readRes.turns, {
     ...readRes,
     days,
@@ -1484,6 +1662,7 @@ export function auditOpenCodeSessions(options = {}) {
     homeDir,
     cutoffMs,
     nowMs,
+    filterCwd: options.cwd,
   });
   return aggregateNormalizedTurns(readRes.turns, {
     ...readRes,
@@ -1493,44 +1672,131 @@ export function auditOpenCodeSessions(options = {}) {
   });
 }
 
+function buildWorktreeGroups(readResults, { days, nowMs, homeDir, filterCwd, maxWorktrees = 12 }) {
+  const groups = new Map();
+  const filterCandidates = resolveCwdCandidates(filterCwd);
+
+  for (const res of readResults) {
+    if (!res || !Array.isArray(res.turns) || res.turns.length === 0) continue;
+    for (const turn of res.turns) {
+      const rawCwd = typeof turn.cwd === "string" && turn.cwd.trim() ? turn.cwd.trim() : null;
+      let anonPath = "(unknown)";
+      let label = "(unknown)";
+      let isCurrent = false;
+      if (rawCwd) {
+        if (rawCwd.startsWith("claude-project:")) {
+          const encName = rawCwd.slice("claude-project:".length);
+          anonPath = `~/${encName}`;
+          label = encName;
+        } else {
+          anonPath = anonymizeCwd(rawCwd, homeDir) ?? "(unknown)";
+          const clean = rawCwd.replace(/\\/g, "/").replace(/\/+$/, "");
+          const parts = clean.split("/").filter(Boolean);
+          label = parts[parts.length - 1] ?? anonPath;
+          if (filterCandidates) {
+            isCurrent = matchesCwdFilter(rawCwd, filterCandidates);
+          }
+        }
+      }
+      const key = anonPath;
+      let entry = groups.get(key);
+      if (!entry) {
+        entry = {
+          key,
+          label,
+          path: anonPath,
+          isCurrent,
+          latestTs: 0,
+          totalTurns: 0,
+          turnsByAgent: {},
+        };
+        groups.set(key, entry);
+      }
+      if (isCurrent) entry.isCurrent = true;
+      if (turn.ts > entry.latestTs) entry.latestTs = turn.ts;
+      entry.totalTurns++;
+      if (!entry.turnsByAgent[res.agent]) entry.turnsByAgent[res.agent] = [];
+      entry.turnsByAgent[res.agent].push(turn);
+    }
+  }
+
+  return Array.from(groups.values())
+    .sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent) || b.latestTs - a.latestTs || b.totalTurns - a.totalTurns)
+    .slice(0, maxWorktrees)
+    .map((entry) => {
+      const byAgent = {};
+      for (const [agId, turns] of Object.entries(entry.turnsByAgent)) {
+        byAgent[agId] = aggregateNormalizedTurns(turns, {
+          agent: agId,
+          days,
+          nowMs,
+          dataStatus: "ok",
+        });
+      }
+      return {
+        label: entry.label,
+        path: entry.path,
+        isCurrent: entry.isCurrent,
+        latestTs: entry.latestTs || null,
+        totalTurns: entry.totalTurns,
+        byAgent,
+      };
+    });
+}
+
 /**
  * Audit sessions across selected agent(s): "claude" | "codex" | "opencode" | "all" (default: "all").
  * Returns per-agent summaries and the list of agents that actually have data or an explicit status note.
+ * When `includeWorktrees` is true, also groups turns by anonymized cwd (`~`-redacted) without rescanning disk.
  */
 export function auditSessionsByAgent(options = {}) {
   const days = Math.max(1, Math.min(90, Number(options.days ?? 7) || 7));
   const nowMs = options.nowMs ?? Date.now();
+  const cutoffMs = nowMs - days * 86_400_000;
   const startedAt = performance.now();
+  const homeDir = options.homeDir ?? os.homedir();
   const target = normalizeSessionAgent(options.agent ?? "all");
 
   const wantClaude = target === "all" || target === "claude";
   const wantCodex = target === "all" || target === "codex";
   const wantOpenCode = target === "all" || target === "opencode";
 
+  const readResults = [];
   const byAgent = {};
   if (wantClaude) {
-    byAgent.claude = auditClaudeSessions({
-      days,
+    const claudeProjectsDir =
+      options.claudeProjectsDir ?? path.join(homeDir, ".claude/projects");
+    const r = readClaudeTurns({
+      claudeProjectsDir,
+      cutoffMs,
       nowMs,
-      homeDir: options.homeDir,
-      claudeProjectsDir: options.claudeProjectsDir,
+      filterCwd: options.cwd,
     });
+    readResults.push(r);
+    byAgent.claude = aggregateNormalizedTurns(r.turns, { ...r, days, nowMs, startedAt });
   }
   if (wantCodex) {
-    byAgent.codex = auditCodexSessions({
-      days,
+    const codexSessionsDir =
+      options.codexSessionsDir ?? path.join(homeDir, ".codex", "sessions");
+    const r = readCodexTurns({
+      codexSessionsDir,
+      cutoffMs,
       nowMs,
-      homeDir: options.homeDir,
-      codexSessionsDir: options.codexSessionsDir,
+      filterCwd: options.cwd,
     });
+    readResults.push(r);
+    byAgent.codex = aggregateNormalizedTurns(r.turns, { ...r, days, nowMs, startedAt });
   }
   if (wantOpenCode) {
-    byAgent.opencode = auditOpenCodeSessions({
-      days,
-      nowMs,
-      homeDir: options.homeDir,
+    const r = readOpenCodeTurns({
       opencodeDir: options.opencodeDir,
+      homeDir,
+      cutoffMs,
+      nowMs,
+      filterCwd: options.cwd,
     });
+    readResults.push(r);
+    byAgent.opencode = aggregateNormalizedTurns(r.turns, { ...r, days, nowMs, startedAt });
   }
 
   const activeAgents = Object.keys(byAgent).filter(
@@ -1540,7 +1806,7 @@ export function auditSessionsByAgent(options = {}) {
     (k) => byAgent[k].turnsCount > 0,
   );
 
-  return {
+  const out = {
     requestedAgent: target,
     days,
     parseDurationMs: Math.round(performance.now() - startedAt),
@@ -1548,4 +1814,16 @@ export function auditSessionsByAgent(options = {}) {
     activeAgents,
     agentsWithTurns,
   };
+
+  if (options.includeWorktrees) {
+    out.worktrees = buildWorktreeGroups(readResults, {
+      days,
+      nowMs,
+      homeDir,
+      filterCwd: options.cwd,
+      maxWorktrees: options.maxWorktrees ?? 12,
+    });
+  }
+
+  return out;
 }

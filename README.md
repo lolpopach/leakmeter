@@ -119,6 +119,23 @@ Leakmeter는 총량 대시보드로 `ccusage`·`tokscale`과 경쟁하지 않고
 - **T3 Code·Orca** 등 호스트에서 실행된 Claude Code·Codex·OpenCode 세션도 각 에이전트의 기본 로그 위치에 남으면 자동으로 집계됩니다.
 - 알려진 예외: Orca의 격리된 OpenCode 데이터 경로(`~/Library/Application Support/orca/managed-data-accounts/opencode/<account>/data/opencode`)는 **존재할 때만** 자동 스캔하며, 다른 경로를 쓰면 `--opencode-dir <path>`로 지정할 수 있습니다.
 
+### Orca 플러그인 (`packages/orca-plugin`)
+Orca 우측 사이드바에서 **워크트리 × 에이전트 캐시 계량기**(첫 턴 제외 메인 vs 서브 적중률, 소표본 `--(n=X)`, 미스 원인, 놓친 할인/쓰기 할증)를 바로 보는 플러그인입니다.
+
+- **권한·데이터 연결**: Orca의 `sandboxed-ui` 패널 프레임은 파일 시스템·프로세스 실행·네트워크가 차단돼 있어, 최소 Node 워커(`trusted-worker`, `worker/main.mjs`)가 로컬에 설치된 `leakmeter report --json`만 `execFile`(셸 미사용)로 호출합니다. 요청 권한은 `workspace:read`와 `agent:read` 두 개뿐입니다(`terminal:send`·`secrets:own` 없음).
+- **로컬 폴더 설치 (Orca 공식 문서 확인 절차)**:
+  1. `npm i -g leakmeter`로 CLI를 설치합니다.
+  2. Orca에서 **Settings → Plugins → Add plugin → From a folder…**를 엽니다.
+  3. `packages/orca-plugin`(루트에 `orca-plugin.json`이 있는 폴더) 경로를 입력하고 **Install**을 누릅니다.
+- **커뮤니티 마켓플레이스 등록 절차 (`stablyai/orca-plugins` 공식 안내)**: 서드파티 플러그인은 `stablyai/orca-plugins`에 PR을 보내지 않습니다. 공개 GitHub 저장소 루트에 `orca-plugin.json`·`LICENSE`를 두고 `orca-plugin` 토픽과 `vX.Y.Z` 태그를 푸시하면 `onorca.dev/plugins/<owner>/<repo>`에 자동 등재됩니다.
+- **미검증 사항**: 이 Mac에 Orca 데스크톱 앱이 없어 실제 Orca 내부 로딩·`orca plugin validate` 실행은 아직 미검증입니다.
+
+```bash
+# 플러그인 워커가 사용하는 기계용 리포트 직접 실행
+leakmeter report --json --agent all --days 7
+leakmeter report --json --agent all --cwd /path/to/worktree
+```
+
 ### 공식 제공사 캐시 과금 확인 출처 (2026-12-19 직접 확인)
 - Anthropic: [pricing](https://platform.claude.com/docs/en/about-claude/pricing) · [prompt-caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
 - OpenAI: [pricing](https://developers.openai.com/api/docs/pricing) · [prompt-caching](https://developers.openai.com/api/docs/guides/prompt-caching)

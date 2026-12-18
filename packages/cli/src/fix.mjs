@@ -152,6 +152,11 @@ export function buildFixReport(options = {}) {
       })
     : []);
   const limitSummary = summarizeLimitObservations(observations, { nowMs, days });
+  const isSubscriber = Boolean(
+    !options.apiMode &&
+      limitSummary &&
+      (limitSummary.latestFiveHour || limitSummary.latestSevenDay),
+  );
 
   const volatileHits = collectVolatileFindings(absRoot);
   const hasAutoFixableClaudeMd = volatileHits.some((h) => h.autoFixable);
@@ -533,15 +538,25 @@ export function buildFixReport(options = {}) {
     const ttlGapEvents = at.bustByReason?.ttlExpiry?.events ?? 0;
     const prefixEvents = at.bustByReason?.prefixMutation?.events ?? 0;
     const isBestEffort = at.ttlMode === "best-effort" || at.ttlMode === "mixed";
-    const missedTextKo =
-      at.missedSavingsUsd !== null
+    const missedTextKo = isSubscriber
+      ? `${(at.missedSavingsTokens ?? 0).toLocaleString()}t`
+      : at.missedSavingsUsd !== null
         ? `$${at.missedSavingsUsd.toFixed(2)}${at.unverifiedMissedTokens > 0 ? ` (+미확인 ${at.unverifiedMissedTokens.toLocaleString()}t)` : ""}`
         : `${at.missedSavingsTokens.toLocaleString()}t (단가 미확인)`;
-    const missedTextEn =
-      at.missedSavingsUsd !== null
+    const missedTextEn = isSubscriber
+      ? `${(at.missedSavingsTokens ?? 0).toLocaleString()}t`
+      : at.missedSavingsUsd !== null
         ? `$${at.missedSavingsUsd.toFixed(2)}${at.unverifiedMissedTokens > 0 ? ` (+${at.unverifiedMissedTokens.toLocaleString()}t unverified)` : ""}`
         : `${at.missedSavingsTokens.toLocaleString()}t (unverified rate)`;
-    const writeText = lang === "en" ? at.writeSurchargeLabelEn : at.writeSurchargeLabelKo;
+    const writeText = isSubscriber
+      ? at.writeSurchargeStatus === "surcharge"
+        ? `${(at.cacheCreationTokens ?? 0).toLocaleString()}t ${lang === "en" ? "written" : "쓰기"}`
+        : lang === "en"
+          ? at.writeSurchargeLabelEn
+          : at.writeSurchargeLabelKo
+      : lang === "en"
+        ? at.writeSurchargeLabelEn
+        : at.writeSurchargeLabelKo;
 
     if (ttlGapEvents > 0 && isBestEffort) {
       prescriptions.push({
@@ -597,6 +612,7 @@ export function buildFixReport(options = {}) {
     days,
     lang,
     agent: sessionAgent,
+    isSubscriber,
     observedDisclaimer:
       lang === "en"
         ? "Rate-limit deltas are observational, not causal (shared with claude.ai and other devices)."
@@ -634,6 +650,12 @@ export function formatFixReport(report, options = {}) {
     );
   }
 
+  const isSubscriber = Boolean(
+    !options.apiMode &&
+      (report.isSubscriber ??
+        (report.limitSummary &&
+          (report.limitSummary.latestFiveHour || report.limitSummary.latestSevenDay))),
+  );
   const byAgent = report.sessionAudit?.byAgent ?? {};
   const activeAgentIds = (report.sessionAudit?.activeAgents ?? []).filter((id) => byAgent[id]);
   if (activeAgentIds.length > 0) {
@@ -651,14 +673,37 @@ export function formatFixReport(report, options = {}) {
       if (a.turnsCount === 0) continue;
       const mainStr = a.mainCacheHitRatePct !== null ? `${a.mainCacheHitRatePct}%` : "--";
       const subStr = a.subagentCacheHitRatePct !== null ? `${a.subagentCacheHitRatePct}%` : "--";
-      const missedStr =
-        a.missedSavingsUsd !== null
+      const missedStr = isSubscriber
+        ? `${(a.missedSavingsTokens ?? 0).toLocaleString()}t`
+        : a.missedSavingsUsd !== null
           ? `$${a.missedSavingsUsd.toFixed(2)}${a.unverifiedMissedTokens > 0 ? `+${a.unverifiedMissedTokens.toLocaleString()}t` : ""}`
           : `${a.missedSavingsTokens.toLocaleString()}t(${lang === "en" ? "unverified" : "미확인"})`;
-      const writeStr = lang === "en" ? a.writeSurchargeLabelEn : a.writeSurchargeLabelKo;
+      const writeStr = isSubscriber
+        ? a.writeSurchargeStatus === "surcharge"
+          ? `${(a.cacheCreationTokens ?? 0).toLocaleString()}t ${lang === "en" ? "written" : "쓰기"}`
+          : lang === "en"
+            ? a.writeSurchargeLabelEn
+            : a.writeSurchargeLabelKo
+        : lang === "en"
+          ? a.writeSurchargeLabelEn
+          : a.writeSurchargeLabelKo;
+      const missedLabel = isSubscriber
+        ? lang === "en"
+          ? "Missed"
+          : "놓친"
+        : lang === "en"
+          ? "Missed Savings"
+          : "놓친 할인";
+      const writeLabel = isSubscriber
+        ? lang === "en"
+          ? "Write"
+          : "쓰기"
+        : lang === "en"
+          ? "Write Surcharge"
+          : "쓰기 할증";
       lines.push(
         c.dim(
-          `[${names[id] ?? id}] ${lang === "en" ? "Main" : "메인"} ${mainStr} (n=${a.mainWarmTurns ?? 0}) · ${lang === "en" ? "Sub" : "서브"} ${subStr} (n=${a.subagentWarmTurns ?? 0}) · ${lang === "en" ? "Missed Savings" : "놓친 할인"} ${missedStr} · ${lang === "en" ? "Write Surcharge" : "쓰기 할증"} ${writeStr}`,
+          `[${names[id] ?? id}] ${lang === "en" ? "Main" : "메인"} ${mainStr} (n=${a.mainWarmTurns ?? 0}) · ${lang === "en" ? "Sub" : "서브"} ${subStr} (n=${a.subagentWarmTurns ?? 0}) · ${missedLabel} ${missedStr} · ${writeLabel} ${writeStr}`,
         ),
       );
     }

@@ -6,6 +6,7 @@ export type SessionAgentFilter = SessionAgentId | "all";
 export interface NormalizedTurn {
   agent: SessionAgentId;
   sessionId: string;
+  cwd?: string | null;
   isSidechain: boolean;
   chainId: string;
   ts: number;
@@ -46,6 +47,15 @@ export interface AgentSessionTelemetry extends SessionCacheTelemetry {
   sqliteSkipped?: boolean;
 }
 
+export interface WorktreeSessionGroup {
+  label: string;
+  path: string;
+  isCurrent: boolean;
+  latestTs: number | null;
+  totalTurns: number;
+  byAgent: Partial<Record<SessionAgentId, AgentSessionTelemetry>>;
+}
+
 export interface MultiAgentSessionAudit {
   requestedAgent: SessionAgentFilter;
   days: number;
@@ -53,6 +63,7 @@ export interface MultiAgentSessionAudit {
   byAgent: Partial<Record<SessionAgentId, AgentSessionTelemetry>>;
   activeAgents: SessionAgentId[];
   agentsWithTurns: SessionAgentId[];
+  worktrees?: WorktreeSessionGroup[];
 }
 
 export interface SessionAuditOptions {
@@ -63,10 +74,15 @@ export interface SessionAuditOptions {
   codexSessionsDir?: string;
   opencodeDir?: string;
   agent?: string;
+  cwd?: string;
+  includeWorktrees?: boolean;
+  maxWorktrees?: number;
 }
 
 export const SUPPORTED_SESSION_AGENTS: readonly SessionAgentId[];
 export const DEFAULT_ORCA_OPENCODE_ROOT: string;
+
+export function encodeClaudeProjectDir(dirPath: string): string;
 
 export function normalizeSessionAgent(agentArg?: string): SessionAgentFilter;
 
@@ -80,6 +96,7 @@ export function auditClaudeSessions(options?: {
   nowMs?: number;
   homeDir?: string;
   claudeProjectsDir?: string;
+  cwd?: string;
 }): AgentSessionTelemetry;
 
 export function auditCodexSessions(options?: {
@@ -87,6 +104,7 @@ export function auditCodexSessions(options?: {
   nowMs?: number;
   homeDir?: string;
   codexSessionsDir?: string;
+  cwd?: string;
 }): AgentSessionTelemetry;
 
 export function auditOpenCodeSessions(options?: {
@@ -94,6 +112,7 @@ export function auditOpenCodeSessions(options?: {
   nowMs?: number;
   homeDir?: string;
   opencodeDir?: string;
+  cwd?: string;
 }): AgentSessionTelemetry;
 
 export function auditSessionsByAgent(

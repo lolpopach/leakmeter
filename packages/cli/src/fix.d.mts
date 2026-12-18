@@ -35,6 +35,7 @@ export interface FixReport {
   days: number;
   lang: "ko" | "en";
   agent?: SessionAgentFilter;
+  isSubscriber?: boolean;
   observedDisclaimer: string;
   limitSummary: LimitObservationSummary;
   mcpServerNames: string[];
@@ -61,6 +62,7 @@ export function buildFixReport(options?: {
   codexSessionsDir?: string;
   opencodeDir?: string;
   agent?: string;
+  apiMode?: boolean;
   projectOnly?: boolean;
   scan?: Record<string, unknown>;
   telemetry?: Record<string, unknown>;
@@ -70,7 +72,7 @@ export function buildFixReport(options?: {
 
 export function formatFixReport(
   report: FixReport,
-  options?: { lang?: "ko" | "en"; color?: boolean },
+  options?: { lang?: "ko" | "en"; color?: boolean; apiMode?: boolean },
 ): string;
 
 export function applyFixToProject(
