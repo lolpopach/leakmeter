@@ -1,0 +1,446 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { scanProject } from "./scanner.mjs";
+import { auditClaudeSessions } from "./sessionAudit.mjs";
+
+const ANSI_RE = /\x1b\[[0-9;]*m/g;
+
+export function stripAnsi(str) {
+  return String(str).replace(ANSI_RE, "");
+}
+
+function codePointCols(cp) {
+  if (cp === undefined) return 0;
+  if (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    (cp >= 0x2e80 && cp <= 0xa4cf) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe10 && cp <= 0xfe6f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x1f300 && cp <= 0x1faff) ||
+    cp === 0x26a0
+  ) {
+    return 2;
+  }
+  return 1;
+}
+
+export function displayWidth(str) {
+  const clean = stripAnsi(str);
+  let width = 0;
+  for (const ch of clean) {
+    width += codePointCols(ch.codePointAt(0));
+  }
+  return width;
+}
+
+/**
+ * Truncate an ANSI-colored string to fit within `maxCols` display columns without breaking ANSI sequences.
+ */
+export function fitLine(str, maxCols) {
+  const raw = String(str).replace(/[\r\n]+/g, " ");
+  if (maxCols <= 0) return "";
+  if (displayWidth(raw) <= maxCols) return raw;
+
+  const target = Math.max(1, maxCols - 1);
+  let cols = 0;
+  let out = "";
+  let i = 0;
+  let sawAnsi = false;
+
+  while (i < raw.length) {
+    if (raw[i] === "\x1b" && raw[i + 1] === "[") {
+      const m = raw.slice(i).match(/^\x1b\[[0-9;]*m/);
+      if (m) {
+        out += m[0];
+        sawAnsi = true;
+        i += m[0].length;
+        continue;
+      }
+    }
+    const cp = raw.codePointAt(i);
+    const ch = String.fromCodePoint(cp);
+    const cw = codePointCols(cp);
+    if (cols + cw > target) {
+      out += "…";
+      break;
+    }
+    out += ch;
+    cols += cw;
+    i += ch.length;
+  }
+
+  if (sawAnsi && !out.endsWith("\x1b[0m")) {
+    out += "\x1b[0m";
+  }
+  return out;
+}
+
+function makeBar(pct, len = 10) {
+  if (pct === null || pct === undefined || !Number.isFinite(pct)) {
+    return `[${"·".repeat(len)}]`;
+  }
+  const clamped = Math.max(0, Math.min(100, pct));
+  const filled = Math.round((clamped / 100) * len);
+  return `[${"█".repeat(filled)}${"░".repeat(Math.max(0, len - filled))}]`;
+}
+
+function formatClock(ms) {
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const ss = String(d.getSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
+}
+
+function padRightCols(str, targetCols) {
+  const w = displayWidth(str);
+  return w >= targetCols ? str : `${str}${" ".repeat(targetCols - w)}`;
+}
+
+/**
+ * Render full-screen ANSI dashboard frame strictly bounded to `width` columns.
+ * Displays ONLY anonymized metrics and numeric telemetry — zero prompt text or raw session IDs.
+ */
+export function renderWatchFrame(snapshot, options = {}) {
+  const width = Math.max(40, Math.min(120, Number(options.width ?? 80) || 80));
+  const color = Boolean(options.color);
+  const days = snapshot.days ?? 7;
+  const st = snapshot.telemetry;
+  const scan = snapshot.scan;
+
+  const c = {
+    bold: (s) => (color ? `\x1b[1m${s}\x1b[0m` : s),
+    cyan: (s) => (color ? `\x1b[36m${s}\x1b[0m` : s),
+    green: (s) => (color ? `\x1b[32m${s}\x1b[0m` : s),
+    yellow: (s) => (color ? `\x1b[33m${s}\x1b[0m` : s),
+    red: (s) => (color ? `\x1b[31m${s}\x1b[0m` : s),
+    dim: (s) => (color ? `\x1b[2m${s}\x1b[0m` : s),
+  };
+
+  const lines = [];
+  const divider = c.dim("─".repeat(width));
+
+  // 1. Header
+  const leftHead = `${c.bold(c.cyan(`Leakmeter Watch (${days}d)`))} ${c.dim("· 0-Upload Local")}`;
+  const rightHead = `${c.dim(formatClock(snapshot.updatedAtMs ?? Date.now()))} ${c.dim("[r:갱신 q/Ctrl+C:종료]")}`;
+  const gapCols = Math.max(
+    1,
+    width - displayWidth(leftHead) - displayWidth(rightHead),
+  );
+  lines.push(fitLine(`${leftHead}${" ".repeat(gapCols)}${rightHead}`, width));
+  lines.push(fitLine(divider, width));
+
+  // 2. Main vs Subagent & Cache Leak Summary
+  const mainPct = st?.mainCacheHitRatePct ?? null;
+  const subPct = st?.subagentCacheHitRatePct ?? null;
+  const overallPct = st ? `${st.cacheHitRatePct}%` : "N/A";
+  const mainStr = mainPct !== null ? `${mainPct}%` : "N/A";
+  const subStr = subPct !== null ? `${subPct}%` : "N/A";
+  const subWarn = subPct !== null && subPct < 50 ? c.yellow(" ⚠") : "";
+
+  const hitLine =
+    `${c.bold("적중률")} ${c.bold(overallPct)}  ` +
+    `메인 ${c.green(mainStr)} ${c.green(makeBar(mainPct, 8))}  ` +
+    `서브 ${subPct !== null && subPct < 50 ? c.yellow(subStr) : c.cyan(subStr)} ${makeBar(subPct, 8)}${subWarn}`;
+  lines.push(fitLine(hitLine, width));
+
+  if (st) {
+    const bustUsd = `$${st.avoidableBustExtraUsd.toFixed(2)}`;
+    const spendUsd = `$${st.estimatedActualCostUsd.toFixed(2)}`;
+    const ttlC = st.bustByReason.ttlExpiry.events;
+    const preC = st.bustByReason.prefixMutation.events;
+    const modC = st.bustByReason.modelSwitch.events;
+    lines.push(
+      fitLine(
+        `${c.bold("누수(중도붕괴)")} ${st.avoidableBustExtraUsd > 0 ? c.yellow(bustUsd) : c.green(bustUsd)} ` +
+          `(${st.cacheBustEvents}회: TTL ${ttlC} · Prefix ${preC} · Model ${modC})  |  지출 ${spendUsd}`,
+        width,
+      ),
+    );
+    lines.push(
+      fitLine(
+        `${c.dim("3-Bucket:")} 콜드 $${st.coldStartExtraUsd.toFixed(2)} | 정상증가 $${st.incrementalExtraUsd.toFixed(2)} | 중도붕괴 $${st.avoidableBustExtraUsd.toFixed(2)} (${st.sessionsCount}세션 · ${st.turnsCount.toLocaleString()}턴)`,
+        width,
+      ),
+    );
+  } else {
+    lines.push(fitLine(c.dim("최근 세션 JSONL 로그 없음"), width));
+  }
+
+  lines.push(fitLine(divider, width));
+
+  // 3. 7-Day Trend
+  lines.push(fitLine(c.bold(c.cyan(`7일 추세 (${days}d Trend)`)), width));
+  const trendPts = (st?.dailyTrend ?? []).slice(-7);
+  if (trendPts.length === 0) {
+    lines.push(fitLine(c.dim("  표시할 일별 추세 데이터가 없습니다."), width));
+  } else {
+    for (const pt of trendPts) {
+      const mmdd = pt.date.slice(5);
+      const turns = `${String(pt.turns).padStart(4)}t`;
+      const bar = makeBar(pt.cacheHitRatePct, 10);
+      const rate = `${pt.cacheHitRatePct.toFixed(1).padStart(5)}%`;
+      const bustCnt = `bust ${String(pt.bustEvents).padStart(2)}x`;
+      const bustUsd = `$${pt.bustExtraUsd.toFixed(2).padStart(6)}`;
+      const row = `  ${mmdd}  ${turns}  ${pt.cacheHitRatePct >= 90 ? c.green(bar) : c.yellow(bar)}  ${rate}  ${bustCnt}  ${pt.bustExtraUsd > 0 ? c.yellow(bustUsd) : c.dim(bustUsd)}`;
+      lines.push(fitLine(row, width));
+    }
+  }
+
+  lines.push(fitLine(divider, width));
+
+  // 4. Top 5 Worst Sessions (Strictly Anonymized)
+  lines.push(
+    fitLine(c.bold(c.cyan("최악 세션 Top 5 (익명 ID · 턴수 · 누수액)")), width),
+  );
+  const worst = (st?.worstSessions ?? []).slice(0, 5);
+  if (worst.length === 0) {
+    lines.push(fitLine(c.dim("  중도 캐시 붕괴 또는 누수 세션이 없습니다."), width));
+  } else {
+    for (const w of worst) {
+      const label = padRightCols(w.label, 22);
+      const turns = `${String(w.turns).padStart(4)}t`;
+      const hit = `hit ${w.cacheHitRatePct.toFixed(1).padStart(5)}%`;
+      const bust = `bust ${String(w.bustEvents).padStart(2)}x`;
+      const usd = `$${w.avoidableBustExtraUsd.toFixed(2).padStart(6)}`;
+      const line = `  ${label} ${turns}  ${hit}  ${bust}  ${w.avoidableBustExtraUsd > 0 ? c.yellow(usd) : c.dim(usd)}`;
+      lines.push(fitLine(line, width));
+    }
+  }
+
+  lines.push(fitLine(divider, width));
+
+  // 5. Config Diagnostics Summary
+  lines.push(fitLine(c.bold(c.cyan("설정 진단 요약 (Config Diagnostics)")), width));
+  if (scan) {
+    const winLabel = scan.contextWindowTokens >= 1_000_000 ? "1M" : "200K";
+    const gradeColor =
+      scan.grade === "S" || scan.grade === "A"
+        ? c.green
+        : scan.grade === "B" || scan.grade === "C"
+          ? c.yellow
+          : c.red;
+    const summaryLine =
+      `  등급 ${gradeColor(c.bold(scan.grade))} (${scan.healthScore}/100) · ` +
+      `시작 ${scan.startupTokens.toLocaleString()}t (${scan.contextWindowPct}% of ${winLabel}) · ` +
+      `MCP ${scan.mcpServers.length}개` +
+      (scan.secrets.length > 0
+        ? ` · ${c.red(`시크릿 경고 ${scan.secrets.length}건`)}`
+        : "");
+    lines.push(fitLine(summaryLine, width));
+
+    const findings = scan.findings.slice(0, 3);
+    if (findings.length === 0) {
+      lines.push(fitLine(c.green("  • 비대화/캐시 브레이커 규칙 위반 없음"), width));
+    } else {
+      for (const f of findings) {
+        const tag =
+          f.severity === "critical"
+            ? c.red("[CRIT]")
+            : f.severity === "warning"
+              ? c.yellow("[WARN]")
+              : c.dim("[INFO]");
+        const save =
+          f.saveableTokens > 0
+            ? c.green(` (-${f.saveableTokens.toLocaleString()}t)`)
+            : "";
+        lines.push(fitLine(`  ${tag} ${f.ruleId}${save}`, width));
+      }
+    }
+  }
+
+  return `${lines.join("\n")}\n`;
+}
+
+export function collectWatchSnapshot(options = {}) {
+  const days = Math.max(1, Math.min(90, Number(options.days ?? 7) || 7));
+  const targetDir = options.targetDir ?? ".";
+  const homeDir = options.homeDir ?? os.homedir();
+  const claudeProjectsDir =
+    options.claudeProjectsDir ?? path.join(homeDir, ".claude", "projects");
+
+  const telemetry = auditClaudeSessions({
+    days,
+    nowMs: options.nowMs,
+    claudeProjectsDir,
+  });
+  const scan = scanProject(targetDir, {
+    projectOnly: Boolean(options.projectOnly),
+    agent: options.agent,
+    includeSystemBaseline: true,
+    homeDir,
+  });
+
+  return {
+    days,
+    updatedAtMs: options.nowMs ?? Date.now(),
+    telemetry,
+    scan,
+  };
+}
+
+function collectWatchTargets(claudeProjectsDir, targetDir) {
+  const dirs = [];
+  const absTarget = path.resolve(targetDir || ".");
+  if (fs.existsSync(absTarget)) dirs.push(absTarget);
+
+  if (claudeProjectsDir && fs.existsSync(claudeProjectsDir)) {
+    dirs.push(claudeProjectsDir);
+    try {
+      const subdirs = fs
+        .readdirSync(claudeProjectsDir, { withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => {
+          const full = path.join(claudeProjectsDir, e.name);
+          try {
+            return { full, mtimeMs: fs.statSync(full).mtimeMs };
+          } catch {
+            return { full, mtimeMs: 0 };
+          }
+        })
+        .sort((a, b) => b.mtimeMs - a.mtimeMs)
+        .slice(0, 24);
+      for (const sd of subdirs) dirs.push(sd.full);
+    } catch {
+      // ignore unreadable projects dir
+    }
+  }
+  return dirs;
+}
+
+/**
+ * Run interactive full-screen `leakmeter watch` dashboard with fs.watch + polling fallback.
+ */
+export async function runWatchDashboard(options = {}) {
+  const stdout = options.stdout ?? process.stdout;
+  const stdin = options.stdin ?? process.stdin;
+  const once = Boolean(options.once);
+  const intervalMs = Math.max(500, Number(options.intervalMs ?? 3000) || 3000);
+  const isTty = Boolean(stdout.isTTY);
+  const useColor = options.color ?? isTty;
+
+  const draw = () => {
+    const width = stdout.columns || 80;
+    const height = stdout.rows || 24;
+    const snapshot = collectWatchSnapshot(options);
+    const frame = renderWatchFrame(snapshot, {
+      width,
+      height,
+      color: useColor,
+    });
+    if (once) {
+      stdout.write(frame);
+      return;
+    }
+    if (isTty) {
+      stdout.write(`\x1b[H\x1b[J${frame}`);
+    } else {
+      stdout.write(`\n${frame}`);
+    }
+  };
+
+  if (once) {
+    draw();
+    return;
+  }
+
+  const claudeProjectsDir =
+    options.claudeProjectsDir ??
+    path.join(options.homeDir ?? os.homedir(), ".claude", "projects");
+
+  return new Promise((resolve) => {
+    let closed = false;
+    let debounceTimer = null;
+    const watchers = [];
+
+    if (isTty) {
+      stdout.write("\x1b[?1049h\x1b[?25l");
+    }
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(pollTimer);
+      if (debounceTimer) clearTimeout(debounceTimer);
+      for (const w of watchers) {
+        try {
+          w.close();
+        } catch {
+          // ignore
+        }
+      }
+      process.off("SIGINT", onSig);
+      process.off("SIGTERM", onSig);
+      stdout.off?.("resize", onResize);
+      if (stdin.isTTY) {
+        try {
+          stdin.setRawMode(false);
+        } catch {
+          // ignore
+        }
+        stdin.off("data", onData);
+        stdin.pause?.();
+      }
+      if (isTty) {
+        stdout.write("\x1b[?25h\x1b[?1049l");
+      }
+      resolve();
+    };
+
+    const scheduleRefresh = () => {
+      if (closed) return;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        if (!closed) draw();
+      }, 350);
+    };
+
+    const onSig = () => cleanup();
+    const onResize = () => {
+      if (!closed) draw();
+    };
+    const onData = (buf) => {
+      const s = buf.toString("utf8");
+      if (s === "\u0003" || s === "q" || s === "Q") {
+        cleanup();
+      } else if (s === "r" || s === "R") {
+        draw();
+      }
+    };
+
+    process.on("SIGINT", onSig);
+    process.on("SIGTERM", onSig);
+    stdout.on?.("resize", onResize);
+
+    if (stdin.isTTY) {
+      try {
+        stdin.setRawMode(true);
+        stdin.resume();
+        stdin.on("data", onData);
+      } catch {
+        // ignore if raw mode unavailable
+      }
+    }
+
+    for (const dir of collectWatchTargets(claudeProjectsDir, options.targetDir ?? ".")) {
+      try {
+        const watcher = fs.watch(dir, { persistent: false }, scheduleRefresh);
+        watcher.on("error", () => {});
+        watchers.push(watcher);
+      } catch {
+        // fallback polling still covers updates
+      }
+    }
+
+    const pollTimer = setInterval(() => {
+      if (!closed) draw();
+    }, intervalMs);
+
+    draw();
+  });
+}

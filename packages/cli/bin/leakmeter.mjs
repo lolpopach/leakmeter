@@ -1,0 +1,473 @@
+#!/usr/bin/env node
+
+import process from "node:process";
+
+const VERSION = "0.1.0";
+
+function printHelp() {
+  console.log(`Leakmeter CLI v${VERSION} (by ERA · Dec 2026 Edition)
+100% local AI coding config context-tax, JSONL cache-leak X-Ray & live statusline (0 bytes sent).
+
+Usage:
+  leakmeter statusline [--install] [--lang ko|en] [--transcript <path>]
+  leakmeter watch [path] [--days 7] [--interval 3000] [--once]
+  leakmeter [path] [options]
+
+Statusline & Watch Commands:
+  statusline             Read Claude Code stdin JSON & print 1-line cache/TTL/leak status
+  statusline --install   Add statusLine to ~/.claude/settings.json (backs up; never overwrites existing)
+  watch [path]           Live full-screen terminal dashboard (7d trend, Main vs Sub, Top 5, diagnostics)
+
+Scan Options:
+  --project-only         Scan only the target project (skip ~/.claude & desktop MCPs)
+  --agent <id>           Target agent: claude-code-tool-search (default), claude-code-legacy,
+                         cursor, codex, claude-desktop
+  --sessions [days]      Audit ~/.claude/projects JSONL 3-bucket cache anatomy & busts
+                         (default when flag used: 7d; zero prompt text read or printed)
+  --apply                Safely apply slim CLAUDE.md, docs/INDEX.md & MCP profiles after backup
+  --undo                 Restore the latest .leakmeter-backup (or legacy .contextdiet-backup) snapshot byte-for-byte
+  --no-baseline          Exclude ~3,500 est. agent system prompt baseline
+  --json                 Output sanitized JSON summary (secrets & home paths redacted)
+  --url                  Print only the local web report URL (#report=...)
+  --base-url <url>       Override web viewer base URL (default: https://era-leakmeter.example.workers.dev)
+  --strict-mcp-out <dir> Write scoped --strict-mcp-config profile JSONs to <dir>
+  -h, --help             Show help
+  -v, --version          Show version
+`);
+}
+
+function parseDaysArg(val) {
+  if (!val || val.startsWith("-")) return 7;
+  const n = Number.parseInt(String(val).replace(/d$/i, ""), 10);
+  return Number.isFinite(n) && n > 0 ? n : 7;
+}
+
+async function readStdinSafe() {
+  if (process.stdin.isTTY) return "";
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function runStatuslineSubcommand(argv) {
+  const opts = {
+    install: false,
+    lang: "ko",
+    transcriptPath: null,
+    sessionId: null,
+    command: undefined,
+    homeDir: undefined,
+    cacheDir: undefined,
+    color: undefined,
+    help: false,
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "-h" || a === "--help") opts.help = true;
+    else if (a === "--install") opts.install = true;
+    else if (a === "--color") opts.color = true;
+    else if (a === "--no-color") opts.color = false;
+    else if (a === "--lang" && argv[i + 1]) opts.lang = argv[++i];
+    else if (a.startsWith("--lang=")) opts.lang = a.split("=")[1];
+    else if (a === "--transcript" && argv[i + 1]) opts.transcriptPath = argv[++i];
+    else if (a.startsWith("--transcript=")) opts.transcriptPath = a.split("=")[1];
+    else if (a === "--session-id" && argv[i + 1]) opts.sessionId = argv[++i];
+    else if (a === "--command" && argv[i + 1]) opts.command = argv[++i];
+    else if (a === "--home-dir" && argv[i + 1]) opts.homeDir = argv[++i];
+    else if (a === "--cache-dir" && argv[i + 1]) opts.cacheDir = argv[++i];
+  }
+
+  if (opts.help) {
+    console.log(`Usage: leakmeter statusline [options]
+
+Options:
+  --install              Safely configure statusLine in ~/.claude/settings.json
+  --transcript <path>    Read a specific session .jsonl instead of stdin transcript_path
+  --lang <ko|en>         Output language (default: ko)
+  --color / --no-color   Force or disable ANSI color codes
+  -h, --help             Show help
+`);
+    process.exit(0);
+  }
+
+  const {
+    analyzeTranscriptForStatusline,
+    formatStatusline,
+    installStatusline,
+    parseStatuslineInput,
+  } = await import("../src/statusline.mjs");
+
+  if (opts.install) {
+    const res = installStatusline({
+      homeDir: opts.homeDir,
+      command: opts.command,
+    });
+    if (res.status === "installed") {
+      console.log(`Configured Claude Code statusLine in ${res.settingsPath}`);
+      if (res.backupPath) {
+        console.log(`Backup saved to ${res.backupPath}`);
+      }
+      console.log(`Command: ${res.statusLine?.command}`);
+      console.log(
+        "Tip: Run `npx -y leakmeter watch` anytime for 7-day cache trends & worst-session diagnostics.",
+      );
+      process.exit(0);
+    }
+    if (res.status === "existing_preserved") {
+      if (res.isExistingOurs && res.isLegacy) {
+        console.log(
+          `Existing legacy ContextDiet (now Leakmeter) statusLine found in ${res.settingsPath} — preserved without overwriting.`,
+        );
+      } else if (res.isExistingOurs) {
+        console.log(
+          `Existing Leakmeter statusLine found in ${res.settingsPath} — preserved without overwriting.`,
+        );
+      } else {
+        console.log(
+          `Existing statusLine found in ${res.settingsPath} — preserved without overwriting.`,
+        );
+      }
+      if (res.backupPath) {
+        console.log(`Backup saved to ${res.backupPath}`);
+      }
+      console.log("Existing statusLine:");
+      console.log(JSON.stringify(res.existingStatusLine, null, 2));
+      console.log(
+        res.isExistingOurs && res.isLegacy
+          ? "\nTo migrate to the new package name, set statusLine to:"
+          : "\nTo switch manually, set statusLine to:",
+      );
+      console.log(JSON.stringify({ statusLine: res.suggestedStatusLine }, null, 2));
+      process.exit(0);
+    }
+    console.error(
+      `Could not parse ${res.settingsPath} (${res.error}). Backup saved to ${res.backupPath}.`,
+    );
+    process.exit(1);
+  }
+
+  const rawStdin = opts.transcriptPath ? "" : await readStdinSafe();
+  const stdinData = parseStatuslineInput(rawStdin);
+
+  const metrics = analyzeTranscriptForStatusline({
+    transcriptPath: opts.transcriptPath ?? stdinData.transcriptPath,
+    sessionId: opts.sessionId ?? stdinData.sessionId,
+    modelId: stdinData.modelId,
+    promptCache: stdinData.promptCache,
+    currentUsage: stdinData.currentUsage,
+    cacheDir: opts.cacheDir,
+    lang: opts.lang === "en" ? "en" : "ko",
+  });
+
+  const envCols = Number.parseInt(process.env.COLUMNS ?? "", 10);
+  const line = formatStatusline(metrics, {
+    lang: opts.lang === "en" ? "en" : "ko",
+    color: opts.color ?? Boolean(process.stdout.isTTY && !process.env.NO_COLOR),
+    columns: Number.isFinite(envCols) ? envCols : undefined,
+  });
+
+  process.stdout.write(`${line}\n`);
+  process.exit(0);
+}
+
+async function runWatchSubcommand(argv) {
+  const opts = {
+    targetDir: ".",
+    days: 7,
+    intervalMs: 3000,
+    once: false,
+    projectOnly: false,
+    agent: "claude-code-tool-search",
+    color: undefined,
+    claudeProjectsDir: undefined,
+    homeDir: undefined,
+    help: false,
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "-h" || a === "--help") opts.help = true;
+    else if (a === "--once") opts.once = true;
+    else if (a === "--project-only") opts.projectOnly = true;
+    else if (a === "--color") opts.color = true;
+    else if (a === "--no-color") opts.color = false;
+    else if (a === "--days" && argv[i + 1]) opts.days = parseDaysArg(argv[++i]);
+    else if (a.startsWith("--days=")) opts.days = parseDaysArg(a.split("=")[1]);
+    else if (a === "--interval" && argv[i + 1]) {
+      const n = Number.parseInt(argv[++i], 10);
+      if (Number.isFinite(n) && n >= 500) opts.intervalMs = n;
+    } else if (a.startsWith("--interval=")) {
+      const n = Number.parseInt(a.split("=")[1], 10);
+      if (Number.isFinite(n) && n >= 500) opts.intervalMs = n;
+    } else if (a === "--agent" && argv[i + 1]) opts.agent = argv[++i];
+    else if (a === "--claude-projects-dir" && argv[i + 1]) {
+      opts.claudeProjectsDir = argv[++i];
+    } else if (a === "--home-dir" && argv[i + 1]) {
+      opts.homeDir = argv[++i];
+    } else if (!a.startsWith("-")) opts.targetDir = a;
+  }
+
+  if (opts.help) {
+    console.log(`Usage: leakmeter watch [path] [options]
+
+Options:
+  --days <N>              Rolling JSONL window in days (default: 7)
+  --interval <ms>         Polling fallback interval in ms (default: 3000)
+  --once                  Print one dashboard frame and exit
+  --project-only          Scan only target project configs
+  --agent <id>            Target agent profile
+  --no-color              Disable ANSI colors
+  -h, --help              Show help
+`);
+    process.exit(0);
+  }
+
+  const { runWatchDashboard } = await import("../src/watch.mjs");
+  await runWatchDashboard(opts);
+  process.exit(0);
+}
+
+function parseScanArgs(argv) {
+  const opts = {
+    targetDir: ".",
+    projectOnly: false,
+    agent: "claude-code-tool-search",
+    sessionsDays: 0,
+    apply: false,
+    undo: false,
+    includeSystemBaseline: true,
+    json: false,
+    urlOnly: false,
+    baseUrl: undefined,
+    strictMcpOut: undefined,
+    help: false,
+    version: false,
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "-h" || a === "--help") opts.help = true;
+    else if (a === "-v" || a === "--version") opts.version = true;
+    else if (a === "--project-only") opts.projectOnly = true;
+    else if (a === "--apply") opts.apply = true;
+    else if (a === "--undo") opts.undo = true;
+    else if (a === "--no-baseline") opts.includeSystemBaseline = false;
+    else if (a === "--json") opts.json = true;
+    else if (a === "--url") opts.urlOnly = true;
+    else if (a === "--agent" && argv[i + 1]) opts.agent = argv[++i];
+    else if (a === "--sessions") {
+      const next = argv[i + 1];
+      if (next && /^\d+d?$/i.test(next)) {
+        opts.sessionsDays = parseDaysArg(argv[++i]);
+      } else {
+        opts.sessionsDays = 7;
+      }
+    } else if (a.startsWith("--sessions=")) {
+      opts.sessionsDays = parseDaysArg(a.split("=")[1]);
+    } else if (a === "--base-url" && argv[i + 1]) opts.baseUrl = argv[++i];
+    else if (a === "--strict-mcp-out" && argv[i + 1]) opts.strictMcpOut = argv[++i];
+    else if (!a.startsWith("-")) opts.targetDir = a;
+  }
+
+  return opts;
+}
+
+const rawArgs = process.argv.slice(2);
+const subcmd = rawArgs[0];
+
+if (subcmd === "statusline") {
+  await runStatuslineSubcommand(rawArgs.slice(1));
+} else if (subcmd === "watch") {
+  await runWatchSubcommand(rawArgs.slice(1));
+}
+
+const opts = parseScanArgs(rawArgs);
+
+if (opts.help) {
+  printHelp();
+  process.exit(0);
+}
+if (opts.version) {
+  console.log(VERSION);
+  process.exit(0);
+}
+
+const [{ applyDietToProject, undoLastDiet }, { scanProject, writeStrictMcpProfiles }] =
+  await Promise.all([
+    import("../src/applyDiet.mjs"),
+    import("../src/scanner.mjs"),
+  ]);
+
+if (opts.undo) {
+  const undone = undoLastDiet(opts.targetDir);
+  if (opts.json) {
+    console.log(JSON.stringify(undone, null, 2));
+  } else {
+    console.log(`\nRestored snapshot ${undone.snapshot}`);
+    console.log(`  Restored files: ${undone.restoredFiles.join(", ") || "none"}`);
+    console.log(`  Removed created files: ${undone.removedFiles.join(", ") || "none"}\n`);
+  }
+  process.exit(0);
+}
+
+const result = scanProject(opts.targetDir, {
+  projectOnly: opts.projectOnly,
+  agent: opts.agent,
+  sessionsDays: opts.sessionsDays,
+  includeSystemBaseline: opts.includeSystemBaseline,
+  baseUrl: opts.baseUrl,
+});
+
+const writtenProfiles = opts.strictMcpOut
+  ? writeStrictMcpProfiles(result, opts.strictMcpOut)
+  : [];
+
+const appliedResult = opts.apply ? applyDietToProject(opts.targetDir, result) : null;
+
+if (opts.json) {
+  console.log(
+    JSON.stringify(
+      {
+        ...result,
+        writtenProfiles,
+        applied: appliedResult,
+      },
+      null,
+      2,
+    ),
+  );
+  process.exit(0);
+}
+
+if (opts.urlOnly) {
+  console.log(result.webUrl);
+  process.exit(0);
+}
+
+const tty = process.stdout.isTTY;
+const c = {
+  bold: (s) => (tty ? `\x1b[1m${s}\x1b[0m` : s),
+  cyan: (s) => (tty ? `\x1b[36m${s}\x1b[0m` : s),
+  green: (s) => (tty ? `\x1b[32m${s}\x1b[0m` : s),
+  yellow: (s) => (tty ? `\x1b[33m${s}\x1b[0m` : s),
+  red: (s) => (tty ? `\x1b[31m${s}\x1b[0m` : s),
+  dim: (s) => (tty ? `\x1b[2m${s}\x1b[0m` : s),
+};
+
+const winLabel = result.contextWindowTokens >= 1_000_000 ? "1M" : "200K";
+
+console.log("");
+console.log(
+  `${c.bold(c.cyan("Leakmeter by ERA"))} ${c.dim(`(v${VERSION} · ${result.targetAgent} · 100% local scan of ${result.targetDir})`)}`,
+);
+console.log(c.dim("────────────────────────────────────────────────────────────────────────"));
+console.log(
+  `Grade: ${c.bold(result.grade)} (${result.healthScore}/100)  |  Startup Context Tax: ${c.bold(result.startupTokens.toLocaleString())} tokens (${result.contextWindowPct}% of ${winLabel})`,
+);
+console.log(
+  `  ├─ Always-loaded instructions + L1 frontmatter (${result.files.filter((f) => f.kind !== "mcp_config").length}): ${result.instructionTokens.toLocaleString()}t`,
+);
+if (result.onDemandTokens > 0) {
+  console.log(
+    `  ├─ On-Demand (SKILL L2 bodies + scoped rules): ${result.onDemandTokens.toLocaleString()}t ${c.dim("(0t at startup)")}`,
+  );
+}
+console.log(
+  `  ├─ MCP startup schemas (${result.mcpServers.length}): ~${result.mcpTokens.toLocaleString()}t ${c.dim(`(full ~${result.mcpFullSchemaTokens.toLocaleString()}t)`)}`,
+);
+console.log(
+  `  └─ System baseline: ~${result.systemBaselineTokens.toLocaleString()}t ${c.dim("(est.)")}`,
+);
+
+if (result.savedTokens > 0) {
+  console.log(
+    `\n${c.green(`Potential Diet:`)} ${result.startupTokens.toLocaleString()}t (${result.grade}) -> ${c.bold(result.afterTokens.toLocaleString())}t (${result.afterGrade})  ${c.green(`[-${result.savedPct}%]`)}`,
+  );
+}
+
+if (appliedResult) {
+  console.log(
+    `\n${c.green("Applied Diet Safely:")} ${appliedResult.primaryFile} (${appliedResult.beforeTokens}t -> ${appliedResult.afterTokens}t, saved ${appliedResult.savedTokens}t)`,
+  );
+  console.log(`  Backup snapshot: ${appliedResult.backupDir} (rollback anytime with --undo)`);
+}
+
+if (result.secrets.length > 0) {
+  console.log(`\n${c.red(`SECURITY WARNING: ${result.secrets.length} potential secret(s) detected:`)}`);
+  for (const s of result.secrets) {
+    console.log(`  ! ${s.fileName}:${s.line} (${s.kind}: ${s.maskedPreview})`);
+  }
+}
+
+if (result.topCulprits.length > 0) {
+  console.log(`\n${c.bold("Top Startup Culprits:")}`);
+  for (const item of result.topCulprits.slice(0, 6)) {
+    const est = item.isEstimate ? "~" : " ";
+    console.log(
+      `  • ${item.label.padEnd(44)} ${est}${item.tokens.toLocaleString().padStart(7)}t (${item.sharePct}%)`,
+    );
+  }
+}
+
+if (result.findings.length > 0) {
+  console.log(`\n${c.bold("Triggered Diagnostics (12-Rule Engine):")}`);
+  for (const f of result.findings) {
+    const tag =
+      f.severity === "critical"
+        ? c.red("[CRITICAL]")
+        : f.severity === "warning"
+          ? c.yellow("[WARNING]")
+          : c.dim("[INFO]");
+    const save = f.saveableTokens > 0 ? c.green(` (-${f.saveableTokens.toLocaleString()}t est.)`) : "";
+    console.log(`  ${tag} ${f.ruleId}${save}`);
+  }
+}
+
+if (result.sessionTelemetry) {
+  const st = result.sessionTelemetry;
+  const mb = (st.totalBytesScanned / 1e6).toFixed(1);
+  console.log(
+    `\n${c.bold(c.cyan(`Real ${st.days}-Day Claude Session Cache X-Ray (${st.filesScanned} JSONL files, ${mb} MB in ${st.parseDurationMs}ms):`))}`,
+  );
+  console.log(
+    `  Sessions: ${st.sessionsCount}  |  Turns: ${st.turnsCount.toLocaleString()} (Main: ${st.mainTurns}, Subagent: ${st.subagentTurns})`,
+  );
+  console.log(
+    `  Cache Hit Rate: ${c.bold(`${st.cacheHitRatePct}%`)} (Main: ${st.mainCacheHitRatePct ?? "N/A"}% | Subagent: ${st.subagentCacheHitRatePct ?? "N/A"}%)`,
+  );
+  console.log(
+    `  Writes (5m 1.25x | 1h 2.0x): ${st.cacheCreationTokens.toLocaleString()}t (5m: ${st.ephemeral5mTokens.toLocaleString()}t | 1h: ${st.ephemeral1hTokens.toLocaleString()}t)`,
+  );
+  console.log(
+    `  3-Bucket Write Surcharge ($${st.totalCacheWriteSurchargeUsd.toFixed(2)}):`,
+  );
+  console.log(
+    `    ├─ Turn-1 Cold Start (unavoidable): ${st.coldStartWriteTokens.toLocaleString()}t ($${st.coldStartExtraUsd.toFixed(2)})`,
+  );
+  console.log(
+    `    ├─ Normal Incremental Growth:       ${st.incrementalWriteTokens.toLocaleString()}t ($${st.incrementalExtraUsd.toFixed(2)})`,
+  );
+  console.log(
+    `    └─ Mid-Session Cache Busts (${st.cacheBustEvents}x):   ${st.cacheBustWriteTokens.toLocaleString()}t ${c.yellow(`($${st.avoidableBustExtraUsd.toFixed(2)} avoidable)`)}`,
+  );
+  console.log(
+    `       • Causes: TTL Expiry ${st.bustByReason.ttlExpiry.events} ($${st.bustByReason.ttlExpiry.extraUsd.toFixed(2)}) · Prefix Drift ${st.bustByReason.prefixMutation.events} ($${st.bustByReason.prefixMutation.extraUsd.toFixed(2)}) · Model Switch ${st.bustByReason.modelSwitch.events} ($${st.bustByReason.modelSwitch.extraUsd.toFixed(2)})`,
+  );
+  console.log(
+    `  Est. Total Spend: $${st.estimatedActualCostUsd.toFixed(2)}`,
+  );
+}
+
+if (writtenProfiles.length > 0) {
+  console.log(`\n${c.cyan("Wrote scoped --strict-mcp-config profiles:")}`);
+  for (const wp of writtenProfiles) {
+    console.log(`  • ${wp}`);
+  }
+}
+
+console.log(`\n${c.bold("Local Web Report & PNG Share Card (0 bytes uploaded):")}`);
+console.log(c.cyan(result.webUrl));
+console.log("");

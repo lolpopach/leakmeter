@@ -1,0 +1,54 @@
+import type { SessionCacheTelemetry } from "../../../src/lib/engine/types";
+
+export interface WatchSnapshot {
+  days: number;
+  updatedAtMs: number;
+  telemetry: SessionCacheTelemetry;
+  scan: {
+    grade: string;
+    healthScore: number;
+    startupTokens: number;
+    contextWindowTokens: number;
+    contextWindowPct: number;
+    mcpServers: Array<unknown>;
+    secrets: Array<unknown>;
+    findings: Array<{
+      ruleId: string;
+      severity: string;
+      saveableTokens: number;
+    }>;
+  };
+}
+
+export function stripAnsi(str: string): string;
+export function displayWidth(str: string): number;
+export function fitLine(str: string, maxCols: number): string;
+
+export function renderWatchFrame(
+  snapshot: WatchSnapshot,
+  options?: { width?: number; height?: number; color?: boolean },
+): string;
+
+export function collectWatchSnapshot(options?: {
+  days?: number;
+  targetDir?: string;
+  homeDir?: string;
+  claudeProjectsDir?: string;
+  projectOnly?: boolean;
+  agent?: string;
+  nowMs?: number;
+}): WatchSnapshot;
+
+export function runWatchDashboard(options?: {
+  days?: number;
+  intervalMs?: number;
+  once?: boolean;
+  targetDir?: string;
+  homeDir?: string;
+  claudeProjectsDir?: string;
+  projectOnly?: boolean;
+  agent?: string;
+  color?: boolean;
+  stdout?: NodeJS.WriteStream;
+  stdin?: NodeJS.ReadStream;
+}): Promise<void>;

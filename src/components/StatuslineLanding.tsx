@@ -1,0 +1,972 @@
+"use client";
+
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  DEFAULT_MODEL_ID,
+  DEFAULT_TARGET_AGENT,
+  DEFAULT_TURNS_PER_DAY,
+  calculateMonthlyCost,
+} from "@/lib/engine/pricing";
+import { FEATURED_XRAY_PRESET } from "@/lib/engine/presets";
+import type { AuditReport, DietSimulationResult } from "@/lib/engine/types";
+import type { Lang } from "@/lib/i18n";
+import { type CardTheme, renderShareCard } from "@/lib/shareCard";
+import {
+  ArrowRightGlyph,
+  CheckGlyph,
+  ChevronGlyph,
+  CopyGlyph,
+  WarningTriGlyph,
+} from "./MeterMark";
+
+interface StatuslineLandingProps {
+  lang: Lang;
+  appTheme: "light" | "dark";
+  showBrowserTools: boolean;
+  onToggleBrowserTools: () => void;
+  onOpenDemoReport: () => void;
+}
+
+const INSTALL_CMD = "npx -y leakmeter statusline --install";
+const WATCH_CMD = "npx -y leakmeter watch";
+const INITIAL_TTL_SECONDS = 3 * 60 + 12; // 3:12
+
+interface LeaderGeometry {
+  width: number;
+  height: number;
+  paths: Array<{
+    id: string;
+    d: string;
+    length: number;
+    startX: number;
+    startY: number;
+    endX: number;
+    endY: number;
+    isLeak: boolean;
+  }>;
+}
+
+function formatCountdown(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+export function StatuslineLanding({
+  lang,
+  appTheme,
+  showBrowserTools,
+  onToggleBrowserTools,
+  onOpenDemoReport,
+}: StatuslineLandingProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const plateRef = useRef<HTMLDivElement>(null);
+  const segRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const noteRefs = useRef<Array<HTMLLIElement | null>>([]);
+
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [cardTheme, setCardTheme] = useState<CardTheme>(appTheme);
+  const [ttlSeconds, setTtlSeconds] = useState<number>(INITIAL_TTL_SECONDS);
+  const [reducedMotion, setReducedMotion] = useState<boolean>(false);
+  const [leadersSettled, setLeadersSettled] = useState<boolean>(false);
+  const [calloutCols, setCalloutCols] = useState<string | null>(null);
+  const [leaderGeo, setLeaderGeo] = useState<LeaderGeometry | null>(null);
+
+  useEffect(() => {
+    setCardTheme(appTheme);
+  }, [appTheme]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const sync = () => {
+      setReducedMotion(mq.matches);
+      if (mq.matches) setLeadersSettled(true);
+    };
+    sync();
+    mq.addEventListener("change", sync);
+    const fallbackTimer = window.setTimeout(() => setLeadersSettled(true), 1350);
+    return () => {
+      mq.removeEventListener("change", sync);
+      window.clearTimeout(fallbackTimer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      setTtlSeconds(INITIAL_TTL_SECONDS);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setTtlSeconds((prev) => (prev <= 1 ? 5 * 60 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [reducedMotion]);
+
+  const demoPreview = useMemo(() => {
+    const telemetry = FEATURED_XRAY_PRESET.sessionTelemetry!;
+    const cost = calculateMonthlyCost(
+      0,
+      DEFAULT_TURNS_PER_DAY,
+      DEFAULT_MODEL_ID,
+      22,
+      1_000_000,
+    );
+    const report: AuditReport = {
+      id: "landing-demo-preview",
+      createdAt: "2026-12-18T00:00:00.000Z",
+      source: "jsonl_xray",
+      targetAgent: DEFAULT_TARGET_AGENT,
+      isVerifiedGroundTruth: false,
+      includeSystemBaseline: false,
+      systemBaselineTokens: 0,
+      instructionTokens: 0,
+      onDemandTokens: 0,
+      mcpTokens: 0,
+      mcpFullSchemaTokens: 0,
+      mcpTokenRange: [0, 0],
+      startupTokens: 0,
+      contextWindowTokens: 1_000_000,
+      contextWindowPct: 0,
+      rotWindowPct: 0,
+      healthScore: 96,
+      grade: "A",
+      percentileLighterThan: 50,
+      unresolvedImports: [],
+      files: [],
+      mcpServers: [],
+      secrets: [],
+      findings: [],
+      topCulprits: [],
+      costEstimate: cost,
+      sessionTelemetry: telemetry,
+      warnings: [],
+    };
+    const sim: DietSimulationResult = {
+      beforeTokens: 0,
+      afterTokens: 0,
+      savedTokens: 0,
+      savedPct: 0,
+      beforeGrade: "A",
+      afterGrade: "A",
+      beforeScore: 96,
+      afterScore: 96,
+      beforeCost: cost,
+      afterCost: cost,
+      afterInstructionTokens: 0,
+      afterMcpTokens: 0,
+      afterSystemBaselineTokens: 0,
+      afterContextWindowPct: 0,
+      afterRotWindowPct: 0,
+      afterPercentileLighterThan: 50,
+    };
+    return { report, sim };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const draw = () => {
+      if (cancelled || !canvasRef.current) return;
+      renderShareCard({
+        canvas: canvasRef.current,
+        report: demoPreview.report,
+        sim: demoPreview.sim,
+        format: "square",
+        theme: cardTheme,
+        lang,
+        mode: "cache",
+      });
+    };
+    draw();
+    if (typeof document !== "undefined" && document.fonts?.ready) {
+      void document.fonts.ready.then(draw);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [demoPreview, cardTheme, lang]);
+
+  useLayoutEffect(() => {
+    const computeColumns = () => {
+      const stage = stageRef.current;
+      if (!stage || window.innerWidth < 768) {
+        setCalloutCols((prev) => (prev === null ? prev : null));
+        return;
+      }
+      const stageRect = stage.getBoundingClientRect();
+      if (stageRect.width < 100) return;
+
+      const srs = [0, 1, 2, 3].map((i) =>
+        segRefs.current[i]?.getBoundingClientRect(),
+      );
+      if (srs.some((r) => !r)) return;
+      const rects = srs as DOMRect[];
+      const tops = rects.map((r) => r.top);
+      if (Math.max(...tops) - Math.min(...tops) > 12) {
+        setCalloutCols((prev) => (prev === null ? prev : null));
+        return;
+      }
+
+      const gap = 20;
+      const stageW = stageRect.width;
+      const avail = stageW - 3 * gap;
+      const minW = Math.min(160, Math.floor(avail / 4));
+
+      const b1 = (rects[0].right + rects[1].left) / 2 - stageRect.left;
+      const b2 = (rects[1].right + rects[2].left) / 2 - stageRect.left;
+      const b3 = (rects[2].right + rects[3].left) / 2 - stageRect.left;
+
+      const w = [
+        b1 - gap / 2,
+        b2 - b1 - gap,
+        b3 - b2 - gap,
+        stageW - (b3 + gap / 2),
+      ];
+
+      for (let pass = 0; pass < 4; pass++) {
+        let deficit = 0;
+        const flexIndices: number[] = [];
+        for (let i = 0; i < 4; i++) {
+          if (w[i] < minW) {
+            deficit += minW - w[i];
+            w[i] = minW;
+          } else if (w[i] > minW) {
+            flexIndices.push(i);
+          }
+        }
+        if (deficit <= 0.01 || flexIndices.length === 0) break;
+        const flexSurplus = flexIndices.reduce(
+          (acc, idx) => acc + (w[idx] - minW),
+          0,
+        );
+        if (flexSurplus <= 0) break;
+        for (const idx of flexIndices) {
+          w[idx] -= ((w[idx] - minW) / flexSurplus) * deficit;
+        }
+      }
+
+      const nextCols = w
+        .map((v) => `${Math.max(minW, Math.round(v))}fr`)
+        .join(" ");
+      setCalloutCols((prev) => (prev === nextCols ? prev : nextCols));
+    };
+
+    computeColumns();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && stageRef.current) {
+      ro = new ResizeObserver(computeColumns);
+      ro.observe(stageRef.current);
+    }
+    window.addEventListener("resize", computeColumns);
+    if (typeof document !== "undefined" && document.fonts?.ready) {
+      void document.fonts.ready.then(computeColumns);
+    }
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", computeColumns);
+    };
+  }, [lang]);
+
+  useLayoutEffect(() => {
+    const computeLeaders = () => {
+      const stage = stageRef.current;
+      const plate = plateRef.current;
+      if (!stage || !plate || window.innerWidth < 768) {
+        setLeaderGeo((prev) => (prev === null ? prev : null));
+        return;
+      }
+      const stageRect = stage.getBoundingClientRect();
+      const plateRect = plate.getBoundingClientRect();
+      if (stageRect.width < 100) return;
+
+      const startY = Math.round(plateRect.bottom - stageRect.top + 4);
+      const paths: LeaderGeometry["paths"] = [];
+
+      for (let i = 0; i < 4; i++) {
+        const seg = segRefs.current[i];
+        const note = noteRefs.current[i];
+        if (!seg || !note) continue;
+
+        const sr = seg.getBoundingClientRect();
+        const nr = note.getBoundingClientRect();
+
+        const startX = Math.round(sr.left - stageRect.left + sr.width * 0.5);
+        const colLeft = nr.left - stageRect.left;
+        const colRight = nr.right - stageRect.left;
+        const endY = Math.round(nr.top - stageRect.top);
+        const clampedX = Math.round(
+          Math.max(colLeft + 14, Math.min(colRight - 14, startX)),
+        );
+
+        let endX = startX;
+        let d: string;
+        let length: number;
+        if (Math.abs(clampedX - startX) <= 2) {
+          d = `M ${startX} ${startY} V ${endY}`;
+          length = Math.abs(endY - startY);
+        } else {
+          endX = clampedX;
+          const midY = Math.round((startY + endY) / 2);
+          d = `M ${startX} ${startY} V ${midY} H ${endX} V ${endY}`;
+          length =
+            Math.abs(midY - startY) +
+            Math.abs(endX - startX) +
+            Math.abs(endY - midY);
+        }
+
+        paths.push({
+          id: `0${i + 1}`,
+          d,
+          length,
+          startX,
+          startY,
+          endX,
+          endY,
+          isLeak: i === 1 || i === 3,
+        });
+      }
+
+      const nextW = Math.round(stageRect.width);
+      const nextH = Math.round(stageRect.height);
+      setLeaderGeo((prev) => {
+        if (
+          prev &&
+          prev.width === nextW &&
+          prev.height === nextH &&
+          prev.paths.length === paths.length &&
+          prev.paths.every((p, idx) => p.d === paths[idx]?.d)
+        ) {
+          return prev;
+        }
+        return { width: nextW, height: nextH, paths };
+      });
+    };
+
+    computeLeaders();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && stageRef.current) {
+      ro = new ResizeObserver(computeLeaders);
+      ro.observe(stageRef.current);
+    }
+    window.addEventListener("resize", computeLeaders);
+    if (typeof document !== "undefined" && document.fonts?.ready) {
+      void document.fonts.ready.then(computeLeaders);
+    }
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", computeLeaders);
+    };
+  }, [lang, calloutCols]);
+
+  const copyCommand = async (key: string, cmd: string) => {
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const callouts = useMemo(
+    () => [
+      {
+        num: "01",
+        metric: lang === "ko" ? "캐시 94%" : "Cache 94%",
+        title: lang === "ko" ? "메인 적중률" : "Main Hit Rate",
+        note:
+          lang === "ko"
+            ? "캐시 읽기 비율을 잉크 굵기로 판독"
+            : "Read hit ratio expressed via ink weight",
+        isLeak: false,
+      },
+      {
+        num: "02",
+        metric: lang === "ko" ? "서브 18%" : "Sub 18%",
+        title: lang === "ko" ? "사이드체인 누수" : "Subagent Leak",
+        note:
+          lang === "ko"
+            ? "5분 TTL 재작성 급증 경보"
+            : "5m sidechain cache rewrites flagged",
+        isLeak: true,
+      },
+      {
+        num: "03",
+        metric: `TTL ${formatCountdown(ttlSeconds)}`,
+        title: lang === "ko" ? "유효 잔여 시간" : "Active Cache TTL",
+        note:
+          lang === "ko"
+            ? "마지막 캐시 쓰기 후 5m/1h 카운트"
+            : "Live countdown to 5m / 1h expiry",
+        isLeak: false,
+      },
+      {
+        num: "04",
+        metric: lang === "ko" ? "세션 누수 $0.84" : "Leak $0.84",
+        title: lang === "ko" ? "절감 가능 누수액" : "Avoidable Leak",
+        note:
+          lang === "ko"
+            ? "첫 턴·정상 증가 제외한 중도 붕괴비"
+            : "Mid-session busts excl. Turn-1 cold start",
+        isLeak: true,
+      },
+    ],
+    [lang, ttlSeconds],
+  );
+
+  const legendItems = useMemo(
+    () => [
+      {
+        num: "01",
+        title:
+          lang === "ko"
+            ? "증분 tail-offset 판독 (p95 < 100ms)"
+            : "Incremental tail-offset reader (p95 < 100ms)",
+        body:
+          lang === "ko"
+            ? "매 턴 statusLine 훅이 JSONL 끝부분 숫자 usage 필드만 읽어 전체 로그를 재스캔하지 않습니다."
+            : "Reads only numeric usage bytes appended since the last turn via inode/offset caching.",
+      },
+      {
+        num: "02",
+        title:
+          lang === "ko"
+            ? "메인 vs 서브에이전트 분리 계측"
+            : "Main vs sidechain subagent isolation",
+        body:
+          lang === "ko"
+            ? "메인은 94% 적중해도 서브에이전트가 18%로 떨어지며 발생하는 1.25× 재작성 누수를 즉시 표시합니다."
+            : "Separates healthy main-thread cache hits from cold 5m-TTL sidechain rewrites.",
+      },
+      {
+        num: "03",
+        title:
+          lang === "ko"
+            ? "정직한 3-Bucket 누수 회계"
+            : "Honest 3-bucket leak accounting",
+        body:
+          lang === "ko"
+            ? "불가피한 첫 턴 콜드스타트와 정상 대화 증가분은 빼고, 줄일 수 있는 중도 붕괴 비용만 누수로 잡습니다."
+            : "Excludes Turn-1 cold start and normal growth; reports only avoidable mid-session busts.",
+      },
+    ],
+    [lang],
+  );
+
+  return (
+    <div className="min-w-0 space-y-12 py-2 sm:space-y-16">
+      {/* ================================================================= */}
+      {/* HERO: Annotated Instrument Blueprint                              */}
+      {/* ================================================================= */}
+      <section aria-labelledby="hero-heading" className="space-y-6 sm:space-y-8">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--rule)] pb-2 font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
+          <span>FIG. 01 — CLAUDE CODE STATUSLINE METER</span>
+          <span>
+            {lang === "ko"
+              ? "원문 전송 0바이트 · 로컬 증분 판독"
+              : "0 BYTES UPLOADED · LOCAL TAIL AUDIT"}
+          </span>
+        </div>
+
+        {/* Asymmetric Editorial Title Row */}
+        <div className="grid items-end gap-4 lg:grid-cols-12 lg:gap-8">
+          <div className="min-w-0 lg:col-span-8">
+            <h1
+              id="hero-heading"
+              className="font-serif text-[2.35rem] leading-[1.03] tracking-[-0.02em] text-[var(--ink)] sm:text-[3.35rem] lg:text-[4rem]"
+            >
+              {lang === "ko" ? (
+                <>
+                  매 턴 새는 <em className="italic text-[var(--leak-text)]">Claude</em>{" "}
+                  청구서,
+                  <br className="hidden sm:inline" /> 상태줄 계량기로 잽니다.
+                </>
+              ) : (
+                <>
+                  Measure what your{" "}
+                  <em className="italic text-[var(--leak-text)]">Claude bill</em>{" "}
+                  leaks between turns.
+                </>
+              )}
+            </h1>
+          </div>
+          <div className="min-w-0 lg:col-span-4 lg:pb-1">
+            <p className="border-l-2 border-[var(--rule-strong)] pl-3.5 text-sm leading-relaxed text-[var(--ink-secondary)]">
+              {lang === "ko"
+                ? "statusLine 훅 한 줄로 캐시 적중률·서브에이전트 누수·TTL 카운트다운을 잽니다. 총액만 보는 도구와 달리 첫 턴 콜드스타트를 뺀 중도 캐시 붕괴 누수액만 분리합니다."
+                : "One statusLine hook tracks cache hit rate, subagent leaks, and TTL countdown. Unlike cost-only tools, it separates avoidable mid-session cache busts from Turn-1 cold starts."}
+            </p>
+          </div>
+        </div>
+
+        {/* Annotated Statusline Diagram Stage */}
+        <div ref={stageRef} className="relative min-w-0">
+          {/* Primary Terminal Instrument Strip */}
+          <div
+            ref={plateRef}
+            className="draft-plate relative z-10 rounded-[2px] bg-[var(--terminal-bg)] text-[var(--terminal-fg)]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/15 px-4 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--terminal-muted)] sm:px-6">
+              <span>CLAUDE CODE · STATUSLINE OUTPUT</span>
+              <div className="flex items-center gap-3 tabular-nums">
+                <span className="border border-white/25 px-1.5 py-0.5 text-[var(--terminal-fg)]">
+                  {lang === "ko" ? "데모 값 · DEMO" : "DEMO READOUT"}
+                </span>
+                <span>p95 &lt; 100ms</span>
+              </div>
+            </div>
+
+            <div className="px-4 py-5 sm:px-6 sm:py-7">
+              <div className="statusline-typing flex flex-wrap items-baseline gap-x-2.5 gap-y-2.5 font-mono text-[1.05rem] leading-tight tracking-tight tabular-nums sm:text-xl md:flex-nowrap md:justify-between md:gap-x-3 md:text-[1.15rem] lg:text-[1.55rem] xl:text-[1.8rem]">
+                <span className="inline-flex items-baseline gap-2 whitespace-nowrap">
+                  <span
+                    className="select-none text-[var(--terminal-muted)]"
+                    aria-hidden="true"
+                  >
+                    ›
+                  </span>
+
+                  <span
+                    ref={(el) => {
+                      segRefs.current[0] = el;
+                    }}
+                    className="inline-flex flex-col items-start gap-1"
+                  >
+                    <span className="font-bold text-[var(--terminal-fg)]">
+                      {lang === "ko" ? "캐시 94%" : "Cache 94%"}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="h-[2px] w-full bg-white/35"
+                    />
+                  </span>
+                </span>
+
+                <span className="inline-flex items-baseline gap-2.5 whitespace-nowrap md:contents">
+                  <span
+                    className="select-none text-[var(--terminal-muted)]"
+                    aria-hidden="true"
+                  >
+                    ·
+                  </span>
+
+                  <span
+                    ref={(el) => {
+                      segRefs.current[1] = el;
+                    }}
+                    className="inline-flex flex-col items-start gap-1"
+                  >
+                    <span className="inline-flex items-center gap-1.5 font-bold text-[var(--terminal-leak)]">
+                      <span>{lang === "ko" ? "서브 18%" : "Sub 18%"}</span>
+                      <WarningTriGlyph className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" />
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="h-[2px] w-full bg-[var(--terminal-leak)]"
+                    />
+                  </span>
+                </span>
+
+                <span className="inline-flex items-baseline gap-2.5 whitespace-nowrap md:contents">
+                  <span
+                    className="select-none text-[var(--terminal-muted)]"
+                    aria-hidden="true"
+                  >
+                    ·
+                  </span>
+
+                  <span
+                    ref={(el) => {
+                      segRefs.current[2] = el;
+                    }}
+                    className="inline-flex flex-col items-start gap-1"
+                  >
+                    <span className="font-medium text-[var(--terminal-fg)]">
+                      TTL {formatCountdown(ttlSeconds)}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="h-[2px] w-full bg-white/35"
+                    />
+                  </span>
+                </span>
+
+                <span className="inline-flex items-baseline gap-2.5 whitespace-nowrap md:contents">
+                  <span
+                    className="select-none text-[var(--terminal-muted)]"
+                    aria-hidden="true"
+                  >
+                    ·
+                  </span>
+
+                  <span
+                    ref={(el) => {
+                      segRefs.current[3] = el;
+                    }}
+                    className="inline-flex flex-col items-start gap-1"
+                  >
+                    <span className="font-bold text-[var(--terminal-leak)]">
+                      {lang === "ko" ? "세션 누수 $0.84" : "Leak $0.84"}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="h-[2px] w-full bg-[var(--terminal-leak)]"
+                    />
+                  </span>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Desktop SVG Leader Lines (originating from bottom datum edge of terminal plate) */}
+          {leaderGeo && leaderGeo.paths.length === 4 && (
+            <svg
+              aria-hidden="true"
+              data-testid="hero-leaders"
+              width={leaderGeo.width}
+              height={leaderGeo.height}
+              viewBox={`0 0 ${leaderGeo.width} ${leaderGeo.height}`}
+              className="pointer-events-none absolute inset-0 z-20 hidden overflow-visible md:block"
+            >
+              {leaderGeo.paths.map((lp, idx) => (
+                <g key={lp.id}>
+                  <path
+                    d={lp.d}
+                    pathLength={leadersSettled ? undefined : 1}
+                    fill="none"
+                    stroke={lp.isLeak ? "var(--leak)" : "var(--ink)"}
+                    strokeWidth="1.5"
+                    strokeLinecap="square"
+                    strokeLinejoin="miter"
+                    className={leadersSettled ? undefined : "leader-path"}
+                    onAnimationEnd={
+                      idx === 3 ? () => setLeadersSettled(true) : undefined
+                    }
+                    style={
+                      leadersSettled
+                        ? undefined
+                        : ({
+                            "--leader-delay": `${420 + idx * 100}ms`,
+                          } as React.CSSProperties)
+                    }
+                  />
+                  <rect
+                    x={lp.startX - 2}
+                    y={lp.startY - 2}
+                    width="4"
+                    height="4"
+                    fill={lp.isLeak ? "var(--leak)" : "var(--ink)"}
+                  />
+                  <circle
+                    cx={lp.endX}
+                    cy={lp.endY}
+                    r="3"
+                    fill="var(--paper)"
+                    stroke={lp.isLeak ? "var(--leak)" : "var(--ink)"}
+                    strokeWidth="1.5"
+                  />
+                </g>
+              ))}
+            </svg>
+          )}
+
+          {/* Callout Annotations (01..04) — Open Drafting Callouts (No Card Boxes) */}
+          <ol
+            style={calloutCols ? { gridTemplateColumns: calloutCols } : undefined}
+            className="relative z-10 mt-5 grid grid-cols-1 gap-3 border-l border-[var(--rule-strong)] pl-4 md:mt-14 md:grid-cols-4 md:gap-5 md:border-l-0 md:pl-0"
+          >
+            {callouts.map((c, idx) => (
+              <li
+                key={c.num}
+                ref={(el) => {
+                  noteRefs.current[idx] = el;
+                }}
+                style={
+                  {
+                    "--callout-delay": `${780 + idx * 110}ms`,
+                  } as React.CSSProperties
+                }
+                className={`callout-reveal relative min-w-0 border-t-2 border-b border-b-[var(--rule)] py-3 pr-2 ${
+                  c.isLeak
+                    ? "border-t-[var(--leak)]"
+                    : "border-t-[var(--rule-strong)]"
+                }`}
+              >
+                {/* Mobile horizontal drafting tick from left rail */}
+                <span
+                  aria-hidden="true"
+                  className={`absolute -left-4 top-4 h-px w-4 md:hidden ${
+                    c.isLeak ? "bg-[var(--leak)]" : "bg-[var(--rule-strong)]"
+                  }`}
+                />
+                <div className="flex items-baseline justify-between gap-2">
+                  <span
+                    className={`font-mono text-[11px] font-bold tracking-[0.12em] ${
+                      c.isLeak ? "text-[var(--leak-text)]" : "text-[var(--ink-muted)]"
+                    }`}
+                  >
+                    {c.num}
+                  </span>
+                  <span
+                    className={`font-mono text-xs font-bold tabular-nums ${
+                      c.isLeak ? "text-[var(--leak-text)]" : "text-[var(--ink)]"
+                    }`}
+                  >
+                    {c.metric}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-xs font-bold text-[var(--ink)]">
+                  {c.title}
+                </p>
+                <p className="mt-0.5 text-[11px] leading-snug text-[var(--ink-secondary)]">
+                  {c.note}
+                </p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
+
+      {/* ================================================================= */}
+      {/* SEC. 01: Install Command + Numbered Blueprint Legend (01/02/03)   */}
+      {/* ================================================================= */}
+      <section
+        id="install-statusline"
+        aria-labelledby="install-heading"
+        className="grid gap-8 border-t border-[var(--rule-strong)] pt-8 lg:grid-cols-12"
+      >
+        {/* Left: Honest Install Block */}
+        <div className="min-w-0 space-y-4 lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--ink-muted)]">
+              SEC. 01 / {lang === "ko" ? "로컬 훅 설치" : "LOCAL HOOK INSTALL"}
+            </span>
+          </div>
+
+          <h2
+            id="install-heading"
+            className="font-serif text-2xl leading-tight tracking-tight text-[var(--ink)] sm:text-3xl"
+          >
+            {lang === "ko"
+              ? "한 번 설치로 매 턴 로컬 계측"
+              : "Install once. Zero uploads."}
+          </h2>
+
+          <div className="draft-plate-sm overflow-hidden rounded-[2px] bg-[var(--terminal-bg)] text-[var(--terminal-fg)]">
+            <div className="flex items-center justify-between gap-2 border-b border-white/15 px-3.5 py-2 font-mono text-[11px] text-[var(--terminal-muted)]">
+              <span>STATUSLINE HOOK · ~/.claude/settings.json</span>
+              <button
+                type="button"
+                onClick={() => void copyCommand("install", INSTALL_CMD)}
+                className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[2px] border border-white/25 px-2 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--terminal-fg)] transition hover:bg-white hover:text-[#16140f]"
+              >
+                {copiedKey === "install" ? (
+                  <CheckGlyph className="h-3 w-3" />
+                ) : (
+                  <CopyGlyph className="h-3 w-3" />
+                )}
+                <span>
+                  {copiedKey === "install"
+                    ? lang === "ko"
+                      ? "복사됨"
+                      : "Copied"
+                    : lang === "ko"
+                      ? "복사"
+                      : "Copy"}
+                </span>
+              </button>
+            </div>
+            <div className="px-3.5 py-3 font-mono text-[11px] leading-relaxed sm:text-[13px]">
+              <code className="block whitespace-pre-wrap break-words text-[var(--terminal-fg)]">
+                <span className="select-none text-[var(--terminal-muted)]">$ </span>
+                npx -y leakmeter{" "}
+                <span className="whitespace-nowrap">statusline --install</span>
+              </code>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-white/15 bg-black/25 px-3.5 py-2.5 font-mono text-[11px] sm:text-xs">
+              <div className="min-w-0 flex-1">
+                <code className="block whitespace-pre-wrap break-words text-[var(--terminal-fg)]">
+                  <span className="select-none text-[var(--terminal-muted)]">$ </span>
+                  npx -y leakmeter{" "}
+                  <span className="whitespace-nowrap">watch</span>
+                </code>
+              </div>
+              <button
+                type="button"
+                onClick={() => void copyCommand("watch", WATCH_CMD)}
+                className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[2px] border border-white/25 px-2 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--terminal-fg)] transition hover:bg-white hover:text-[#16140f]"
+              >
+                {copiedKey === "watch" ? (
+                  <CheckGlyph className="h-3 w-3" />
+                ) : (
+                  <CopyGlyph className="h-3 w-3" />
+                )}
+                <span>
+                  {copiedKey === "watch"
+                    ? lang === "ko"
+                      ? "복사됨"
+                      : "Copied"
+                    : "watch"}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <p className="text-xs leading-relaxed text-[var(--ink-secondary)]">
+            {lang === "ko"
+              ? "기존 statusLine 설정이 이미 있으면 덮어쓰지 않고 타임스탬프 백업 후 수동 병합 안내만 출력합니다."
+              : "Backs up ~/.claude/settings.json before adding the hook; never overwrites an existing statusLine silently."}
+          </p>
+        </div>
+
+        {/* Right: Numbered Blueprint Legend (No Card Grid) */}
+        <div className="min-w-0 lg:col-span-5">
+          <div className="mb-3 font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--ink-muted)]">
+            {lang === "ko" ? "설계 범례 · SPECIFICATION" : "INSTRUMENT LEGEND"}
+          </div>
+          <ol className="divide-y divide-[var(--rule)] border-y border-[var(--rule-strong)]">
+            {legendItems.map((item) => (
+              <li
+                key={item.num}
+                className="grid grid-cols-[2.25rem_1fr] gap-3 py-3.5"
+              >
+                <span className="font-mono text-xs font-bold tracking-[0.08em] text-[var(--ink-muted)] tabular-nums">
+                  {item.num}
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-xs font-bold text-[var(--ink)] sm:text-sm">
+                    {item.title}
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--ink-secondary)]">
+                    {item.body}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
+
+      {/* ================================================================= */}
+      {/* SEC. 02: Share Card Specimen + Secondary Browser Entry            */}
+      {/* ================================================================= */}
+      <section
+        aria-labelledby="specimen-heading"
+        className="grid items-start gap-8 border-t border-[var(--rule-strong)] pt-8 lg:grid-cols-12"
+      >
+        <div className="min-w-0 space-y-5 lg:col-span-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--ink-muted)]">
+              SEC. 02 / {lang === "ko" ? "공유 카드 시트" : "SHARE SPECIMEN"}
+            </span>
+            <span className="rounded-[2px] border border-[var(--rule-strong)] px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--ink)]">
+              {lang === "ko" ? "데모" : "DEMO"}
+            </span>
+          </div>
+
+          <h2
+            id="specimen-heading"
+            className="font-serif text-2xl leading-tight tracking-tight text-[var(--ink)] sm:text-3xl"
+          >
+            {lang === "ko"
+              ? "실측 #report= 해시 공유 카드"
+              : "Shareable #report= audit plates."}
+          </h2>
+
+          <p className="text-xs leading-relaxed text-[var(--ink-secondary)] sm:text-sm">
+            {lang === "ko" ? (
+              <>
+                로컬에서{" "}
+                <code className="rounded-[2px] border border-[var(--rule)] bg-[var(--paper-recessed)] px-1 py-0.5 font-mono text-[11px] text-[var(--ink)]">
+                  --sessions 7d --url
+                </code>
+                을 실행하면 프롬프트 원문이나 경로 없이 숫자 요약만 URL 해시로 열어 PNG 카드를 생성합니다.
+              </>
+            ) : (
+              <>
+                Run{" "}
+                <code className="rounded-[2px] border border-[var(--rule)] bg-[var(--paper-recessed)] px-1 py-0.5 font-mono text-[11px] text-[var(--ink)]">
+                  --sessions 7d --url
+                </code>{" "}
+                locally to open your real numeric telemetry via URL fragment — zero prompt text, zero paths, zero server storage.
+              </>
+            )}
+          </p>
+
+          <div className="flex items-center gap-2">
+            <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+              {lang === "ko" ? "카드 용지" : "PLATE"}
+            </span>
+            <div className="inline-flex rounded-[2px] border border-[var(--rule-strong)] bg-[var(--paper-elevated)] p-0.5">
+              {(["light", "dark"] as const).map((tm) => (
+                <button
+                  key={tm}
+                  type="button"
+                  onClick={() => setCardTheme(tm)}
+                  className={`rounded-[1px] px-2.5 py-1 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] transition ${
+                    cardTheme === tm
+                      ? "bg-[var(--ink)] text-[var(--paper)]"
+                      : "text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  {tm === "light"
+                    ? lang === "ko"
+                      ? "라이트"
+                      : "Paper"
+                    : lang === "ko"
+                      ? "다크"
+                      : "Ink"}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Secondary Actions: Browser Drop & Demo Report */}
+          <div className="divide-y divide-[var(--rule)] border-y border-[var(--rule-strong)]">
+            <button
+              type="button"
+              onClick={onToggleBrowserTools}
+              className="flex w-full items-center justify-between gap-3 py-3 text-left text-xs font-semibold text-[var(--ink)] transition hover:text-[var(--leak-text)]"
+            >
+              <span className="min-w-0">
+                {lang === "ko"
+                  ? "보조 도구: 브라우저에서 .jsonl / CLAUDE.md 드롭 또는 /context 붙여넣기"
+                  : "Secondary: Drop .jsonl / CLAUDE.md files or paste /context"}
+              </span>
+              <ChevronGlyph open={showBrowserTools} className="h-4 w-4 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenDemoReport}
+              className="flex w-full items-center justify-between gap-3 py-3 text-left font-mono text-xs font-semibold text-[var(--ink)] transition hover:text-[var(--leak-text)]"
+            >
+              <span>
+                {lang === "ko"
+                  ? "전체 데모 X-Ray 리포트 열어보기"
+                  : "Inspect full demo X-Ray report"}
+              </span>
+              <ArrowRightGlyph className="h-4 w-4 shrink-0" />
+            </button>
+          </div>
+        </div>
+
+        <div className="min-w-0 lg:col-span-7">
+          <canvas
+            ref={canvasRef}
+            data-testid="landing-share-card-preview"
+            className="mx-auto block aspect-square h-auto w-full max-w-[560px] lg:ml-auto lg:mr-0"
+          />
+        </div>
+      </section>
+    </div>
+  );
+}
