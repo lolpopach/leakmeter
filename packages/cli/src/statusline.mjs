@@ -17,6 +17,7 @@ const DEFAULT_COLD_TAIL_BYTES = 2 * 1024 * 1024;
 const DEFAULT_SUB_TAIL_BYTES = 512 * 1024;
 const BUST_PREFIX_MIN_TOKENS = 5_000;
 const RECENT_KEYS_LIMIT = 64;
+export const MIN_SUB_SAMPLE_TURNS = 5;
 
 function shortHash(value) {
   return crypto.createHash("sha256").update(String(value)).digest("hex").slice(0, 16);
@@ -201,8 +202,12 @@ function createEmptyChainState(isSidechain) {
   return {
     isSidechain,
     turnsCount: 0,
+    warmTurnsCount: 0,
     promptTotal: 0,
     cacheRead: 0,
+    warmPromptTotal: 0,
+    warmCacheRead: 0,
+    coldWriteTokens: 0,
     leakExtraUsd: 0,
     tailTurn: null,
     prevBeforeTail: null,
@@ -211,7 +216,7 @@ function createEmptyChainState(isSidechain) {
 
 function createEmptyCacheState(ino, offset) {
   return {
-    v: 1,
+    v: 2,
     ino,
     offset,
     lastCacheTsMs: 0,
@@ -235,21 +240,13 @@ function isMidSessionBust(prev, curr) {
   );
 }
 
-function computeTurnLeakUsd(chain, prevTurn, turn) {
+function computeTurnLeakUsd(_chain, prevTurn, turn) {
+  // Turn-1 cold start is inevitable for both main sessions and short-lived subagent chains.
+  if (!prevTurn) return 0;
   const promptTotal =
     turn.inputTokens + turn.cacheReadTokens + turn.cacheCreationTokens;
   const rate = resolveModelRate(turn.model, promptTotal);
-  if (chain.isSidechain) {
-    if (!prevTurn) {
-      return turn.cacheCreationTokens >= BUST_PREFIX_MIN_TOKENS
-        ? computeCacheWriteSurchargeUsd(turn, rate)
-        : 0;
-    }
-    return isMidSessionBust(prevTurn, turn)
-      ? computeCacheWriteSurchargeUsd(turn, rate)
-      : 0;
-  }
-  return prevTurn && isMidSessionBust(prevTurn, turn)
+  return isMidSessionBust(prevTurn, turn)
     ? computeCacheWriteSurchargeUsd(turn, rate)
     : 0;
 }
@@ -278,6 +275,15 @@ function ingestUsageRecord(state, chainKey, isSidechain, record) {
       chain.promptTotal = Math.max(0, chain.promptTotal - existing.promptTotal);
       chain.cacheRead = Math.max(0, chain.cacheRead - existing.cacheReadTokens);
       chain.leakExtraUsd = Math.max(0, chain.leakExtraUsd - existing.leakUsd);
+      if (existing.hasPrev) {
+        chain.warmPromptTotal = Math.max(0, chain.warmPromptTotal - existing.promptTotal);
+        chain.warmCacheRead = Math.max(0, chain.warmCacheRead - existing.cacheReadTokens);
+      } else {
+        chain.coldWriteTokens = Math.max(
+          0,
+          chain.coldWriteTokens - existing.cacheCreationTokens,
+        );
+      }
 
       const isTailUpdate = chain.tailTurn && chain.tailTurn.keyHash === keyHash;
       const prevForEval = isTailUpdate
@@ -290,6 +296,12 @@ function ingestUsageRecord(state, chainKey, isSidechain, record) {
       chain.promptTotal += promptTotal;
       chain.cacheRead += record.cacheReadTokens;
       chain.leakExtraUsd += leakUsd;
+      if (prevForEval) {
+        chain.warmPromptTotal += promptTotal;
+        chain.warmCacheRead += record.cacheReadTokens;
+      } else {
+        chain.coldWriteTokens += record.cacheCreationTokens;
+      }
 
       const updated = {
         keyHash,
@@ -336,6 +348,13 @@ function ingestUsageRecord(state, chainKey, isSidechain, record) {
   chain.promptTotal += promptTotal;
   chain.cacheRead += record.cacheReadTokens;
   chain.leakExtraUsd += leakUsd;
+  if (prevTurn) {
+    chain.warmTurnsCount += 1;
+    chain.warmPromptTotal += promptTotal;
+    chain.warmCacheRead += record.cacheReadTokens;
+  } else {
+    chain.coldWriteTokens += record.cacheCreationTokens;
+  }
 
   const entry = {
     keyHash,
@@ -487,10 +506,18 @@ function processJsonlLine(line, fallbackModel, defaultChainKey, forceSidechain, 
   if (weight === 0) return;
 
   const isSidechain = forceSidechain || Boolean(obj.isSidechain);
+  const rawAgentId =
+    typeof obj.agentId === "string" && obj.agentId.trim()
+      ? obj.agentId.trim()
+      : typeof obj.agent_id === "string" && obj.agent_id.trim()
+        ? obj.agent_id.trim()
+        : "";
   const chainKey = forceSidechain
     ? defaultChainKey
     : isSidechain
-      ? "sub:inline"
+      ? rawAgentId
+        ? `sub:agent:${shortHash(rawAgentId)}`
+        : "sub:inline"
       : "main";
   const tsMs = parseTimestampMs(obj.timestamp, 0);
   const msgKey = obj.message?.id
@@ -542,7 +569,7 @@ function loadCachedState(cachePath) {
   try {
     const raw = fs.readFileSync(cachePath, "utf8");
     const parsed = JSON.parse(raw);
-    if (parsed && parsed.v === 1 && parsed.main && parsed.subInline) {
+    if (parsed && parsed.v === 2 && parsed.main && parsed.subInline) {
       return parsed;
     }
   } catch {
@@ -747,26 +774,44 @@ export function analyzeTranscriptForStatusline(options = {}) {
   }
 
   let mainTurns = state ? state.main.turnsCount : 0;
+  let mainWarmTurns = state ? state.main.warmTurnsCount : 0;
   let mainPromptTotal = state ? state.main.promptTotal : 0;
   let mainCacheRead = state ? state.main.cacheRead : 0;
+  let mainWarmPromptTotal = state ? state.main.warmPromptTotal : 0;
+  let mainWarmCacheRead = state ? state.main.warmCacheRead : 0;
+  let mainColdWriteTokens = state ? state.main.coldWriteTokens : 0;
   let mainBustExtraUsd = state ? state.main.leakExtraUsd : 0;
 
   let subTurns = state ? state.subInline.turnsCount : 0;
+  let subWarmTurns = state ? state.subInline.warmTurnsCount : 0;
   let subPromptTotal = state ? state.subInline.promptTotal : 0;
   let subCacheRead = state ? state.subInline.cacheRead : 0;
+  let subWarmPromptTotal = state ? state.subInline.warmPromptTotal : 0;
+  let subWarmCacheRead = state ? state.subInline.warmCacheRead : 0;
+  let subColdWriteTokens = state ? state.subInline.coldWriteTokens : 0;
   let subLeakExtraUsd = state ? state.subInline.leakExtraUsd : 0;
+  let subChainsCount = state && state.subInline.turnsCount > 0 ? 1 : 0;
+  let subSingleTurnChains = state && state.subInline.turnsCount === 1 ? 1 : 0;
 
   if (state) {
     for (const sc of Object.values(state.subChains)) {
+      if (sc.turnsCount > 0) {
+        subChainsCount += 1;
+        if (sc.turnsCount === 1) subSingleTurnChains += 1;
+      }
       subTurns += sc.turnsCount;
+      subWarmTurns += sc.warmTurnsCount;
       subPromptTotal += sc.promptTotal;
       subCacheRead += sc.cacheRead;
+      subWarmPromptTotal += sc.warmPromptTotal;
+      subWarmCacheRead += sc.warmCacheRead;
+      subColdWriteTokens += sc.coldWriteTokens;
       subLeakExtraUsd += sc.leakExtraUsd;
     }
   }
 
   // 1st priority: official stdin prompt_cache.hit_ratio (main conversation).
-  // Fallback: incremental transcript parsing, then context_window.current_usage.
+  // Fallback: incremental transcript parsing (excl. Turn-1 cold start), then context_window.current_usage.
   let mainHitPct = null;
   let mainHitSource = "none";
 
@@ -774,8 +819,8 @@ export function analyzeTranscriptForStatusline(options = {}) {
     const ratio = Number(promptCache.hit_ratio);
     mainHitPct = Math.round(Math.max(0, Math.min(1, ratio)) * 100);
     mainHitSource = "stdin_prompt_cache";
-  } else if (mainPromptTotal > 0) {
-    mainHitPct = Math.round((mainCacheRead / mainPromptTotal) * 100);
+  } else if (mainWarmPromptTotal > 0) {
+    mainHitPct = Math.round((mainWarmCacheRead / mainWarmPromptTotal) * 100);
     mainHitSource = "transcript";
   } else if (options.currentUsage) {
     const u = options.currentUsage;
@@ -789,8 +834,18 @@ export function analyzeTranscriptForStatusline(options = {}) {
     }
   }
 
+  const mainHitInclColdPct =
+    mainPromptTotal > 0
+      ? Math.round((mainCacheRead / mainPromptTotal) * 100)
+      : null;
+
   // Subagent hit ratio is NOT in official statusLine JSON — always read from transcript/sidechain.
+  // Primary value excludes each chain's Turn-1 cold start for fair comparison with main.
   const subHitPct =
+    subWarmPromptTotal > 0
+      ? Math.round((subWarmCacheRead / subWarmPromptTotal) * 100)
+      : null;
+  const subHitInclColdPct =
     subPromptTotal > 0
       ? Math.round((subCacheRead / subPromptTotal) * 100)
       : null;
@@ -847,9 +902,17 @@ export function analyzeTranscriptForStatusline(options = {}) {
     mode,
     mainHitSource,
     mainTurns,
+    mainWarmTurns,
+    mainColdWriteTokens,
     subTurns,
+    subWarmTurns,
+    subChainsCount,
+    subSingleTurnChains,
+    subColdWriteTokens,
     mainHitPct,
+    mainHitInclColdPct,
     subHitPct,
+    subHitInclColdPct,
     ttl,
     sessionLeakUsd,
     rateLimits,
@@ -1026,17 +1089,32 @@ export function formatStatusline(metrics, options = {}) {
       );
     }
 
-    // 3. Subagent hit % (only when present — official statusLine lacks this)
-    if (metrics.subHitPct !== null) {
-      const subLow =
-        metrics.subHitPct < 50 ||
-        (metrics.mainHitPct !== null && metrics.mainHitPct - metrics.subHitPct >= 25);
-      const warn = subLow && !compact ? " ⚠" : "";
-      const subBase =
-        lang === "en"
-          ? `Sub ${metrics.subHitPct}%${warn}`
-          : `서브 ${metrics.subHitPct}%${warn}`;
-      out.push(subLow ? paint(c.yellow, subBase) : paint(c.cyan, subBase));
+    // 3. Subagent hit % excl. Turn-1 cold start (only when subagent turns exist — official statusLine lacks this)
+    const hasSubData = (metrics.subTurns ?? 0) > 0 || metrics.subHitPct !== null;
+    if (hasSubData) {
+      const subSampleN =
+        typeof metrics.subWarmTurns === "number"
+          ? metrics.subWarmTurns
+          : metrics.subHitPct !== null
+            ? MIN_SUB_SAMPLE_TURNS
+            : 0;
+      if (subSampleN < MIN_SUB_SAMPLE_TURNS || metrics.subHitPct === null) {
+        const nSuffix = !compact ? ` (n=${subSampleN})` : "";
+        const subPlaceholder =
+          lang === "en" ? `Sub --${nSuffix}` : `서브 --${nSuffix}`;
+        out.push(paint(c.dim, subPlaceholder));
+      } else {
+        const subLow =
+          metrics.subHitPct < 50 ||
+          (metrics.mainHitPct !== null && metrics.mainHitPct - metrics.subHitPct >= 25);
+        const warn = subLow && !compact ? " ⚠" : "";
+        const nSuffix = !compact ? ` (n=${subSampleN})` : "";
+        const subBase =
+          lang === "en"
+            ? `Sub ${metrics.subHitPct}%${nSuffix}${warn}`
+            : `서브 ${metrics.subHitPct}%${nSuffix}${warn}`;
+        out.push(subLow ? paint(c.yellow, subBase) : paint(c.cyan, subBase));
+      }
     }
 
     // 4. Miss count + cause (only when misses > 0)

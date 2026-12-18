@@ -578,9 +578,18 @@ if (result.sessionTelemetry) {
   console.log(
     `  Sessions: ${st.sessionsCount}  |  Turns: ${st.turnsCount.toLocaleString()} (Main: ${st.mainTurns}, Subagent: ${st.subagentTurns})`,
   );
+  const subWarmN = st.subagentWarmTurns ?? 0;
+  const subChainsN = st.subagentChainsCount ?? st.subagentGapStats?.chainsCount ?? 0;
+  const mainWarmN = st.mainWarmTurns ?? 0;
+  const subSingleN = st.singleTurnSubagentChains ?? 0;
   console.log(
-    `  Cache Hit Rate: ${c.bold(`${st.cacheHitRatePct}%`)} (Main: ${st.mainCacheHitRatePct ?? "N/A"}% | Subagent: ${st.subagentCacheHitRatePct ?? "N/A"}%)`,
+    `  Cache Hit Rate: ${c.bold(`${st.cacheHitRatePct}%`)} overall | Excl. Turn 1 -> Main: ${st.mainCacheHitRatePct ?? "--"}% (n=${mainWarmN}) | Subagent: ${st.subagentCacheHitRatePct ?? "--"}% (n=${subWarmN}/${subChainsN}ch${subSingleN > 0 ? `, ${subSingleN} 1-turn excl.` : ""})`,
   );
+  if (st.subagentCacheHitRateInclColdPct != null || (st.subagentColdStartWriteTokens ?? 0) > 0) {
+    console.log(
+      `  Subagent Reference: Incl. Turn 1 ${st.subagentCacheHitRateInclColdPct ?? "--"}% · Cold start ${(st.subagentColdStartWriteTokens ?? 0).toLocaleString()}t`,
+    );
+  }
   console.log(
     `  Writes (5m 1.25x | 1h 2.0x): ${st.cacheCreationTokens.toLocaleString()}t (5m: ${st.ephemeral5mTokens.toLocaleString()}t | 1h: ${st.ephemeral1hTokens.toLocaleString()}t)`,
   );

@@ -1,11 +1,11 @@
 # leakmeter
 
-**Leakmeter by ERA** — 서브에이전트 캐시가 조용히 무너지는 걸 잡는 계량기. Zero-dependency Claude Code statusline meter & local prompt-cache leak X-Ray.
+**Leakmeter by ERA** — 서브에이전트 캐시 적중률은 공식 화면에 안 나옵니다. 한 줄로 보여 드립니다. Zero-dependency Claude Code statusline meter & local prompt-cache leak X-Ray.
 
 ```text
-› 5h 42% ↺2:10 · 캐시 96.6% · 서브 16.5% ⚠ · 미스 2 도구변경 · TTL 47:12
+› 5h 42% ↺2:10 · 캐시 94% · 서브 38% (n=18) ⚠ · 미스 2 도구변경 · TTL 47:12
 ```
-*(캐시 96.6%·서브 16.5%는 이 Mac 7일 실측치: 메인 2,445턴 vs 서브 16턴 / 5h·미스·TTL은 데모 예시)*
+*(위 수치는 전부 데모 예시 · 메인·서브 모두 체인별 첫 턴(콜드스타트) 제외 기준, 1턴 체인은 분모 제외, 표본 n<5면 `서브 --` 표시)*
 
 Official `prompt_cache` and `/usage` track the **main conversation only** (and `subagentStatusLine` was removed in v2.1.323). Leakmeter separates subagent 5m-TTL cache hit rates and >5m expiry ratios in real time alongside main cache, subscriber 5h/7d limits, active TTL countdown, and 7-day observations. Runs 100% locally on Node.js 22+ with **0 bytes uploaded** and **no prompt text read or printed**. Dollar leak (`$`) is shown by default only for API users (when `rate_limits` is absent).
 

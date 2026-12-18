@@ -285,9 +285,9 @@ export const FEATURED_XRAY_PRESET: DemoPreset = {
   labelEn: "Launch 7-Day Cache-Leak X-Ray Demo (Sample)",
   labelKo: "7일 캐시 누수 X-Ray 데모 바로 체험 (샘플 데이터)",
   summaryEn:
-    "Main 96.4% vs Subagent 21.8% hit · 38 mid-session cache busts · $42.80 avoidable surcharge + bloated config",
+    "Demo: Main 94.2% vs Subagent 38.4% hit (excl. Turn 1, n=42/12ch) · 38 mid-session cache busts · $42.80 avoidable surcharge",
   summaryKo:
-    "메인 96.4% vs 서브에이전트 21.8% 적중 · 중도 캐시 붕괴 38회 · 절감 가능 추가 지출 $42.80 + 비대 설정 동시 진단",
+    "데모: 메인 94.2% vs 서브 38.4% 적중 (첫 턴 제외, n=42/12체인) · 중도 캐시 붕괴 38회 · 절감 가능 추가 지출 $42.80",
   files: [
     ...DEMO_PRESETS[0].files,
     {
@@ -312,6 +312,12 @@ alwaysApply: true
     turnsCount: 1_840,
     mainTurns: 1_786,
     subagentTurns: 54,
+    mainWarmTurns: 1_712,
+    subagentWarmTurns: 42,
+    mainChainsCount: 74,
+    subagentChainsCount: 12,
+    singleTurnMainChains: 0,
+    singleTurnSubagentChains: 2,
     inputTokens: 4_820,
     outputTokens: 1_042_000,
     cacheReadTokens: 289_400_000,
@@ -319,8 +325,12 @@ alwaysApply: true
     ephemeral5mTokens: 980_000,
     ephemeral1hTokens: 11_120_000,
     cacheHitRatePct: 96.0,
-    mainCacheHitRatePct: 96.4,
-    subagentCacheHitRatePct: 21.8,
+    mainCacheHitRatePct: 94.2,
+    subagentCacheHitRatePct: 38.4,
+    mainCacheHitRateInclColdPct: 92.8,
+    subagentCacheHitRateInclColdPct: 26.5,
+    mainColdStartWriteTokens: 3_180_000,
+    subagentColdStartWriteTokens: 440_000,
     estimatedActualCostUsd: 164.2,
     estimatedCacheMissExtraUsd: 42.8,
     coldStartWriteTokens: 3_620_000,
@@ -348,7 +358,7 @@ alwaysApply: true
     modelBreakdown: [
       { model: "Claude Opus 5.5", turns: 1_490, cacheHitRatePct: 96.8, estimatedCostUsd: 147.8, sharePct: 90.0 },
       { model: "Claude Sonnet 5.5", turns: 296, cacheHitRatePct: 81.4, estimatedCostUsd: 16.1, sharePct: 9.8 },
-      { model: "Claude Haiku 5.5", turns: 54, cacheHitRatePct: 21.8, estimatedCostUsd: 0.3, sharePct: 0.2 },
+      { model: "Claude Haiku 5.5", turns: 54, cacheHitRatePct: 38.4, estimatedCostUsd: 0.3, sharePct: 0.2 },
     ],
     worstSessions: [
       {
@@ -428,8 +438,8 @@ alwaysApply: true
       {
         id: "subagent-ttl-gap",
         severity: "warning",
-        titleEn: "Shrink startup tax before spawning subagents (96.4% main vs 21.8% subagent)",
-        titleKo: "서브에이전트 호출 전 시작 컨텍스트 축소 (메인 96.4% vs 서브 21.8%)",
+        titleEn: "Shrink startup tax before spawning subagents (94.2% main vs 38.4% sub, excl. Turn 1)",
+        titleKo: "서브에이전트 호출 전 시작 컨텍스트 축소 (메인 94.2% vs 서브 38.4%, 첫 턴 제외)",
         detailEn:
           "Short-lived 5m-TTL subagents absorb cold cache-write overhead across every always-on MCP server and rule file.",
         detailKo:

@@ -52,13 +52,23 @@ export interface StatuslineTtlState {
   source?: "none" | "stdin_prompt_cache" | "transcript";
 }
 
+export const MIN_SUB_SAMPLE_TURNS: number;
+
 export interface StatuslineMetrics {
   mode: "subscriber" | "api";
   mainHitSource: "none" | "stdin_prompt_cache" | "transcript" | "current_usage";
   mainTurns: number;
+  mainWarmTurns?: number;
+  mainColdWriteTokens?: number;
   subTurns: number;
+  subWarmTurns?: number;
+  subChainsCount?: number;
+  subSingleTurnChains?: number;
+  subColdWriteTokens?: number;
   mainHitPct: number | null;
+  mainHitInclColdPct?: number | null;
   subHitPct: number | null;
+  subHitInclColdPct?: number | null;
   ttl: StatuslineTtlState;
   sessionLeakUsd: number;
   rateLimits: RateLimitsData | null;

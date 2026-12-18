@@ -307,6 +307,14 @@ export interface SessionCacheTelemetry {
   turnsCount: number;
   mainTurns: number;
   subagentTurns: number;
+  /** Turns counted in mainCacheHitRatePct (excludes Turn-1 cold start of each session). */
+  mainWarmTurns?: number;
+  /** Turns counted in subagentCacheHitRatePct (excludes Turn-1 cold start of each chain). */
+  subagentWarmTurns?: number;
+  mainChainsCount?: number;
+  subagentChainsCount?: number;
+  singleTurnMainChains?: number;
+  singleTurnSubagentChains?: number;
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
@@ -314,8 +322,16 @@ export interface SessionCacheTelemetry {
   ephemeral5mTokens: number;
   ephemeral1hTokens: number;
   cacheHitRatePct: number;
+  /** Primary subagent hit rate excluding Turn-1 cold start of each chain (null if no warm turns). */
   subagentCacheHitRatePct: number | null;
+  /** Primary main-session hit rate excluding Turn-1 cold start of each session (null if no warm turns). */
   mainCacheHitRatePct: number | null;
+  /** Secondary reference hit rate including Turn-1 cold starts. */
+  subagentCacheHitRateInclColdPct?: number | null;
+  /** Secondary reference hit rate including Turn-1 cold starts. */
+  mainCacheHitRateInclColdPct?: number | null;
+  mainColdStartWriteTokens?: number;
+  subagentColdStartWriteTokens?: number;
   estimatedActualCostUsd: number;
   /** Honest avoidable extra cost from mid-session cache busts & subagent 5m TTL misses (excludes Turn-1 cold start & incremental growth). */
   estimatedCacheMissExtraUsd: number;

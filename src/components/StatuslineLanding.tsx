@@ -398,22 +398,22 @@ export function StatuslineLanding({
       },
       {
         num: "02",
-        metric: lang === "ko" ? "캐시 96.6%" : "Cache 96.6%",
+        metric: lang === "ko" ? "캐시 94%" : "Cache 94%",
         title: lang === "ko" ? "메인 적중률 (보조)" : "Main Hit Rate",
         note:
           lang === "ko"
-            ? "메인 대화 캐시 재사용률 · 이 Mac 7일 실측 96.6% (2,445턴)"
-            : "Main-chat cache reuse · measured on this Mac: 96.6% (2,445 turns, 7d)",
+            ? "세션 첫 턴(콜드스타트) 제외 기준 · 데모 예시"
+            : "Excludes session Turn-1 cold start · demo value",
         isLeak: false,
       },
       {
         num: "03",
-        metric: lang === "ko" ? "서브 16.5%" : "Sub 16.5%",
+        metric: lang === "ko" ? "서브 38% (n=18)" : "Sub 38% (n=18)",
         title: lang === "ko" ? "서브에이전트 캐시 ★" : "Subagent Cache ★",
         note:
           lang === "ko"
-            ? "공식 화면에서 빠지는 서브에이전트 캐시 · 이 Mac 7일 실측 16.5% (16턴)"
-            : "Subagent cache hidden from official views · this Mac: 16.5% (16 turns, 7d)",
+            ? "공식 화면 제외 · 체인별 첫 턴 제외 기준 (1턴 체인은 분모 제외, n=표본 턴 수) · 데모 예시"
+            : "Hidden from built-in views · excl. each chain's Turn 1 (1-turn chains excl., n=turns) · demo",
         isLeak: true,
       },
       {
@@ -518,35 +518,31 @@ export function StatuslineLanding({
             >
               {lang === "ko" ? (
                 <>
-                  메인은 <span className="tabular-nums">96.6%</span>, 서브는{" "}
-                  <em className="italic tabular-nums text-[var(--leak-text)]">
-                    16.5%
-                  </em>
-                  .
-                  <br className="hidden sm:inline" /> 공식 화면엔 안 보입니다.
+                  서브에이전트 캐시 적중률은 공식 화면에 안 나옵니다.
+                  <br className="hidden sm:inline" />{" "}
+                  <em className="italic text-[var(--leak-text)]">한 줄로</em>{" "}
+                  보여 드립니다.
                 </>
               ) : (
                 <>
-                  Main is <span className="tabular-nums">96.6%</span>, subagents{" "}
-                  <em className="italic tabular-nums text-[var(--leak-text)]">
-                    16.5%
-                  </em>
-                  .
-                  <br className="hidden sm:inline" /> Hidden from built-in views.
+                  Subagent cache hit rate isn&apos;t in built-in views.
+                  <br className="hidden sm:inline" />{" "}
+                  <em className="italic text-[var(--leak-text)]">One line</em>{" "}
+                  puts it in view.
                 </>
               )}
             </h1>
             <p className="mt-2.5 font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
               {lang === "ko"
-                ? "※ 이 Mac 7일 실측치 (메인 2,445턴 vs 서브 16턴 · 원문 제외)"
-                : "※ Measured on this Mac over 7d (2,445 main turns vs 16 subagent turns · 0 prompt text)"}
+                ? "※ 아래 상태줄은 전부 데모 예시입니다 · 메인·서브 모두 체인별 첫 턴(콜드스타트) 제외 기준"
+                : "※ Statusline below uses demo values only · both main & sub exclude each chain's Turn-1 cold start"}
             </p>
           </div>
           <div className="min-w-0 lg:col-span-4 lg:pb-1">
             <p className="border-l-2 border-[var(--rule-strong)] pl-3.5 text-sm leading-relaxed text-[var(--ink-secondary)]">
               {lang === "ko"
-                ? "공식 캐시 지표와 /usage는 메인 대화만 봅니다. Leakmeter는 조용히 무너지는 서브에이전트 캐시 적중률과 5분 초과 만료 비중을 따로 분리해 계측하고, 메인 캐시·한도는 보조로 보여 줍니다."
-                : "Official cache metrics and /usage only cover the main chat. Leakmeter separates hidden subagent cache hit rates and >5m expiry ratios, with main cache and limits alongside."}
+                ? "공식 캐시 지표와 /usage는 메인 대화만 표시합니다. Leakmeter는 체인별 첫 턴(콜드스타트)을 제외한 서브에이전트 캐시 적중률과 5분 초과 만료 비중을 따로 분리해 보여 주고, 메인 캐시·한도는 보조로 표시합니다."
+                : "Official cache metrics and /usage only report the main chat. Leakmeter separates subagent cache hit rates (excl. each chain's Turn-1 cold start) and >5m expiry ratios, alongside main cache and limits."}
             </p>
           </div>
         </div>
@@ -562,7 +558,7 @@ export function StatuslineLanding({
               <span>CLAUDE CODE · STATUSLINE OUTPUT</span>
               <div className="flex items-center gap-3 tabular-nums">
                 <span className="border border-white/25 px-1.5 py-0.5 text-[var(--terminal-fg)]">
-                  {lang === "ko" ? "일부 데모 · 혼합 예시" : "MIXED DEMO + MAC 7D"}
+                  {lang === "ko" ? "전부 데모 예시" : "DEMO VALUES ONLY"}
                 </span>
                 <span>
                   {lang === "ko"
@@ -613,7 +609,7 @@ export function StatuslineLanding({
                     className="inline-flex flex-col items-start gap-1"
                   >
                     <span className="font-medium text-white/80">
-                      {lang === "ko" ? "캐시 96.6%" : "Cache 96.6%"}
+                      {lang === "ko" ? "캐시 94%" : "Cache 94%"}
                     </span>
                     <span
                       aria-hidden="true"
@@ -636,8 +632,8 @@ export function StatuslineLanding({
                     }}
                     className="inline-flex flex-col items-start gap-1 rounded-[2px] border border-[var(--terminal-leak)]/80 bg-[var(--terminal-leak)]/15 px-2.5 py-1"
                   >
-                    <span className="inline-flex items-center gap-1.5 text-[1.06em] font-bold text-[var(--terminal-leak)]">
-                      <span>{lang === "ko" ? "서브 16.5%" : "Sub 16.5%"}</span>
+                    <span className="inline-flex items-center gap-1.5 text-[1.04em] font-bold text-[var(--terminal-leak)]">
+                      <span>{lang === "ko" ? "서브 38% (n=18)" : "Sub 38% (n=18)"}</span>
                       <WarningTriGlyph className="h-4 w-4 shrink-0 sm:h-[1.1rem] sm:w-[1.1rem]" />
                     </span>
                     <span
@@ -697,8 +693,8 @@ export function StatuslineLanding({
               </div>
               <p className="mt-3 font-mono text-[10px] text-[var(--terminal-muted)]">
                 {lang === "ko"
-                  ? "※ 캐시 96.6%·서브 16.5%는 이 Mac 7일 실측치 / 5h 42%·미스 2·TTL 47:12는 데모 예시 · API 사용자는 예상 누수($) 표시"
-                  : "※ Cache 96.6% / Sub 16.5% measured on this Mac (7d); 5h 42%, Miss 2, TTL 47:12 are demo values · API mode shows leak $"}
+                  ? "※ 위 수치는 전부 데모 예시입니다 · 서브·메인 모두 체인별 첫 턴(콜드스타트) 제외 기준 (1턴 체인은 분모 제외, 표본 n<5이면 서브 -- 표시) · API 사용자는 예상 누수($) 표시"
+                  : "※ All values above are demo examples · main & sub exclude each chain's Turn-1 cold start (1-turn chains excluded; shows Sub -- when n<5) · API mode shows leak $"}
               </p>
             </div>
           </div>

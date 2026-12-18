@@ -250,6 +250,24 @@ function sanitizeSessionTelemetry(raw: unknown): SessionCacheTelemetry | undefin
     turnsCount: Math.round(posNum(s.turnsCount)),
     mainTurns: Math.round(posNum(s.mainTurns)),
     subagentTurns: Math.round(posNum(s.subagentTurns)),
+    ...(s.mainWarmTurns !== undefined
+      ? { mainWarmTurns: Math.round(posNum(s.mainWarmTurns)) }
+      : {}),
+    ...(s.subagentWarmTurns !== undefined
+      ? { subagentWarmTurns: Math.round(posNum(s.subagentWarmTurns)) }
+      : {}),
+    ...(s.mainChainsCount !== undefined
+      ? { mainChainsCount: Math.round(posNum(s.mainChainsCount)) }
+      : {}),
+    ...(s.subagentChainsCount !== undefined
+      ? { subagentChainsCount: Math.round(posNum(s.subagentChainsCount)) }
+      : {}),
+    ...(s.singleTurnMainChains !== undefined
+      ? { singleTurnMainChains: Math.round(posNum(s.singleTurnMainChains)) }
+      : {}),
+    ...(s.singleTurnSubagentChains !== undefined
+      ? { singleTurnSubagentChains: Math.round(posNum(s.singleTurnSubagentChains)) }
+      : {}),
     inputTokens: Math.round(posNum(s.inputTokens)),
     outputTokens: Math.round(posNum(s.outputTokens)),
     cacheReadTokens: Math.round(posNum(s.cacheReadTokens)),
@@ -265,6 +283,44 @@ function sanitizeSessionTelemetry(raw: unknown): SessionCacheTelemetry | undefin
       typeof s.mainCacheHitRatePct === "number"
         ? Number(Math.min(100, Math.max(0, s.mainCacheHitRatePct)).toFixed(1))
         : null,
+    ...(typeof s.subagentCacheHitRateInclColdPct === "number" ||
+    s.subagentCacheHitRateInclColdPct === null
+      ? {
+          subagentCacheHitRateInclColdPct:
+            typeof s.subagentCacheHitRateInclColdPct === "number"
+              ? Number(
+                  Math.min(
+                    100,
+                    Math.max(0, s.subagentCacheHitRateInclColdPct),
+                  ).toFixed(1),
+                )
+              : null,
+        }
+      : {}),
+    ...(typeof s.mainCacheHitRateInclColdPct === "number" ||
+    s.mainCacheHitRateInclColdPct === null
+      ? {
+          mainCacheHitRateInclColdPct:
+            typeof s.mainCacheHitRateInclColdPct === "number"
+              ? Number(
+                  Math.min(
+                    100,
+                    Math.max(0, s.mainCacheHitRateInclColdPct),
+                  ).toFixed(1),
+                )
+              : null,
+        }
+      : {}),
+    ...(s.mainColdStartWriteTokens !== undefined
+      ? { mainColdStartWriteTokens: Math.round(posNum(s.mainColdStartWriteTokens)) }
+      : {}),
+    ...(s.subagentColdStartWriteTokens !== undefined
+      ? {
+          subagentColdStartWriteTokens: Math.round(
+            posNum(s.subagentColdStartWriteTokens),
+          ),
+        }
+      : {}),
     estimatedActualCostUsd: Number(posNum(s.estimatedActualCostUsd).toFixed(2)),
     estimatedCacheMissExtraUsd: Number(
       posNum(s.estimatedCacheMissExtraUsd).toFixed(2),

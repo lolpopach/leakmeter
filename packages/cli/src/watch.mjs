@@ -227,19 +227,41 @@ export function renderWatchFrame(snapshot, options = {}) {
     lines.push(fitLine(divider, width));
   }
 
-  // 3. Main vs Subagent & Cache Leak Summary
+  // 3. Main vs Subagent & Cache Leak Summary (Turn-1 cold start excluded for fair comparison)
   const mainPct = st?.mainCacheHitRatePct ?? null;
   const subPct = st?.subagentCacheHitRatePct ?? null;
+  const subWarmN = st?.subagentWarmTurns ?? st?.subagentTurns ?? 0;
+  const subChainsN = st?.subagentChainsCount ?? st?.subagentGapStats?.chainsCount ?? 0;
+  const singleTurnSubN = st?.singleTurnSubagentChains ?? 0;
+  const subInclPct = st?.subagentCacheHitRateInclColdPct ?? null;
+  const subColdTok = st?.subagentColdStartWriteTokens ?? 0;
+  const mainWarmN = st?.mainWarmTurns ?? st?.mainTurns ?? 0;
+
   const overallPct = st ? `${st.cacheHitRatePct}%` : "N/A";
-  const mainStr = mainPct !== null ? `${mainPct}%` : "N/A";
-  const subStr = subPct !== null ? `${subPct}%` : "N/A";
-  const subWarn = subPct !== null && subPct < 50 ? c.yellow(" ⚠") : "";
+  const mainStr = mainPct !== null ? `${mainPct}%` : "--";
+  const subStr =
+    subWarmN === 0 || subPct === null
+      ? "--"
+      : `${subPct}%`;
+  const subShowWarn = subWarmN >= 5 && subPct !== null && subPct < 50;
+  const subWarn = subShowWarn ? c.yellow(" ⚠") : "";
 
   const hitLine =
     `${c.bold("적중률")} ${c.bold(overallPct)}  ` +
     `메인 ${c.green(mainStr)} ${c.green(makeBar(mainPct, 8))}  ` +
-    `서브 ${subPct !== null && subPct < 50 ? c.yellow(subStr) : c.cyan(subStr)} ${makeBar(subPct, 8)}${subWarn}`;
+    `서브 ${subShowWarn ? c.yellow(subStr) : c.cyan(subStr)} ${makeBar(subWarmN === 0 ? null : subPct, 8)}${subWarn}`;
   lines.push(fitLine(hitLine, width));
+
+  if (st) {
+    const sampleParts = [
+      `첫 턴 제외: 메인 n=${mainWarmN}`,
+      `서브 n=${subWarmN}${subChainsN > 0 ? `/${subChainsN}체인` : ""}${subWarmN > 0 && subWarmN < 5 ? "·소표본" : ""}`,
+    ];
+    if (singleTurnSubN > 0) sampleParts.push(`1턴제외 ${singleTurnSubN}`);
+    if (subInclPct !== null) sampleParts.push(`포함 ${subInclPct}%`);
+    if (subColdTok > 0) sampleParts.push(`콜드 ${subColdTok.toLocaleString()}t`);
+    lines.push(fitLine(c.dim(`  ${sampleParts.join(" · ")}`), width));
+  }
 
   if (st) {
     const ttlC = st.bustByReason.ttlExpiry.events;

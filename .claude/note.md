@@ -33,6 +33,12 @@ Leakmeter by ERA — Claude Code의 캐시 누수·서브에이전트 5분 TTL �
   - 서브에이전트 처방 강화: `fix.mjs` `subagent_low_hit`가 5분 초과 만료 비중이 높을 때만 `subagentPromptCacheTtl`(v2.1.242+) / `experimental.cacheTtl: "1h"`(v2.1.248+) 제안 + `2.0x` vs `1.25x`(+60%) 비용 상충·구독/API 범위 명시. 이 Mac 7일 실측(메인 96.6%/2,445턴 vs 서브 16.5%/16턴, 5분 초과 0/8쌍 0%)에서는 TTL 변경 미권장 및 프리픽스 변경 가능성으로 안내.
   - P1 반영: 이미 설치 시 백업·수동 안내 생략(`Already installed`), TTL 60분 초과 `1h12m` 형식, 구독자 모드 `watch`에서 `$` 숨김.
   - v9 검증: `npm test`(20스위트 73테스트), `npm run typecheck`, `npm run build` 통과, 데스크톱 1440×900·모바일 390×844·공유 카드 1080×1080 `-v9.png` 캡처 확인(`.callout-reveal opacity=1`, `overflowPx=0`).
+- 정직화·기준 통일(v10): 체인별 첫 턴(콜드스타트) 제외 기준으로 CLI(`sessionAudit.mjs`, `statusline.mjs`, `fix.mjs`, `watch.mjs`, `bin/leakmeter.mjs`)·웹(`sessionAudit.ts`, `types.ts`, `hashCodec.ts`, `CacheXrayDashboard.tsx`, `shareCard.ts`) 통일.
+  - 첫 턴 제외 적중률(`mainCacheHitRatePct`, `subagentCacheHitRatePct`)을 기본값으로, 첫 턴 포함 값(`*InclColdPct`)·콜드스타트 토큰(`*ColdStartWriteTokens`)·1턴 체인 제외 수(`singleTurn*Chains`)를 보조로 유지. 첫 턴 쓰기만 있는 체인은 누수 0으로 처리(`statusline.mjs` 캐시 `v: 2`).
+  - 표본 크기(`n`) 표시: `statusline`은 `MIN_SUB_SAMPLE_TURNS = 5` 미만이면 경고 없이 `서브 -- (n=X)` 표시; `watch`·`fix`·공유 카드·대시보드도 `n`/체인 수 및 소표본 표기.
+  - 헤드라인·README 정직화: 개인 소표본 실측치(96.6% / 16.5%)와 단정 표현("조용히 무너지는") 제거, 전부 데모 예시로 표시 및 첫 턴 제외 기준 명시. 데모 프리셋(`presets.ts`)·공유 카드도 첫 턴 제외 기준(메인 94.2% vs 서브 38.4%, n=42/12체인, `-55.8%p`, "데모")으로 교체.
+  - 이 Mac 최근 7일 재계산(JSONL 이벤트 timestamp 기준): 메인 첫 턴 제외 **97.7%**(n=2,345/105체인, 1턴 7 제외, 포함 96.6%, 콜드 4,518,524t) vs 서브 첫 턴 제외 **17.2%**(n=8/8체인, 1턴 0 제외, 포함 16.5%, 콜드 38,080t, 5분 초과 0/8쌍). 상위 리뷰의 16체인/35.4%와의 차이 원인: 추가 8개 파일은 파일 `mtime`만 7일 이내(2.98~5.07일 전)이고 내부 이벤트 `timestamp`는 14.68~18.18일 전.
+  - v10 검증: `npm test`(20스위트 75테스트), `npm run typecheck`, `npm run build` 통과, `statusline`·`fix`·`watch --once` 실제 출력 및 `-v10.png` 캡처 확인.
 
 ## 다음 할 일
 - 커스텀/중립 뷰어 도메인 확정 시 `packages/cli/src/scanner.mjs`의 `DEFAULT_WEB_VIEWER_URL` 상수 교체 검토.

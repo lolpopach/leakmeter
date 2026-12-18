@@ -224,9 +224,15 @@ describe("Browser OOM-proof 4MB streaming JSONL Cache-Leak X-Ray", () => {
     });
     const res = auditJsonlText(`${subRow}\n`, { days: 7, nowMs });
     expect(res.subagentTurns).toBe(1);
+    expect(res.subagentWarmTurns).toBe(0);
+    expect(res.singleTurnSubagentChains).toBe(1);
+    expect(res.subagentCacheHitRatePct).toBeNull();
+    expect(res.subagentColdStartWriteTokens).toBe(110_000);
     expect(res.mainTurns).toBe(0);
-    // >100K triggers $0.50/M on Haiku 5.5; 110k * 1.25 * $0.50 / 1M + outputs > $0.06
+    // >100K triggers $0.50/M on Haiku 5.5; Turn-1 cold start is actual spend, NOT avoidable bust leak
     expect(res.estimatedActualCostUsd).toBeGreaterThan(0.06);
-    expect(res.estimatedCacheMissExtraUsd).toBeGreaterThan(0.05);
+    expect(res.coldStartExtraUsd).toBeGreaterThan(0.05);
+    expect(res.avoidableBustExtraUsd).toBe(0);
+    expect(res.estimatedCacheMissExtraUsd).toBe(0);
   });
 });

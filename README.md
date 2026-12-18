@@ -1,9 +1,9 @@
-# Leakmeter — 메인은 96.6%, 서브에이전트는 16.5%. 공식 화면엔 안 보입니다.
+# Leakmeter — 서브에이전트 캐시 적중률은 공식 화면에 안 나옵니다. 한 줄로 보여 드립니다.
 
 ```text
-› 5h 42% ↺2:10 · 캐시 96.6% · 서브 16.5% ⚠ · 미스 2 도구변경 · TTL 47:12
+› 5h 42% ↺2:10 · 캐시 94% · 서브 38% (n=18) ⚠ · 미스 2 도구변경 · TTL 47:12
 ```
-*(캐시 96.6%·서브 16.5%는 이 Mac 7일 실측치: 메인 2,445턴 vs 서브 16턴 / 5h·미스·TTL은 데모 예시)*
+*(위 수치는 전부 데모 예시 · 메인·서브 모두 체인별 첫 턴(콜드스타트) 제외 기준, 1턴만 있는 체인은 분모에서 제외, 표본 n<5면 `서브 --` 표시)*
 
 설치: `npm i -g leakmeter && leakmeter statusline --install` *(직접 절대 경로 등록으로 `npx` 기동 지연 제거 · p95 < 100ms는 직접 실행 기준)*
 
@@ -95,7 +95,7 @@ leakmeter /path/to/repo --undo
 
 ## 비교 (확인일: 2026-12-19)
 
-범용 상태줄은 이미 `ccusage`, `ccstatusline`(v2.2.34, 공식 `prompt_cache` 미스·원인·Cache Timer 위젯 포함), `@owloops/claude-powerline`(v1.34.0, 네이티브 5h/7d `rate_limits`·pace·Cache Timer)가 자리 잡았고 Claude Code 본가 `/usage`도 `d`/`w`(24h·7d) 기여도와 `f to fix`(v2.1.305+)를 제공합니다. 반면 공식 `prompt_cache`는 서브에이전트를 제외하고 `subagentStatusLine` 설정은 v2.1.323에서 제거되었습니다. Leakmeter는 **서브에이전트 캐시가 조용히 무너지는 걸 잡는 계량기**에 집중합니다.
+범용 상태줄은 이미 `ccusage`, `ccstatusline`(v2.2.34, 공식 `prompt_cache` 미스·원인·Cache Timer 위젯 포함), `@owloops/claude-powerline`(v1.34.0, 네이티브 5h/7d `rate_limits`·pace·Cache Timer)가 자리 잡았고 Claude Code 본가 `/usage`도 `d`/`w`(24h·7d) 기여도와 `f to fix`(v2.1.305+)를 제공합니다. 반면 공식 `prompt_cache`는 서브에이전트를 제외하고 `subagentStatusLine` 설정은 v2.1.323에서 제거되었습니다. Leakmeter는 **공식 화면에서 빠지는 서브에이전트 캐시 적중률(체인별 첫 턴 제외 기준)**을 한 줄로 분리 표시하는 데 집중합니다.
 
 | 항목 | Claude Code `/usage`·`statusLine` | `ccusage statusline` (v20.1.3) | `ccstatusline` (v2.2.34) | `@owloops/claude-powerline` (v1.34.0) | Leakmeter (`statusline` / `watch` / `fix`) |
 | :--- | :--- | :--- | :--- | :--- | :--- |

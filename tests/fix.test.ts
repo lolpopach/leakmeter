@@ -209,7 +209,8 @@ describe("rate-limit observation log & leakmeter fix", () => {
 
       const sub = byCause.get("subagent_low_hit")!;
       expect(sub.evidence).toContain("19%");
-      expect(sub.evidence).toContain("12턴");
+      expect(sub.evidence).toContain("첫 턴 제외");
+      expect(sub.evidence).toContain("n=12턴");
       expect(sub.action).toContain("공식 문서 기준 사실");
 
       const srv = byCause.get("likely_server_side")!;

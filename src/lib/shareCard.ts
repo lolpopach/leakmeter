@@ -424,9 +424,13 @@ function renderSubscriberCard(params: {
   );
   y += isSq ? 52 : 36;
 
-  // Row 1 (HERO): Full-width Main vs Subagent cache gap plate
+  // Row 1 (HERO): Full-width Main vs Subagent cache gap plate (Turn-1 cold start excluded)
   const mainRate = st.mainCacheHitRatePct ?? st.cacheHitRatePct;
   const subRate = st.subagentCacheHitRatePct;
+  const mainWarmN = st.mainWarmTurns ?? st.mainTurns;
+  const subWarmN = st.subagentWarmTurns ?? st.subagentTurns;
+  const subChainsN = st.subagentChainsCount ?? st.subagentGapStats?.chainsCount ?? 0;
+  const singleSubN = st.singleTurnSubagentChains ?? 0;
   const gapPp =
     subRate !== null ? Number((mainRate - subRate).toFixed(1)) : null;
   const subLow = subRate !== null && subRate < 50;
@@ -441,8 +445,8 @@ function renderSubscriberCard(params: {
   ctx.font = `700 12px ${FONT_MONO}`;
   ctx.fillText(
     lang === "ko"
-      ? "01 / 메인 vs 서브에이전트 캐시 적중률 (공식 화면 미포함)"
-      : "01 / MAIN VS SUBAGENT CACHE HIT RATE (HIDDEN FROM BUILT-IN VIEWS)",
+      ? `01 / 메인 vs 서브 적중률 (첫 턴 제외 · 공식 화면 미포함${isDemo ? " · 데모" : ""})`
+      : `01 / MAIN VS SUB HIT RATE (EXCL. TURN 1${isDemo ? " · DEMO" : ""})`,
     hx,
     y + (isSq ? 26 : 20),
   );
@@ -466,8 +470,8 @@ function renderSubscriberCard(params: {
   ctx.font = `600 ${isSq ? 17 : 13}px ${FONT_SANS}`;
   ctx.fillText(
     lang === "ko"
-      ? `메인 대화 (${st.mainTurns.toLocaleString()}턴)`
-      : `Main chat (${st.mainTurns.toLocaleString()} turns)`,
+      ? `메인 대화 (n=${mainWarmN.toLocaleString()}턴)`
+      : `Main chat (n=${mainWarmN.toLocaleString()})`,
     hx,
     mY,
   );
@@ -493,8 +497,8 @@ function renderSubscriberCard(params: {
   ctx.font = `700 ${isSq ? 19 : 14}px ${FONT_SANS}`;
   ctx.fillText(
     lang === "ko"
-      ? `서브에이전트 (${st.subagentTurns.toLocaleString()}턴)`
-      : `Subagents (${st.subagentTurns.toLocaleString()} turns)`,
+      ? `서브에이전트 (n=${subWarmN.toLocaleString()}턴${subChainsN > 0 ? `/${subChainsN}체인` : ""})`
+      : `Subagents (n=${subWarmN.toLocaleString()}${subChainsN > 0 ? `/${subChainsN}ch` : ""})`,
     hx,
     sY,
   );
@@ -516,12 +520,26 @@ function renderSubscriberCard(params: {
 
   ctx.fillStyle = p.textMuted;
   ctx.font = `500 ${isSq ? 12 : 10}px ${FONT_SANS}`;
-  ctx.fillText(
-    lang === "ko"
-      ? "구독 기본 한도 내 메인 1h · 서브 5m TTL (공식 문서 기준)"
-      : "Main 1h default · Subagent 5m TTL within subscription plan",
+  const subRefPartsKo = ["첫 턴 제외 기준"];
+  const subRefPartsEn = ["Excl. Turn 1"];
+  if (st.subagentCacheHitRateInclColdPct != null) {
+    subRefPartsKo.push(`서브 포함 ${st.subagentCacheHitRateInclColdPct}%`);
+    subRefPartsEn.push(`incl. ${st.subagentCacheHitRateInclColdPct}%`);
+  }
+  if (st.subagentColdStartWriteTokens) {
+    subRefPartsKo.push(`콜드 ${fmtCompact(st.subagentColdStartWriteTokens)}`);
+    subRefPartsEn.push(`cold ${fmtCompact(st.subagentColdStartWriteTokens)}`);
+  }
+  if (singleSubN > 0) {
+    subRefPartsKo.push(`1턴 체인 ${singleSubN} 제외`);
+    subRefPartsEn.push(`${singleSubN} 1-turn excl.`);
+  }
+  drawFittedText(
+    ctx,
+    lang === "ko" ? subRefPartsKo.join(" · ") : subRefPartsEn.join(" · "),
     hx,
     y + heroH - (isSq ? 18 : 12),
+    barsW,
   );
 
   // Right hero stat: Gap (%p)
@@ -545,8 +563,12 @@ function renderSubscriberCard(params: {
     ctx,
     subLow
       ? lang === "ko"
-        ? "서브 캐시가 조용히 깨지는 중"
-        : "Subagent cache quietly missing"
+        ? isDemo
+          ? "서브 적중률 저하 (데모 예시)"
+          : "서브 적중률 낮음 (첫 턴 제외)"
+        : isDemo
+          ? "Lower subagent hit (demo)"
+          : "Lower sub hit (excl. Turn 1)"
       : lang === "ko"
         ? "서브 캐시 양호"
         : "Subagent cache healthy",
@@ -874,6 +896,9 @@ function renderCacheXrayCard(params: {
 
   const mainRate = st.mainCacheHitRatePct ?? st.cacheHitRatePct;
   const subRate = st.subagentCacheHitRatePct;
+  const mainWarmN = st.mainWarmTurns ?? st.mainTurns;
+  const subWarmN = st.subagentWarmTurns ?? st.subagentTurns;
+  const subChainsN = st.subagentChainsCount ?? st.subagentGapStats?.chainsCount ?? 0;
 
   // Main bar (monochrome ink weight)
   const mY = y + (format === "square" ? 72 : 54);
@@ -881,8 +906,8 @@ function renderCacheXrayCard(params: {
   ctx.font = `600 ${format === "square" ? 19 : 15}px ${FONT_SANS}`;
   ctx.fillText(
     lang === "ko"
-      ? `Main (${st.mainTurns.toLocaleString()}턴)`
-      : `Main (${st.mainTurns.toLocaleString()} turns)`,
+      ? `Main (n=${mainWarmN.toLocaleString()}턴)`
+      : `Main (n=${mainWarmN.toLocaleString()})`,
     lx,
     mY,
   );
@@ -909,8 +934,8 @@ function renderCacheXrayCard(params: {
   ctx.font = `600 ${format === "square" ? 19 : 15}px ${FONT_SANS}`;
   ctx.fillText(
     lang === "ko"
-      ? `Subagent (${st.subagentTurns.toLocaleString()}턴)`
-      : `Subagent (${st.subagentTurns.toLocaleString()} turns)`,
+      ? `Subagent (n=${subWarmN.toLocaleString()}턴${subChainsN > 0 ? `/${subChainsN}체인` : ""})`
+      : `Subagent (n=${subWarmN.toLocaleString()}${subChainsN > 0 ? `/${subChainsN}ch` : ""})`,
     lx,
     sY,
   );
@@ -1533,9 +1558,15 @@ export function generateSocialCaption(
 
   if (activeMode === "subscriber" && st) {
     const mainPct = st.mainCacheHitRatePct ?? st.cacheHitRatePct;
+    const subWarmN = st.subagentWarmTurns ?? st.subagentTurns;
+    const subChainsN = st.subagentChainsCount ?? st.subagentGapStats?.chainsCount ?? 0;
     const subStr =
       st.subagentCacheHitRatePct !== null
-        ? `${st.subagentCacheHitRatePct}%`
+        ? `${st.subagentCacheHitRatePct}% (n=${subWarmN}${subChainsN > 0 ? `/${subChainsN}체인` : ""})`
+        : "N/A";
+    const subStrEn =
+      st.subagentCacheHitRatePct !== null
+        ? `${st.subagentCacheHitRatePct}% (n=${subWarmN}${subChainsN > 0 ? `/${subChainsN}ch` : ""})`
         : "N/A";
     const causes = getSubscriberBreakdown(st);
     const delta = st.subscriberSummary?.observedMissLimitDeltaPct;
@@ -1547,21 +1578,27 @@ export function generateSocialCaption(
         : " [Demo sample]"
       : "";
     if (lang === "ko") {
-      return `최근 ${st.days}일 Claude Code 로컬 계측 요약${demoTag} (${st.sessionsCount}세션 · ${st.turnsCount.toLocaleString()}턴).\n\n메인 적중률 ${mainPct}% vs 서브에이전트 ${subStr}.\n7일 미스 ${causes.total}회 (도구변경 ${causes.tools} / 시스템프롬프트변경 ${causes.sys} / TTL만료 ${causes.ttl} / 서버 ${causes.server}).${hasDelta ? `\n미스 직후 한도 변화(관찰값, 인과 아님): ${delta >= 0 ? "+" : ""}${delta}%p.` : ""}\n처방 1줄: ${rx}`;
+      return `최근 ${st.days}일 Claude Code 로컬 계측 요약${demoTag} (${st.sessionsCount}세션 · ${st.turnsCount.toLocaleString()}턴).\n\n메인 적중률 ${mainPct}% vs 서브에이전트 ${subStr} (체인별 첫 턴 제외).\n7일 미스 ${causes.total}회 (도구변경 ${causes.tools} / 시스템프롬프트변경 ${causes.sys} / TTL만료 ${causes.ttl} / 서버 ${causes.server}).${hasDelta ? `\n미스 직후 한도 변화(관찰값, 인과 아님): ${delta >= 0 ? "+" : ""}${delta}%p.` : ""}\n처방 1줄: ${rx}`;
     }
-    return `${st.days}d local Claude Code summary${demoTag} (${st.sessionsCount} sessions · ${st.turnsCount.toLocaleString()} turns, zero uploads).\n\nMain cache hit: ${mainPct}% vs Subagent: ${subStr}.\n7d misses: ${causes.total} (tools ${causes.tools} / prompt ${causes.sys} / TTL ${causes.ttl} / server ${causes.server}).${hasDelta ? `\nPost-miss limit delta (observed, not causal): ${delta >= 0 ? "+" : ""}${delta}%p.` : ""}\nOne-line fix: ${rx}`;
+    return `${st.days}d local Claude Code summary${demoTag} (${st.sessionsCount} sessions · ${st.turnsCount.toLocaleString()} turns, zero uploads).\n\nMain cache hit: ${mainPct}% vs Subagent: ${subStrEn} (excl. Turn-1 cold start).\n7d misses: ${causes.total} (tools ${causes.tools} / prompt ${causes.sys} / TTL ${causes.ttl} / server ${causes.server}).${hasDelta ? `\nPost-miss limit delta (observed, not causal): ${delta >= 0 ? "+" : ""}${delta}%p.` : ""}\nOne-line fix: ${rx}`;
   }
 
   if (activeMode === "cache" && st) {
     const mainPct = st.mainCacheHitRatePct ?? st.cacheHitRatePct;
+    const subWarmN = st.subagentWarmTurns ?? st.subagentTurns;
+    const subChainsN = st.subagentChainsCount ?? st.subagentGapStats?.chainsCount ?? 0;
     const subStr =
       st.subagentCacheHitRatePct !== null
-        ? `${st.subagentCacheHitRatePct}%`
+        ? `${st.subagentCacheHitRatePct}% (n=${subWarmN}${subChainsN > 0 ? `/${subChainsN}체인` : ""})`
+        : "N/A";
+    const subStrEn =
+      st.subagentCacheHitRatePct !== null
+        ? `${st.subagentCacheHitRatePct}% (n=${subWarmN}${subChainsN > 0 ? `/${subChainsN}ch` : ""})`
         : "N/A";
     if (lang === "ko") {
-      return `최근 ${st.days}일 Claude Code .jsonl 세션 로그를 로컬에서 뜯어봤습니다 (${st.sessionsCount}세션 · ${st.turnsCount.toLocaleString()}턴).\n\n메인 캐시 적중률 ${mainPct}% vs 서브에이전트 ${subStr}.\n첫 턴 콜드스타트($${st.coldStartExtraUsd.toFixed(2)})와 정상 증가분($${st.incrementalExtraUsd.toFixed(2)})을 빼고도, 세션 중도 캐시 붕괴 ${st.cacheBustEvents}회(TTL 만료 ${st.bustByReason.ttlExpiry.events}회 / 프리픽스 붕괴 ${st.bustByReason.prefixMutation.events}회)로 $${st.avoidableBustExtraUsd.toFixed(2)}를 더 쓰고 있었습니다.`;
+      return `최근 ${st.days}일 Claude Code .jsonl 세션 로그를 로컬에서 뜯어봤습니다 (${st.sessionsCount}세션 · ${st.turnsCount.toLocaleString()}턴).\n\n메인 캐시 적중률 ${mainPct}% vs 서브에이전트 ${subStr} (체인별 첫 턴 제외).\n첫 턴 콜드스타트($${st.coldStartExtraUsd.toFixed(2)})와 정상 증가분($${st.incrementalExtraUsd.toFixed(2)})을 빼고도, 세션 중도 캐시 붕괴 ${st.cacheBustEvents}회(TTL 만료 ${st.bustByReason.ttlExpiry.events}회 / 프리픽스 붕괴 ${st.bustByReason.prefixMutation.events}회)로 $${st.avoidableBustExtraUsd.toFixed(2)}를 더 쓰고 있었습니다.`;
     }
-    return `Audited ${st.days}d of my local Claude Code JSONL logs (${st.sessionsCount} sessions · ${st.turnsCount.toLocaleString()} turns, zero data uploaded).\n\nMain cache hit: ${mainPct}% vs Subagents: ${subStr}.\nExcluding unavoidable Turn-1 cold starts ($${st.coldStartExtraUsd.toFixed(2)}) and incremental writes ($${st.incrementalExtraUsd.toFixed(2)}), ${st.cacheBustEvents} mid-session cache busts (${st.bustByReason.ttlExpiry.events} TTL expirations, ${st.bustByReason.prefixMutation.events} prefix drifts) added $${st.avoidableBustExtraUsd.toFixed(2)} in avoidable rewrites.`;
+    return `Audited ${st.days}d of my local Claude Code JSONL logs (${st.sessionsCount} sessions · ${st.turnsCount.toLocaleString()} turns, zero data uploaded).\n\nMain cache hit: ${mainPct}% vs Subagents: ${subStrEn} (excl. Turn-1 cold start).\nExcluding unavoidable Turn-1 cold starts ($${st.coldStartExtraUsd.toFixed(2)}) and incremental writes ($${st.incrementalExtraUsd.toFixed(2)}), ${st.cacheBustEvents} mid-session cache busts (${st.bustByReason.ttlExpiry.events} TTL expirations, ${st.bustByReason.prefixMutation.events} prefix drifts) added $${st.avoidableBustExtraUsd.toFixed(2)} in avoidable rewrites.`;
   }
 
   const agent = getTargetAgent(report.targetAgent);

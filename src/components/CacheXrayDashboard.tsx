@@ -120,9 +120,16 @@ export function CacheXrayDashboard({
           <div className="mt-2 space-y-2">
             <div>
               <div className="flex items-center justify-between font-mono text-xs font-bold tabular-nums">
-                <span className="text-[var(--ink)]">Main</span>
                 <span className="text-[var(--ink)]">
-                  {telemetry.mainCacheHitRatePct ?? "N/A"}%
+                  Main{" "}
+                  <span className="text-[10px] font-normal text-[var(--ink-muted)]">
+                    (n={(telemetry.mainWarmTurns ?? telemetry.mainTurns).toLocaleString()})
+                  </span>
+                </span>
+                <span className="text-[var(--ink)]">
+                  {telemetry.mainCacheHitRatePct !== null
+                    ? `${telemetry.mainCacheHitRatePct}%`
+                    : "--"}
                 </span>
               </div>
               <div className="mt-1 h-2 overflow-hidden bg-[var(--paper-recessed)]">
@@ -134,7 +141,16 @@ export function CacheXrayDashboard({
             </div>
             <div>
               <div className="flex items-center justify-between font-mono text-xs font-bold tabular-nums">
-                <span className="text-[var(--ink)]">Subagent</span>
+                <span className="text-[var(--ink)]">
+                  Subagent{" "}
+                  <span className="text-[10px] font-normal text-[var(--ink-muted)]">
+                    (n={(telemetry.subagentWarmTurns ?? telemetry.subagentTurns).toLocaleString()}
+                    {telemetry.subagentChainsCount ?? telemetry.subagentGapStats?.chainsCount
+                      ? `/${telemetry.subagentChainsCount ?? telemetry.subagentGapStats?.chainsCount}ch`
+                      : ""}
+                    )
+                  </span>
+                </span>
                 <span
                   className={
                     telemetry.subagentCacheHitRatePct !== null &&
@@ -145,7 +161,7 @@ export function CacheXrayDashboard({
                 >
                   {telemetry.subagentCacheHitRatePct !== null
                     ? `${telemetry.subagentCacheHitRatePct}%`
-                    : "N/A"}
+                    : "--"}
                 </span>
               </div>
               <div className="mt-1 h-2 overflow-hidden bg-[var(--paper-recessed)]">
@@ -160,6 +176,35 @@ export function CacheXrayDashboard({
                 />
               </div>
             </div>
+            <p className="font-mono text-[10px] text-[var(--ink-muted)] tabular-nums">
+              {lang === "ko"
+                ? `첫 턴 제외 기준${
+                    telemetry.subagentCacheHitRateInclColdPct != null
+                      ? ` · 서브 포함 ${telemetry.subagentCacheHitRateInclColdPct}%`
+                      : ""
+                  }${
+                    telemetry.subagentColdStartWriteTokens
+                      ? ` · 콜드 ${formatCompactTokens(telemetry.subagentColdStartWriteTokens)}`
+                      : ""
+                  }${
+                    telemetry.singleTurnSubagentChains
+                      ? ` · 1턴 체인 ${telemetry.singleTurnSubagentChains} 제외`
+                      : ""
+                  }`
+                : `Excl. Turn 1${
+                    telemetry.subagentCacheHitRateInclColdPct != null
+                      ? ` · Sub incl. ${telemetry.subagentCacheHitRateInclColdPct}%`
+                      : ""
+                  }${
+                    telemetry.subagentColdStartWriteTokens
+                      ? ` · cold ${formatCompactTokens(telemetry.subagentColdStartWriteTokens)}`
+                      : ""
+                  }${
+                    telemetry.singleTurnSubagentChains
+                      ? ` · ${telemetry.singleTurnSubagentChains} 1-turn excl.`
+                      : ""
+                  }`}
+            </p>
           </div>
         </div>
 

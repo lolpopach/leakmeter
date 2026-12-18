@@ -268,13 +268,28 @@ export function buildFixReport(options = {}) {
     });
   }
 
-  // 4. subagent_low_hit — evidence-based >5m gap ratio & official 2.0x vs 1.25x trade-off
+  // 4. subagent_low_hit — evaluated on Turn-1-excluded hit rates + sample size & >5m gap ratio
   const subTurns = telemetry?.subagentTurns ?? 0;
+  const subWarmTurns =
+    typeof telemetry?.subagentWarmTurns === "number"
+      ? telemetry.subagentWarmTurns
+      : telemetry?.subagentCacheHitRatePct !== null
+        ? subTurns
+        : 0;
+  const subChains =
+    telemetry?.subagentChainsCount ?? telemetry?.subagentGapStats?.chainsCount ?? 0;
+  const singleTurnSubChains = telemetry?.singleTurnSubagentChains ?? 0;
   const subHit = telemetry?.subagentCacheHitRatePct ?? null;
+  const subHitInclCold = telemetry?.subagentCacheHitRateInclColdPct ?? null;
+  const subColdTokens = telemetry?.subagentColdStartWriteTokens ?? 0;
   const mainHit = telemetry?.mainCacheHitRatePct ?? null;
-  const mainTurns = telemetry?.mainTurns ?? 0;
+  const mainWarmTurns =
+    typeof telemetry?.mainWarmTurns === "number"
+      ? telemetry.mainWarmTurns
+      : telemetry?.mainTurns ?? 0;
+  const isSmallSubSample = subWarmTurns < 5;
   if (
-    subTurns > 0 &&
+    subWarmTurns > 0 &&
     subHit !== null &&
     (subHit < 50 || (mainHit !== null && mainHit - subHit >= 25))
   ) {
@@ -298,12 +313,39 @@ export function buildFixReport(options = {}) {
         (gapPairs > 0 && over5mPairs === 0) ||
         (gapPairs > 0 && (over5mSharePct ?? 0) < 50));
 
+    const chainPartEn = subChains > 0 ? `/${subChains} chains` : "";
+    const chainPartKo = subChains > 0 ? `/${subChains}체인` : "";
+    const smallSampleTagEn = isSmallSubSample ? ", small sample" : "";
+    const smallSampleTagKo = isSmallSubSample ? "·소표본" : "";
+    const inclPartEn =
+      subHitInclCold !== null ? ` (incl. Turn 1: ${subHitInclCold}%` : "";
+    const inclPartKo =
+      subHitInclCold !== null ? ` (첫 턴 포함 ${subHitInclCold}%` : "";
+    const coldPartEn =
+      subColdTokens > 0
+        ? `${inclPartEn ? ", " : " ("}cold ${subColdTokens.toLocaleString()}t`
+        : "";
+    const coldPartKo =
+      subColdTokens > 0
+        ? `${inclPartKo ? " · " : " ("}콜드 ${subColdTokens.toLocaleString()}t`
+        : "";
+    const singlePartEn =
+      singleTurnSubChains > 0
+        ? `${inclPartEn || coldPartEn ? ", " : " ("}${singleTurnSubChains} 1-turn chain(s) excl.`
+        : "";
+    const singlePartKo =
+      singleTurnSubChains > 0
+        ? `${inclPartKo || coldPartKo ? " · " : " ("}1턴 체인 ${singleTurnSubChains}개 제외`
+        : "";
+    const extraCloseEn = inclPartEn || coldPartEn || singlePartEn ? ")" : "";
+    const extraCloseKo = inclPartKo || coldPartKo || singlePartKo ? ")" : "";
+
     const evidenceParts = [
       lang === "en"
-        ? `Subagent hit rate ${subHit}% (${subTurns} turns)` +
-          (mainHit !== null ? ` vs Main ${mainHit}% (${mainTurns} turns)` : "")
-        : `서브에이전트 적중률 ${subHit}% (${subTurns}턴)` +
-          (mainHit !== null ? ` vs 메인 ${mainHit}% (${mainTurns}턴)` : ""),
+        ? `Subagent hit rate ${subHit}% excl. Turn 1 (n=${subWarmTurns}${chainPartEn}${smallSampleTagEn})${inclPartEn}${coldPartEn}${singlePartEn}${extraCloseEn}` +
+          (mainHit !== null ? ` vs Main ${mainHit}% excl. Turn 1 (n=${mainWarmTurns})` : "")
+        : `서브에이전트 적중률 ${subHit}% (첫 턴 제외, n=${subWarmTurns}턴${chainPartKo}${smallSampleTagKo})${inclPartKo}${coldPartKo}${singlePartKo}${extraCloseKo}` +
+          (mainHit !== null ? ` vs 메인 ${mainHit}% (첫 턴 제외, n=${mainWarmTurns}턴)` : ""),
     ];
 
     if (totalNonModelBusts > 0) {
@@ -332,11 +374,11 @@ export function buildFixReport(options = {}) {
 
       prescriptions.push({
         cause: "subagent_low_hit",
-        severity: "warning",
+        severity: isSmallSubSample ? "info" : "warning",
         title:
           lang === "en"
-            ? `Subagent cache expiring past 5m TTL (${over5mSharePct ?? 0}% of gaps/busts)`
-            : `서브에이전트 5분 TTL 만료 비중 높음 (${over5mSharePct ?? 0}%)`,
+            ? `Subagent cache expiring past 5m TTL (${over5mSharePct ?? 0}% of gaps/busts, excl. Turn 1)`
+            : `서브에이전트 5분 TTL 만료 비중 높음 (${over5mSharePct ?? 0}%, 첫 턴 제외 기준)`,
         evidence: evidenceParts.join(" · "),
         action:
           lang === "en"
@@ -351,8 +393,8 @@ export function buildFixReport(options = {}) {
         severity: "info",
         title:
           lang === "en"
-            ? "Low subagent hit rate with short gaps (possible prefix change)"
-            : "짧은 간격인데 서브에이전트 적중률 낮음 (프리픽스 변경 가능성)",
+            ? "Low subagent hit rate with short gaps (excl. Turn 1, possible prefix change)"
+            : "짧은 간격인데 서브에이전트 적중률 낮음 (첫 턴 제외, 프리픽스 변경 가능성)",
         evidence: evidenceParts.join(" · "),
         action:
           lang === "en"
@@ -367,8 +409,8 @@ export function buildFixReport(options = {}) {
         severity: "info",
         title:
           lang === "en"
-            ? "Observed low subagent cache hit rate (facts only)"
-            : "서브에이전트 캐시 적중률 낮음 (관찰 사실)",
+            ? "Observed low subagent cache hit rate (excl. Turn 1, facts only)"
+            : "서브에이전트 캐시 적중률 낮음 (첫 턴 제외, 관찰 사실)",
         evidence: evidenceParts.join(" · "),
         action:
           lang === "en"

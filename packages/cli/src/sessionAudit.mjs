@@ -67,7 +67,8 @@ function buildPrescriptions({
   bustByReason,
   mainCacheHitRatePct,
   subagentCacheHitRatePct,
-  subagentTurns,
+  subagentWarmTurns,
+  subagentChainsCount,
   subagentMissExtraUsd,
 }) {
   const out = [];
@@ -98,20 +99,22 @@ function buildPrescriptions({
     });
   }
   if (
-    subagentTurns > 0 &&
+    subagentWarmTurns > 0 &&
     subagentCacheHitRatePct !== null &&
     mainCacheHitRatePct !== null &&
     mainCacheHitRatePct - subagentCacheHitRatePct >= 25
   ) {
+    const chainNoteEn = subagentChainsCount > 0 ? `/${subagentChainsCount} chains` : "";
+    const chainNoteKo = subagentChainsCount > 0 ? `/${subagentChainsCount}체인` : "";
     out.push({
       id: "subagent-ttl-gap",
-      severity: "warning",
-      titleEn: `Scope down MCP & CLAUDE.md before launching subagents (${mainCacheHitRatePct}% main vs ${subagentCacheHitRatePct}% subagent hit)`,
-      titleKo: `서브에이전트 호출 전 시작 컨텍스트 최소화 (메인 ${mainCacheHitRatePct}% vs 서브 ${subagentCacheHitRatePct}%)`,
+      severity: subagentWarmTurns >= 5 ? "warning" : "info",
+      titleEn: `Scope down MCP & CLAUDE.md before launching subagents (${mainCacheHitRatePct}% main vs ${subagentCacheHitRatePct}% sub, excl. Turn 1, n=${subagentWarmTurns}${chainNoteEn})`,
+      titleKo: `서브에이전트 호출 전 시작 컨텍스트 최소화 (메인 ${mainCacheHitRatePct}% vs 서브 ${subagentCacheHitRatePct}%, 첫 턴 제외 n=${subagentWarmTurns}${chainNoteKo})`,
       detailEn:
-        "Short-lived subagents suffer cold/5m cache writes on your full CLAUDE.md + MCP schemas. Trimming startup context directly cuts every subagent fork write.",
+        "Calculated excluding each chain's Turn-1 cold start (1-turn chains excluded from denominator). Check prefix stability or startup context size before changing TTL.",
       detailKo:
-        "짧게 생성되는 서브에이전트는 매번 CLAUDE.md와 MCP 스키마를 5분 TTL로 새로 쓰게 됩니다. 시작 컨텍스트를 줄이면 모든 서브에이전트 초기 비용이 함께 감소합니다.",
+        "체인별 첫 턴(콜드스타트)을 제외한 기준입니다(첫 턴만 있는 체인은 분모 제외). TTL 변경 전 프리픽스 안정성과 시작 컨텍스트 크기를 먼저 점검하세요.",
       impactUsd: roundUsd(subagentMissExtraUsd),
     });
   }
@@ -275,8 +278,19 @@ export function auditClaudeSessions(options = {}) {
 
   let mainCacheRead = 0;
   let mainPromptTotal = 0;
+  let mainWarmTurns = 0;
+  let mainWarmCacheRead = 0;
+  let mainWarmPromptTotal = 0;
+  let mainColdStartWriteTokens = 0;
+  let mainChainsCount = 0;
+  let singleTurnMainChains = 0;
+
   let subCacheRead = 0;
   let subPromptTotal = 0;
+  let subagentWarmTurns = 0;
+  let subWarmCacheRead = 0;
+  let subWarmPromptTotal = 0;
+  let subagentColdStartWriteTokens = 0;
   let subagentMissExtraUsd = 0;
   let subagentGapPairs = 0;
   let subagentOver5mPairs = 0;
@@ -286,6 +300,7 @@ export function auditClaudeSessions(options = {}) {
   let subagentOver5mRecacheTokens = 0;
   let subagent5mWriteTokens = 0;
   let subagentChainsCount = 0;
+  let singleTurnSubagentChains = 0;
 
   let coldStartWriteTokens = 0;
   let coldStartExtraUsd = 0;
@@ -309,7 +324,13 @@ export function auditClaudeSessions(options = {}) {
   for (const turns of chainGroups.values()) {
     turns.sort((a, b) => a.ts - b.ts);
     const isSidechain = turns[0].isSidechain;
-    if (isSidechain) subagentChainsCount++;
+    if (isSidechain) {
+      subagentChainsCount++;
+      if (turns.length === 1) singleTurnSubagentChains++;
+    } else {
+      mainChainsCount++;
+      if (turns.length === 1) singleTurnMainChains++;
+    }
     let sCacheRead = 0;
     let sPromptTotal = 0;
     let sBustEvents = 0;
@@ -375,11 +396,24 @@ export function auditClaudeSessions(options = {}) {
       if (i === 0) {
         coldStartWriteTokens += t.cacheCreationTokens;
         coldStartExtraUsd += surcharge;
-        if (isSidechain && t.cacheCreationTokens >= BUST_PREFIX_MIN_TOKENS) {
-          subagentMissExtraUsd += surcharge;
-          reasonCounts.subagent_cold++;
+        if (isSidechain) {
+          subagentColdStartWriteTokens += t.cacheCreationTokens;
+          if (t.cacheCreationTokens >= BUST_PREFIX_MIN_TOKENS) {
+            reasonCounts.subagent_cold++;
+          }
+        } else {
+          mainColdStartWriteTokens += t.cacheCreationTokens;
         }
       } else {
+        if (isSidechain) {
+          subagentWarmTurns++;
+          subWarmCacheRead += t.cacheReadTokens;
+          subWarmPromptTotal += promptSum;
+        } else {
+          mainWarmTurns++;
+          mainWarmCacheRead += t.cacheReadTokens;
+          mainWarmPromptTotal += promptSum;
+        }
         const prev = turns[i - 1];
         const gapSecAll =
           prev.ts > 0 && t.ts > prev.ts ? (t.ts - prev.ts) / 1000 : null;
@@ -439,7 +473,7 @@ export function auditClaudeSessions(options = {}) {
       dailyMap.set(t.dayKey, dEntry);
     }
 
-    if (sBustUsd > 0 || (isSidechain && sPromptTotal > 0)) {
+    if (sBustUsd > 0) {
       sessionSummaries.push({
         isSidechain,
         turns: turns.length,
@@ -447,23 +481,7 @@ export function auditClaudeSessions(options = {}) {
         promptTotal: sPromptTotal,
         bustEvents: sBustEvents,
         bustWriteTokens: sBustTokens,
-        avoidableBustExtraUsd:
-          sBustUsd > 0
-            ? sBustUsd
-            : isSidechain
-              ? turns.reduce(
-                  (s, x) =>
-                    s +
-                    computeCacheWriteSurchargeUsd(
-                      x,
-                      resolveModelRate(
-                        x.model,
-                        x.inputTokens + x.cacheReadTokens + x.cacheCreationTokens,
-                      ),
-                    ),
-                  0,
-                )
-              : 0,
+        avoidableBustExtraUsd: sBustUsd,
         reasonCounts,
       });
     }
@@ -474,11 +492,21 @@ export function auditClaudeSessions(options = {}) {
     totalPromptTokens > 0
       ? Number(((cacheReadTokens / totalPromptTokens) * 100).toFixed(1))
       : 0;
+  // Primary hit rates exclude Turn-1 cold start of every session/chain for fair comparison.
   const mainCacheHitRatePct =
+    mainWarmPromptTotal > 0
+      ? Number(((mainWarmCacheRead / mainWarmPromptTotal) * 100).toFixed(1))
+      : null;
+  const subagentCacheHitRatePct =
+    subWarmPromptTotal > 0
+      ? Number(((subWarmCacheRead / subWarmPromptTotal) * 100).toFixed(1))
+      : null;
+  // Secondary hit rates include Turn-1 cold starts as supporting context.
+  const mainCacheHitRateInclColdPct =
     mainPromptTotal > 0
       ? Number(((mainCacheRead / mainPromptTotal) * 100).toFixed(1))
       : null;
-  const subagentCacheHitRatePct =
+  const subagentCacheHitRateInclColdPct =
     subPromptTotal > 0
       ? Number(((subCacheRead / subPromptTotal) * 100).toFixed(1))
       : null;
@@ -538,9 +566,7 @@ export function auditClaudeSessions(options = {}) {
       dominantReason: pickDominantReason(s.reasonCounts, s.isSidechain),
     }));
 
-  const avoidableTotalUsd = roundUsd(
-    cacheBustEvents > 0 ? avoidableBustExtraUsd : subagentMissExtraUsd,
-  );
+  const avoidableTotalUsd = roundUsd(avoidableBustExtraUsd);
 
   const subagentTotalBusts = subagentOver5mBusts + subagentShortBusts;
   const subagentOver5mSharePct =
@@ -572,6 +598,12 @@ export function auditClaudeSessions(options = {}) {
     turnsCount: turnMap.size,
     mainTurns,
     subagentTurns,
+    mainWarmTurns,
+    subagentWarmTurns,
+    mainChainsCount,
+    subagentChainsCount,
+    singleTurnMainChains,
+    singleTurnSubagentChains,
     inputTokens,
     outputTokens,
     cacheReadTokens,
@@ -581,6 +613,10 @@ export function auditClaudeSessions(options = {}) {
     cacheHitRatePct,
     subagentCacheHitRatePct,
     mainCacheHitRatePct,
+    subagentCacheHitRateInclColdPct,
+    mainCacheHitRateInclColdPct,
+    mainColdStartWriteTokens,
+    subagentColdStartWriteTokens,
     estimatedActualCostUsd: roundUsd(estimatedActualCostUsd),
     estimatedCacheMissExtraUsd: avoidableTotalUsd,
     coldStartWriteTokens,
@@ -612,7 +648,8 @@ export function auditClaudeSessions(options = {}) {
       bustByReason,
       mainCacheHitRatePct,
       subagentCacheHitRatePct,
-      subagentTurns,
+      subagentWarmTurns,
+      subagentChainsCount,
       subagentMissExtraUsd,
     }),
     subagentGapStats,

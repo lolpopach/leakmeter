@@ -17,8 +17,10 @@ describe("Viral share captions (zero-hype dev tone & zero secret leakage)", () =
     const en = generateSocialCaption(report, sim, "en");
 
     expect(ko).toContain("데모 샘플");
-    expect(ko).toContain("96.4%");
-    expect(ko).toContain("21.8%");
+    expect(ko).toContain("94.2%");
+    expect(ko).toContain("38.4%");
+    expect(ko).toContain("n=42/12체인");
+    expect(ko).toContain("첫 턴 제외");
     expect(ko).toContain("관찰값, 인과 아님");
     expect(ko).toContain("처방 1줄:");
     expect(ko).not.toContain("$42.80");
@@ -26,6 +28,7 @@ describe("Viral share captions (zero-hype dev tone & zero secret leakage)", () =
 
     expect(en).toContain("Demo sample");
     expect(en).toContain("observed, not causal");
+    expect(en).toContain("excl. Turn-1 cold start");
     expect(en).not.toContain("$42.80");
     expect(en).not.toContain("ghp_");
   });
@@ -41,13 +44,14 @@ describe("Viral share captions (zero-hype dev tone & zero secret leakage)", () =
     const en = generateSocialCaption(report, sim, "en", "cache");
     const ko = generateSocialCaption(report, sim, "ko", "cache");
 
-    expect(en).toContain("96.4%");
-    expect(en).toContain("21.8%");
+    expect(en).toContain("94.2%");
+    expect(en).toContain("38.4%");
     expect(en).toContain("$42.80");
     expect(en).toContain("Turn-1 cold starts");
     expect(en).not.toContain("ghp_");
 
-    expect(ko).toContain("96.4%");
+    expect(ko).toContain("94.2%");
+    expect(ko).toContain("38.4%");
     expect(ko).toContain("$42.80");
     expect(ko).not.toContain("ghp_");
   });

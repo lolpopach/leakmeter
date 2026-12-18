@@ -135,7 +135,9 @@ describe("leakmeter statusline engine, TTL, incremental offset cache & --install
       });
       expect(m1.usedCache).toBe(false);
       expect(m1.mainTurns).toBe(1);
-      expect(m1.mainHitPct).toBe(0);
+      expect(m1.mainWarmTurns).toBe(0);
+      expect(m1.mainHitPct).toBeNull();
+      expect(m1.mainHitInclColdPct).toBe(0);
       expect(m1.sessionLeakUsd).toBe(0); // Turn-1 cold start excluded from main leak!
       expect(m1.ttl.label).toBe("4:30");
 
@@ -221,7 +223,9 @@ describe("leakmeter statusline engine, TTL, incremental offset cache & --install
       expect(m2.usedCache).toBe(true);
       expect(m2.mainTurns).toBe(3); // m-1 deduped!
       expect(m2.subTurns).toBe(1);
-      expect(m2.subHitPct).toBe(17);
+      expect(m2.subWarmTurns).toBe(0);
+      expect(m2.subHitPct).toBeNull(); // 1-turn chain excluded from primary hit rate
+      expect(m2.subHitInclColdPct).toBe(17);
       expect(m2.ttl.label).toBe("3:12");
       expect(m2.sessionLeakUsd).toBeGreaterThan(0.2);
 
@@ -237,7 +241,8 @@ describe("leakmeter statusline engine, TTL, incremental offset cache & --install
 
       const lineKo = formatStatusline(m2, { lang: "ko", color: false });
       expect(lineKo).toContain("캐시");
-      expect(lineKo).toContain("서브 17% ⚠");
+      expect(lineKo).toContain("서브 -- (n=0)");
+      expect(lineKo).not.toContain("⚠");
       expect(lineKo).toContain("TTL 3:12");
       expect(lineKo).toContain("세션 누수 $");
       expect(lineKo).not.toContain(secretPrompt);
@@ -455,15 +460,30 @@ describe("leakmeter statusline engine, TTL, incremental offset cache & --install
           },
         })}\n`,
       );
-      // Subagent transcript has 18% hit (must still come from transcript)
-      fs.writeFileSync(
-        subPath,
-        `${JSON.stringify({
+      // Subagent transcript: 1 cold turn + 5 warm turns (n=5) -> 18% hit after Turn 1
+      const subLines = [
+        {
           sessionId: "sess-sub",
           isSidechain: true,
-          timestamp: new Date(baseMs - 30_000).toISOString(),
+          timestamp: new Date(baseMs - 60_000).toISOString(),
           message: {
-            id: "sub-1",
+            id: "sub-0",
+            model: "claude-haiku-5-5",
+            usage: {
+              input_tokens: 0,
+              output_tokens: 50,
+              cache_read_input_tokens: 0,
+              cache_creation_input_tokens: 10_000,
+              cache_creation: { ephemeral_5m_input_tokens: 10_000, ephemeral_1h_input_tokens: 0 },
+            },
+          },
+        },
+        ...Array.from({ length: 5 }, (_, i) => ({
+          sessionId: "sess-sub",
+          isSidechain: true,
+          timestamp: new Date(baseMs - (50 - i * 5) * 1000).toISOString(),
+          message: {
+            id: `sub-${i + 1}`,
             model: "claude-haiku-5-5",
             usage: {
               input_tokens: 0,
@@ -473,8 +493,9 @@ describe("leakmeter statusline engine, TTL, incremental offset cache & --install
               cache_creation: { ephemeral_5m_input_tokens: 8_200, ephemeral_1h_input_tokens: 0 },
             },
           },
-        })}\n`,
-      );
+        })),
+      ];
+      fs.writeFileSync(subPath, `${subLines.map((l) => JSON.stringify(l)).join("\n")}\n`);
 
       const stdinData = parseStatuslineInput(
         JSON.stringify({
@@ -528,7 +549,10 @@ describe("leakmeter statusline engine, TTL, incremental offset cache & --install
       expect(metrics.mode).toBe("subscriber");
       expect(metrics.mainHitSource).toBe("stdin_prompt_cache");
       expect(metrics.mainHitPct).toBe(91);
+      expect(metrics.subTurns).toBe(6);
+      expect(metrics.subWarmTurns).toBe(5);
       expect(metrics.subHitPct).toBe(18);
+      expect(metrics.subHitInclColdPct).toBe(15);
       expect(metrics.ttl.source).toBe("stdin_prompt_cache");
       expect(metrics.ttl.label).toBe("47:12");
       expect(metrics.misses).toBe(2);
@@ -537,7 +561,7 @@ describe("leakmeter statusline engine, TTL, incremental offset cache & --install
       const koLine = formatStatusline(metrics, { lang: "ko", color: false, nowMs: baseMs });
       expect(koLine).toContain("5h 42% ↺2:10");
       expect(koLine).toContain("캐시 91%");
-      expect(koLine).toContain("서브 18% ⚠");
+      expect(koLine).toContain("서브 18% (n=5)");
       expect(koLine).toContain("미스 2 도구변경");
       expect(koLine).toContain("TTL 47:12");
       expect(koLine).not.toContain("$");
@@ -574,6 +598,81 @@ describe("leakmeter statusline engine, TTL, incremental offset cache & --install
       // Very narrow terminal still clamps cleanly
       const narrow = formatStatusline(metrics, { lang: "ko", color: true, columns: 40, nowMs: baseMs });
       expect(visCols(narrow)).toBeLessThanOrEqual(40);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("excludes Turn-1 write from statusline leak and hides sub % when warm sample n < 5", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lm-sl-2turn-"));
+    const cacheDir = path.join(tmpDir, "cache");
+    const sessDir = path.join(tmpDir, "sess-2t", "subagents");
+    fs.mkdirSync(sessDir, { recursive: true });
+    const mainPath = path.join(tmpDir, "sess-2t.jsonl");
+    const subPath = path.join(sessDir, "agent-1.jsonl");
+    const t0 = Date.UTC(2026, 11, 19, 0, 0, 0);
+
+    try {
+      fs.writeFileSync(mainPath, "");
+      const subClean = [
+        JSON.stringify({
+          sessionId: "sess-2t",
+          isSidechain: true,
+          timestamp: new Date(t0).toISOString(),
+          message: {
+            id: "c1",
+            model: "claude-sonnet-5-5",
+            usage: { input_tokens: 0, output_tokens: 50, cache_read_input_tokens: 0, cache_creation_input_tokens: 20_000 },
+          },
+        }),
+        JSON.stringify({
+          sessionId: "sess-2t",
+          isSidechain: true,
+          timestamp: new Date(t0 + 20_000).toISOString(),
+          message: {
+            id: "c2",
+            model: "claude-sonnet-5-5",
+            usage: { input_tokens: 0, output_tokens: 50, cache_read_input_tokens: 20_000, cache_creation_input_tokens: 0 },
+          },
+        }),
+      ];
+      fs.writeFileSync(subPath, `${subClean.join("\n")}\n`);
+
+      const cleanM = analyzeTranscriptForStatusline({
+        transcriptPath: mainPath,
+        sessionId: "sess-2t",
+        nowMs: t0 + 30_000,
+        cacheDir,
+      });
+      expect(cleanM.subTurns).toBe(2);
+      expect(cleanM.subWarmTurns).toBe(1);
+      expect(cleanM.subHitPct).toBe(100);
+      expect(cleanM.subHitInclColdPct).toBe(50);
+      expect(cleanM.sessionLeakUsd).toBe(0);
+      expect(formatStatusline(cleanM, { lang: "ko", color: false })).toContain("서브 -- (n=1)");
+
+      // Now append a Turn-3 cache bust inside the same chain
+      fs.appendFileSync(
+        subPath,
+        `${JSON.stringify({
+          sessionId: "sess-2t",
+          isSidechain: true,
+          timestamp: new Date(t0 + 40_000).toISOString(),
+          message: {
+            id: "c3",
+            model: "claude-sonnet-5-5",
+            usage: { input_tokens: 0, output_tokens: 50, cache_read_input_tokens: 1_000, cache_creation_input_tokens: 19_000 },
+          },
+        })}\n`,
+      );
+      const bustM = analyzeTranscriptForStatusline({
+        transcriptPath: mainPath,
+        sessionId: "sess-2t",
+        nowMs: t0 + 50_000,
+        cacheDir,
+      });
+      expect(bustM.subWarmTurns).toBe(2);
+      expect(bustM.sessionLeakUsd).toBeGreaterThan(0);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
