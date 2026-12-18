@@ -1,11 +1,13 @@
 import type { SessionCacheTelemetry } from "../../../src/lib/engine/types";
 import type { FixReport } from "./fix.mjs";
 import type { LimitObservationEntry, LimitObservationSummary } from "./limitLog.mjs";
+import type { MultiAgentSessionAudit } from "./sessionAudit.mjs";
 
 export interface WatchSnapshot {
   days: number;
   updatedAtMs: number;
-  telemetry: SessionCacheTelemetry;
+  telemetry: SessionCacheTelemetry | null;
+  sessionAudit?: MultiAgentSessionAudit;
   scan: {
     grade: string;
     healthScore: number;
@@ -39,6 +41,8 @@ export function collectWatchSnapshot(options?: {
   homeDir?: string;
   cacheDir?: string;
   claudeProjectsDir?: string;
+  codexSessionsDir?: string;
+  opencodeDir?: string;
   projectOnly?: boolean;
   agent?: string;
   nowMs?: number;
@@ -53,6 +57,8 @@ export function runWatchDashboard(options?: {
   homeDir?: string;
   cacheDir?: string;
   claudeProjectsDir?: string;
+  codexSessionsDir?: string;
+  opencodeDir?: string;
   projectOnly?: boolean;
   agent?: string;
   color?: boolean;

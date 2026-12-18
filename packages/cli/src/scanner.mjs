@@ -2,7 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { matchMcpServer } from "./mcpCatalog.mjs";
-import { auditClaudeSessions } from "./sessionAudit.mjs";
+import {
+  auditClaudeSessions,
+  auditSessionsByAgent,
+  normalizeSessionAgent,
+} from "./sessionAudit.mjs";
 
 export const SYSTEM_BASELINE_TOKENS = 3500;
 export const MEMORY_MAX_LINES = 200;
@@ -1274,11 +1278,29 @@ export function scanProject(targetDir = ".", options = {}) {
   }
 
   let sessionTelemetry;
+  let sessionAuditByAgent;
   if (options.sessionsDays && options.sessionsDays > 0) {
-    sessionTelemetry = auditClaudeSessions({
+    const requestedSessionAgent = normalizeSessionAgent(
+      options.sessionAgent ?? "all",
+    );
+    sessionAuditByAgent = auditSessionsByAgent({
+      agent: requestedSessionAgent,
       days: options.sessionsDays,
+      homeDir,
       claudeProjectsDir: options.claudeProjectsDir,
+      codexSessionsDir: options.codexSessionsDir,
+      opencodeDir: options.opencodeDir,
     });
+    sessionTelemetry =
+      sessionAuditByAgent.byAgent.claude ??
+      (requestedSessionAgent !== "all"
+        ? sessionAuditByAgent.byAgent[requestedSessionAgent]
+        : null) ??
+      auditClaudeSessions({
+        days: options.sessionsDays,
+        homeDir,
+        claudeProjectsDir: options.claudeProjectsDir,
+      });
   }
 
   const createdAt = new Date().toISOString();
@@ -1368,6 +1390,7 @@ export function scanProject(targetDir = ".", options = {}) {
     topCulprits,
     mcpProfiles,
     sessionTelemetry,
+    ...(sessionAuditByAgent ? { sessionAuditByAgent } : {}),
     hash,
     webUrl,
   };

@@ -544,6 +544,22 @@ export function StatuslineLanding({
                 ? "공식 캐시 지표와 /usage는 메인 대화만 표시합니다. Leakmeter는 체인별 첫 턴(콜드스타트)을 제외한 서브에이전트 캐시 적중률과 5분 초과 만료 비중을 따로 분리해 보여 주고, 메인 캐시·한도는 보조로 표시합니다."
                 : "Official cache metrics and /usage only report the main chat. Leakmeter separates subagent cache hit rates (excl. each chain's Turn-1 cold start) and >5m expiry ratios, alongside main cache and limits."}
             </p>
+            <div className="mt-3 flex flex-wrap items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+              <span className="rounded-[2px] border border-[var(--rule-strong)] px-1.5 py-0.5 text-[var(--ink)]">
+                Claude Code
+              </span>
+              <span className="rounded-[2px] border border-[var(--rule)] px-1.5 py-0.5">
+                Codex CLI
+              </span>
+              <span className="rounded-[2px] border border-[var(--rule)] px-1.5 py-0.5">
+                OpenCode
+              </span>
+              <span className="pl-1 normal-case tracking-normal">
+                {lang === "ko"
+                  ? "watch · fix · --sessions 통합 지원 (statusline은 Claude Code 전용)"
+                  : "watch · fix · --sessions supported (statusline: Claude Code only)"}
+              </span>
+            </div>
           </div>
         </div>
 

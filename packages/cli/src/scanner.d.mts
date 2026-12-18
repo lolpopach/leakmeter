@@ -26,7 +26,10 @@ export function scanProject(
     sessionsDays?: number;
     includeSystemBaseline?: boolean;
     baseUrl?: string;
+    sessionAgent?: string;
     claudeProjectsDir?: string;
+    codexSessionsDir?: string;
+    opencodeDir?: string;
     homeDir?: string;
   },
 ): Record<string, unknown>;

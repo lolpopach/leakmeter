@@ -22,10 +22,11 @@ Statusline, Watch & Fix Commands:
 
 Scan Options:
   --project-only         Scan only the target project (skip ~/.claude & desktop MCPs)
-  --agent <id>           Target agent: claude-code-tool-search (default), claude-code-legacy,
-                         cursor, codex, claude-desktop
-  --sessions [days]      Audit ~/.claude/projects JSONL 3-bucket cache anatomy & busts
+  --agent <id>           Config profile (claude-code-tool-search, cursor, codex, ...)
+                         or session filter (claude, codex, opencode, all — default: all for watch/fix/--sessions)
+  --sessions [days]      Audit local session logs (Claude/Codex/OpenCode) cache anatomy & busts
                          (default when flag used: 7d; zero prompt text read or printed)
+  --opencode-dir <dir>   Override OpenCode data directory (also scans Orca managed path if present)
   --apply                Safely apply slim CLAUDE.md, docs/INDEX.md & MCP profiles after backup
   --undo                 Restore the latest .leakmeter-backup (or legacy .contextdiet-backup) snapshot byte-for-byte
   --no-baseline          Exclude ~3,500 est. agent system prompt baseline
@@ -195,9 +196,11 @@ async function runWatchSubcommand(argv) {
     intervalMs: 3000,
     once: false,
     projectOnly: false,
-    agent: "claude-code-tool-search",
+    agent: "all",
     color: undefined,
     claudeProjectsDir: undefined,
+    codexSessionsDir: undefined,
+    opencodeDir: undefined,
     homeDir: undefined,
     cacheDir: undefined,
     help: false,
@@ -219,8 +222,13 @@ async function runWatchSubcommand(argv) {
       const n = Number.parseInt(a.split("=")[1], 10);
       if (Number.isFinite(n) && n >= 500) opts.intervalMs = n;
     } else if (a === "--agent" && argv[i + 1]) opts.agent = argv[++i];
+    else if (a.startsWith("--agent=")) opts.agent = a.split("=")[1];
     else if (a === "--claude-projects-dir" && argv[i + 1]) {
       opts.claudeProjectsDir = argv[++i];
+    } else if (a === "--codex-sessions-dir" && argv[i + 1]) {
+      opts.codexSessionsDir = argv[++i];
+    } else if (a === "--opencode-dir" && argv[i + 1]) {
+      opts.opencodeDir = argv[++i];
     } else if (a === "--home-dir" && argv[i + 1]) {
       opts.homeDir = argv[++i];
     } else if (a === "--cache-dir" && argv[i + 1]) {
@@ -236,7 +244,8 @@ Options:
   --interval <ms>         Polling fallback interval in ms (default: 3000)
   --once                  Print one dashboard frame and exit
   --project-only          Scan only target project configs
-  --agent <id>            Target agent profile
+  --agent <id>            claude | codex | opencode | all (default: all)
+  --opencode-dir <dir>    Override OpenCode data directory
   --no-color              Disable ANSI colors
   -h, --help              Show help
 `);
@@ -253,7 +262,12 @@ function parseScanArgs(argv) {
     targetDir: ".",
     projectOnly: false,
     agent: "claude-code-tool-search",
+    sessionAgent: "all",
     sessionsDays: 0,
+    claudeProjectsDir: undefined,
+    codexSessionsDir: undefined,
+    opencodeDir: undefined,
+    homeDir: undefined,
     apply: false,
     includeLowImpact: false,
     undo: false,
@@ -277,8 +291,31 @@ function parseScanArgs(argv) {
     else if (a === "--no-baseline") opts.includeSystemBaseline = false;
     else if (a === "--json") opts.json = true;
     else if (a === "--url") opts.urlOnly = true;
-    else if (a === "--agent" && argv[i + 1]) opts.agent = argv[++i];
-    else if (a === "--sessions") {
+    else if (a === "--agent" && argv[i + 1]) {
+      const val = argv[++i];
+      if (["claude", "codex", "opencode", "all"].includes(val.toLowerCase())) {
+        opts.sessionAgent = val.toLowerCase();
+        if (val.toLowerCase() === "codex") opts.agent = "codex";
+      } else {
+        opts.agent = val;
+      }
+    } else if (a.startsWith("--agent=")) {
+      const val = a.split("=")[1];
+      if (["claude", "codex", "opencode", "all"].includes(val.toLowerCase())) {
+        opts.sessionAgent = val.toLowerCase();
+        if (val.toLowerCase() === "codex") opts.agent = "codex";
+      } else {
+        opts.agent = val;
+      }
+    } else if (a === "--claude-projects-dir" && argv[i + 1]) {
+      opts.claudeProjectsDir = argv[++i];
+    } else if (a === "--codex-sessions-dir" && argv[i + 1]) {
+      opts.codexSessionsDir = argv[++i];
+    } else if (a === "--opencode-dir" && argv[i + 1]) {
+      opts.opencodeDir = argv[++i];
+    } else if (a === "--home-dir" && argv[i + 1]) {
+      opts.homeDir = argv[++i];
+    } else if (a === "--sessions") {
       const next = argv[i + 1];
       if (next && /^\d+d?$/i.test(next)) {
         opts.sessionsDays = parseDaysArg(argv[++i]);
@@ -305,9 +342,12 @@ async function runFixSubcommand(argv) {
     undo: false,
     json: false,
     projectOnly: false,
+    agent: "all",
     color: undefined,
     cacheDir: undefined,
     claudeProjectsDir: undefined,
+    codexSessionsDir: undefined,
+    opencodeDir: undefined,
     homeDir: undefined,
     help: false,
   };
@@ -326,9 +366,15 @@ async function runFixSubcommand(argv) {
     else if (a.startsWith("--lang=")) opts.lang = a.split("=")[1];
     else if (a === "--days" && argv[i + 1]) opts.days = parseDaysArg(argv[++i]);
     else if (a.startsWith("--days=")) opts.days = parseDaysArg(a.split("=")[1]);
+    else if (a === "--agent" && argv[i + 1]) opts.agent = argv[++i];
+    else if (a.startsWith("--agent=")) opts.agent = a.split("=")[1];
     else if (a === "--cache-dir" && argv[i + 1]) opts.cacheDir = argv[++i];
     else if (a === "--claude-projects-dir" && argv[i + 1]) {
       opts.claudeProjectsDir = argv[++i];
+    } else if (a === "--codex-sessions-dir" && argv[i + 1]) {
+      opts.codexSessionsDir = argv[++i];
+    } else if (a === "--opencode-dir" && argv[i + 1]) {
+      opts.opencodeDir = argv[++i];
     } else if (a === "--home-dir" && argv[i + 1]) opts.homeDir = argv[++i];
     else if (!a.startsWith("-")) opts.targetDir = a;
   }
@@ -337,6 +383,8 @@ async function runFixSubcommand(argv) {
     console.log(`Usage: leakmeter fix [path] [options]
 
 Options:
+  --agent <id>      claude | codex | opencode | all (default: all)
+  --opencode-dir    Override OpenCode data directory
   --days <N>        Observation & JSONL window in days (default: 7)
   --apply                Safely move high-impact volatile CLAUDE.md header lines (creates .leakmeter-backup)
   --include-low-impact   Also move date-only (low-impact) header lines with --apply
@@ -370,8 +418,11 @@ Options:
     days: opts.days,
     lang: opts.lang === "en" ? "en" : "ko",
     projectOnly: opts.projectOnly,
+    agent: opts.agent,
     cacheDir: opts.cacheDir,
     claudeProjectsDir: opts.claudeProjectsDir,
+    codexSessionsDir: opts.codexSessionsDir,
+    opencodeDir: opts.opencodeDir,
     homeDir: opts.homeDir,
   });
 
@@ -459,7 +510,12 @@ if (opts.undo) {
 const result = scanProject(opts.targetDir, {
   projectOnly: opts.projectOnly,
   agent: opts.agent,
+  sessionAgent: opts.sessionAgent,
   sessionsDays: opts.sessionsDays,
+  claudeProjectsDir: opts.claudeProjectsDir,
+  codexSessionsDir: opts.codexSessionsDir,
+  opencodeDir: opts.opencodeDir,
+  homeDir: opts.homeDir,
   includeSystemBaseline: opts.includeSystemBaseline,
   baseUrl: opts.baseUrl,
 });
@@ -611,6 +667,32 @@ if (result.sessionTelemetry) {
   console.log(
     `  Est. Total Spend: $${st.estimatedActualCostUsd.toFixed(2)}`,
   );
+}
+
+if (result.sessionAuditByAgent) {
+  const names = { claude: "Claude Code", codex: "Codex CLI", opencode: "OpenCode" };
+  const active = result.sessionAuditByAgent.activeAgents ?? [];
+  if (active.length > 0) {
+    console.log(`\n${c.bold(c.cyan(`Multi-Agent Cache Summary (${result.sessionAuditByAgent.days}d, Turn-1 excluded):`))}`);
+    for (const id of active) {
+      const a = result.sessionAuditByAgent.byAgent[id];
+      if (!a) continue;
+      if (a.turnsCount === 0 && a.statusMessageKo) {
+        console.log(`  • ${names[id] ?? id}: ${a.statusMessageKo}`);
+        continue;
+      }
+      if (a.turnsCount === 0) continue;
+      const mStr = a.mainCacheHitRatePct !== null ? `${a.mainCacheHitRatePct}%` : "--";
+      const sStr = a.subagentCacheHitRatePct !== null ? `${a.subagentCacheHitRatePct}%` : "--";
+      const missedStr =
+        a.missedSavingsUsd !== null
+          ? `$${a.missedSavingsUsd.toFixed(2)}${a.unverifiedMissedTokens > 0 ? ` (+${a.unverifiedMissedTokens.toLocaleString()}t 미확인)` : ""}`
+          : `${(a.missedSavingsTokens ?? 0).toLocaleString()}t (미확인)`;
+      console.log(
+        `  • ${names[id] ?? id}: Main ${mStr} (n=${a.mainWarmTurns ?? 0}) | Sub ${sStr} (n=${a.subagentWarmTurns ?? 0}) | Missed Savings ${missedStr} | Write Surcharge ${a.writeSurchargeLabelKo}`,
+      );
+    }
+  }
 }
 
 if (writtenProfiles.length > 0) {

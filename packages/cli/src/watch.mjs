@@ -9,7 +9,10 @@ import {
   summarizeLimitObservations,
 } from "./limitLog.mjs";
 import { scanProject } from "./scanner.mjs";
-import { auditClaudeSessions } from "./sessionAudit.mjs";
+import {
+  auditSessionsByAgent,
+  normalizeSessionAgent,
+} from "./sessionAudit.mjs";
 import { formatMissCauseLabel, formatResetCountdown } from "./statusline.mjs";
 
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
@@ -227,7 +230,45 @@ export function renderWatchFrame(snapshot, options = {}) {
     lines.push(fitLine(divider, width));
   }
 
-  // 3. Main vs Subagent & Cache Leak Summary (Turn-1 cold start excluded for fair comparison)
+  // 3. Per-agent summary lines (only agents with data or explicit telemetry status)
+  const sessionAudit = snapshot.sessionAudit ?? null;
+  const activeAgentIds = (sessionAudit?.activeAgents ?? []).filter(
+    (id) => sessionAudit?.byAgent?.[id],
+  );
+  if (activeAgentIds.length > 0) {
+    const labelMap = { claude: "Claude", codex: "Codex", opencode: "OpenCode" };
+    lines.push(fitLine(c.bold(c.cyan("에이전트별 캐시 (첫 턴 제외)")), width));
+    for (const id of activeAgentIds) {
+      const a = sessionAudit.byAgent[id];
+      const name = padRightCols(labelMap[id] ?? id, 8);
+      if (a.turnsCount === 0 && a.statusMessageKo) {
+        lines.push(fitLine(`  ${name} ${c.dim(a.statusMessageKo)}`, width));
+        continue;
+      }
+      if (a.turnsCount === 0) continue;
+      const mStr = a.mainCacheHitRatePct !== null ? `${a.mainCacheHitRatePct}%` : "--";
+      const sStr = a.subagentCacheHitRatePct !== null ? `${a.subagentCacheHitRatePct}%` : "--";
+      const missedStr = isSubscriber
+        ? `${(a.missedSavingsTokens ?? 0).toLocaleString()}t`
+        : a.missedSavingsUsd !== null
+          ? `$${a.missedSavingsUsd.toFixed(2)}${a.unverifiedMissedTokens > 0 ? `+${a.unverifiedMissedTokens.toLocaleString()}t` : ""}`
+          : `${(a.missedSavingsTokens ?? 0).toLocaleString()}t(미확인)`;
+      const writeStr = isSubscriber
+        ? a.writeSurchargeStatus === "surcharge"
+          ? `${(a.cacheCreationTokens ?? 0).toLocaleString()}t쓰기`
+          : a.writeSurchargeLabelKo
+        : a.writeSurchargeLabelKo;
+      lines.push(
+        fitLine(
+          `  ${c.bold(name)} 메인 ${mStr}(n=${a.mainWarmTurns ?? 0}) 서브 ${sStr}(n=${a.subagentWarmTurns ?? 0}) · 놓친 ${missedStr} · 쓰기 ${writeStr}`,
+          width,
+        ),
+      );
+    }
+    lines.push(fitLine(divider, width));
+  }
+
+  // 4. Main vs Subagent & Cache Leak Summary (Turn-1 cold start excluded for fair comparison)
   const mainPct = st?.mainCacheHitRatePct ?? null;
   const subPct = st?.subagentCacheHitRatePct ?? null;
   const subWarmN = st?.subagentWarmTurns ?? st?.subagentTurns ?? 0;
@@ -415,21 +456,34 @@ export function collectWatchSnapshot(options = {}) {
   const nowMs = options.nowMs ?? Date.now();
   const claudeProjectsDir =
     options.claudeProjectsDir ?? path.join(homeDir, ".claude", "projects");
+  const sessionAgent = normalizeSessionAgent(options.agent ?? "all");
 
-  const telemetry = auditClaudeSessions({
+  const sessionAudit = auditSessionsByAgent({
+    agent: sessionAgent,
     days,
     nowMs,
+    homeDir,
     claudeProjectsDir,
+    codexSessionsDir: options.codexSessionsDir,
+    opencodeDir: options.opencodeDir,
   });
+  const telemetry =
+    sessionAudit.byAgent.claude ??
+    (sessionAgent !== "all" ? sessionAudit.byAgent[sessionAgent] : null) ??
+    null;
+  const scanAgent =
+    sessionAgent === "codex" ? "codex" : options.agent && !["all", "claude", "opencode"].includes(String(options.agent).toLowerCase()) ? options.agent : "claude-code-tool-search";
   const scan = scanProject(targetDir, {
     projectOnly: Boolean(options.projectOnly),
-    agent: options.agent,
+    agent: scanAgent,
     includeSystemBaseline: true,
     homeDir,
   });
   const observations =
     options.observations ??
-    readLimitObservations({ cacheDir, days, nowMs });
+    (sessionAgent === "all" || sessionAgent === "claude"
+      ? readLimitObservations({ cacheDir, days, nowMs })
+      : []);
   const limitSummary = summarizeLimitObservations(observations, { nowMs, days });
   const fixReport = buildFixReport({
     targetDir,
@@ -438,9 +492,13 @@ export function collectWatchSnapshot(options = {}) {
     homeDir,
     cacheDir,
     claudeProjectsDir,
+    codexSessionsDir: options.codexSessionsDir,
+    opencodeDir: options.opencodeDir,
+    agent: sessionAgent,
     projectOnly: Boolean(options.projectOnly),
     scan,
     telemetry,
+    sessionAudit,
     observations,
   });
 
@@ -448,6 +506,7 @@ export function collectWatchSnapshot(options = {}) {
     days,
     updatedAtMs: nowMs,
     telemetry,
+    sessionAudit,
     scan,
     limitSummary,
     fixReport,

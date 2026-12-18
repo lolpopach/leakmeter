@@ -39,6 +39,12 @@ Leakmeter by ERA — Claude Code의 캐시 누수·서브에이전트 5분 TTL �
   - 헤드라인·README 정직화: 개인 소표본 실측치(96.6% / 16.5%)와 단정 표현("조용히 무너지는") 제거, 전부 데모 예시로 표시 및 첫 턴 제외 기준 명시. 데모 프리셋(`presets.ts`)·공유 카드도 첫 턴 제외 기준(메인 94.2% vs 서브 38.4%, n=42/12체인, `-55.8%p`, "데모")으로 교체.
   - 이 Mac 최근 7일 재계산(JSONL 이벤트 timestamp 기준): 메인 첫 턴 제외 **97.7%**(n=2,345/105체인, 1턴 7 제외, 포함 96.6%, 콜드 4,518,524t) vs 서브 첫 턴 제외 **17.2%**(n=8/8체인, 1턴 0 제외, 포함 16.5%, 콜드 38,080t, 5분 초과 0/8쌍). 상위 리뷰의 16체인/35.4%와의 차이 원인: 추가 8개 파일은 파일 `mtime`만 7일 이내(2.98~5.07일 전)이고 내부 이벤트 `timestamp`는 14.68~18.18일 전.
   - v10 검증: `npm test`(20스위트 75테스트), `npm run typecheck`, `npm run build` 통과, `statusline`·`fix`·`watch --once` 실제 출력 및 `-v10.png` 캡처 확인.
+- 멀티 에이전트 확장(v11): `ccusage`/`tokscale` 총량 경쟁 대신 **에이전트 캐시 누수 디버거**로 포지셔닝 유지하며 Codex CLI·OpenCode 어댑터 추가(Antigravity·Cursor 제외).
+  - 공식 제공사 캐시 과금 직접 확인(2026-12-19 `.md` 원문): Anthropic(5m 1.25x / 1h 2.0x, 보장 TTL), OpenAI GPT-5.6+/6+(30m 1.25x / 12h 2.5x, 가산 아님, 최소 TTL), OpenAI GPT-5.5 이하(쓰기 할증 없음 `N/A`, best-effort), Gemini 4(현재 할증 없음 `N/A`·best-effort, **2027-01-12부터 1.25x·최소 5m TTL 예정**), Gemini 3/2.5 암시적(할증 없음 `N/A`·best-effort), xAI Grok(`docs.grok.com/developers/pricing`, 쓰기 할증·TTL 보장 미명시 → `미확인`). 미등재 모델(`gpt-5-codex`, `gpt-5.2-codex`, `gemini-2.5-pro`, `gemini-3-pro-preview`)은 `verified: false` 유지.
+  - 원본 필드 의미 확인: Codex `last_token_usage.input_tokens`는 `cached_input_tokens` 포함(로컬 528/528건 검증 + 연속 동일 `total_token_usage` 중복 제거). OpenCode `tokens.input`은 `cache.read`/`cache.write` 제외(`anomalyco/opencode` `packages/schema/src/token-usage.ts` 확인), 하위 세션은 `session.parentID`로만 판별(메시지 `parentID`는 `msg_` 이전 턴 참조).
+  - 지표 2층 구조: (1) 공통 **놓친 할인(Missed Savings)** = 중도 붕괴 시 반복 입력이 못 받은 읽기 할인액(미확인 단가는 토큰+`미확인`), (2) **쓰기 할증(Write Surcharge)** = `1.0x` 초과 할증 부과 모델만 계산, 아니면 `N/A (할증 없음)` 또는 `미확인`. best-effort 캐시 공백 하락은 `"캐시 축출 가능(제공사 best-effort)"`로 표기.
+  - CLI·경로: `watch`·`fix`·`--sessions`에 `--agent claude|codex|opencode|all`(기본 `all`, 데이터/상태 안내가 있는 에이전트만 표시) 및 `--opencode-dir` 추가. Orca 격리 OpenCode 경로는 존재할 때만 스캔. `statusline`은 Claude Code 전용 유지. OpenCode 1.2+ `opencode.db`는 Node 22+ `node:sqlite` 내장 모듈만 사용(미지원 시 건너뛰고 안내, 무의존성 유지).
+  - v11 검증: `npm test`(21스위트 81테스트), `npm run typecheck`, `npm run build` 통과. 이 Mac 7d 실측 `watch --once --agent all`·`fix . --agent all`에서 Claude(메인 97.7%/n=2352 vs 서브 17.2%/n=8, 놓친 $22.55, 쓰기 $51.00) · Codex(`이 버전은 캐시 정보 없음 — 최근 세션 로그 1개에 token_count 이벤트 없음`) · OpenCode(최근 7일 데이터 없어 숨김) 확인.
 
 ## 다음 할 일
 - 커스텀/중립 뷰어 도메인 확정 시 `packages/cli/src/scanner.mjs`의 `DEFAULT_WEB_VIEWER_URL` 상수 교체 검토.

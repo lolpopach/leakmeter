@@ -1,4 +1,5 @@
 import type { LimitObservationEntry, LimitObservationSummary } from "./limitLog.mjs";
+import type { MultiAgentSessionAudit, SessionAgentFilter, SessionAgentId } from "./sessionAudit.mjs";
 
 export interface VolatileHeaderHit {
   file: string;
@@ -15,7 +16,10 @@ export interface FixPrescription {
     | "tools_changed"
     | "ttl_expired_5m"
     | "subagent_low_hit"
-    | "likely_server_side";
+    | "likely_server_side"
+    | "cache_eviction_possible"
+    | "agent_telemetry_unavailable";
+  agent?: SessionAgentId;
   severity: "warning" | "info";
   title: string;
   evidence: string;
@@ -30,10 +34,12 @@ export interface FixReport {
   targetDir: string;
   days: number;
   lang: "ko" | "en";
+  agent?: SessionAgentFilter;
   observedDisclaimer: string;
   limitSummary: LimitObservationSummary;
   mcpServerNames: string[];
   volatileHits: VolatileHeaderHit[];
+  sessionAudit?: MultiAgentSessionAudit;
   prescriptions: FixPrescription[];
 }
 
@@ -52,9 +58,13 @@ export function buildFixReport(options?: {
   homeDir?: string;
   cacheDir?: string;
   claudeProjectsDir?: string;
+  codexSessionsDir?: string;
+  opencodeDir?: string;
+  agent?: string;
   projectOnly?: boolean;
   scan?: Record<string, unknown>;
   telemetry?: Record<string, unknown>;
+  sessionAudit?: MultiAgentSessionAudit;
   observations?: LimitObservationEntry[];
 }): FixReport;
 

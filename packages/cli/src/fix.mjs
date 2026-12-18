@@ -11,7 +11,10 @@ import {
   findVolatileCacheBreakerLines,
   scanProject,
 } from "./scanner.mjs";
-import { auditClaudeSessions } from "./sessionAudit.mjs";
+import {
+  auditSessionsByAgent,
+  normalizeSessionAgent,
+} from "./sessionAudit.mjs";
 
 export const DOC_URLS = {
   promptCaching: "https://code.claude.com/docs/en/prompt-caching.md",
@@ -115,21 +118,39 @@ export function buildFixReport(options = {}) {
   const cacheDir = options.cacheDir ?? defaultStatuslineCacheDir();
   const claudeProjectsDir =
     options.claudeProjectsDir ?? path.join(homeDir, ".claude", "projects");
+  const sessionAgent = normalizeSessionAgent(options.agent ?? "all");
+  const includeClaude = sessionAgent === "all" || sessionAgent === "claude";
 
   const scan = options.scan ?? scanProject(absRoot, {
     projectOnly: Boolean(options.projectOnly),
     homeDir,
   });
-  const telemetry = options.telemetry ?? auditClaudeSessions({
-    days,
-    nowMs,
-    claudeProjectsDir,
-  });
-  const observations = options.observations ?? readLimitObservations({
-    cacheDir,
-    days,
-    nowMs,
-  });
+  const multiAudit = options.sessionAudit ?? (options.telemetry
+    ? {
+        requestedAgent: sessionAgent,
+        days,
+        parseDurationMs: 0,
+        byAgent: { claude: options.telemetry },
+        activeAgents: options.telemetry.turnsCount > 0 ? ["claude"] : [],
+        agentsWithTurns: options.telemetry.turnsCount > 0 ? ["claude"] : [],
+      }
+    : auditSessionsByAgent({
+        agent: sessionAgent,
+        days,
+        nowMs,
+        homeDir,
+        claudeProjectsDir,
+        codexSessionsDir: options.codexSessionsDir,
+        opencodeDir: options.opencodeDir,
+      }));
+  const telemetry = options.telemetry ?? multiAudit.byAgent.claude ?? null;
+  const observations = options.observations ?? (includeClaude
+    ? readLimitObservations({
+        cacheDir,
+        days,
+        nowMs,
+      })
+    : []);
   const limitSummary = summarizeLimitObservations(observations, { nowMs, days });
 
   const volatileHits = collectVolatileFindings(absRoot);
@@ -445,10 +466,137 @@ export function buildFixReport(options = {}) {
     });
   }
 
+  // 6. Non-Claude agent notes (Codex / OpenCode): honest telemetry status & best-effort eviction labels
+  const agentLabels = { claude: "Claude Code", codex: "Codex CLI", opencode: "OpenCode" };
+  for (const ag of ["codex", "opencode"]) {
+    const at = multiAudit.byAgent?.[ag];
+    if (!at) continue;
+    if (at.dataStatus === "no_cache_telemetry" && at.statusMessageKo) {
+      prescriptions.push({
+        cause: "agent_telemetry_unavailable",
+        agent: ag,
+        severity: "info",
+        title:
+          lang === "en"
+            ? `${agentLabels[ag]}: no cache telemetry in this version`
+            : `${agentLabels[ag]}: 이 버전은 캐시 정보 없음`,
+        evidence: lang === "en" ? at.statusMessageEn : at.statusMessageKo,
+        action:
+          lang === "en"
+            ? "Upgrade Codex CLI to a version that records event_msg token_count usage in ~/.codex/sessions rollout JSONL logs."
+            : "token_count 이벤트를 기록하는 최신 Codex CLI 버전을 사용하면 캐시 적중률·놓친 할인을 자동 집계합니다.",
+        docUrl: "https://developers.openai.com/api/docs/guides/prompt-caching",
+        autoFixable: false,
+      });
+      continue;
+    }
+    if (at.dataStatus === "sqlite_unavailable" && at.statusMessageKo) {
+      prescriptions.push({
+        cause: "agent_telemetry_unavailable",
+        agent: ag,
+        severity: "info",
+        title:
+          lang === "en"
+            ? `${agentLabels[ag]}: opencode.db skipped (node:sqlite unavailable)`
+            : `${agentLabels[ag]}: opencode.db 건너뜀 (node:sqlite 미지원)`,
+        evidence: lang === "en" ? at.statusMessageEn : at.statusMessageKo,
+        action:
+          lang === "en"
+            ? "Run with Node.js 22+ to read OpenCode 1.2+ SQLite logs without extra dependencies."
+            : "추가 의존성 없이 OpenCode 1.2+ SQLite 로그를 읽으려면 Node.js 22+ 환경에서 실행하세요.",
+        docUrl: "https://nodejs.org/api/sqlite.html",
+        autoFixable: false,
+      });
+      continue;
+    }
+    if (at.turnsCount === 0) continue;
+
+    if (at.sqliteSkipped && at.statusMessageKo) {
+      prescriptions.push({
+        cause: "agent_telemetry_unavailable",
+        agent: ag,
+        severity: "info",
+        title:
+          lang === "en"
+            ? `${agentLabels[ag]}: opencode.db skipped (node:sqlite unavailable)`
+            : `${agentLabels[ag]}: opencode.db 건너뜀 (node:sqlite 미지원)`,
+        evidence: lang === "en" ? at.statusMessageEn : at.statusMessageKo,
+        action:
+          lang === "en"
+            ? "Upgrade to Node.js 22+ to include 1.2+ SQLite sessions alongside legacy JSON."
+            : "구버전 JSON 외에 1.2+ SQLite 세션까지 집계하려면 Node.js 22+에서 실행하세요.",
+        docUrl: "https://nodejs.org/api/sqlite.html",
+        autoFixable: false,
+      });
+    }
+
+    const ttlGapEvents = at.bustByReason?.ttlExpiry?.events ?? 0;
+    const prefixEvents = at.bustByReason?.prefixMutation?.events ?? 0;
+    const isBestEffort = at.ttlMode === "best-effort" || at.ttlMode === "mixed";
+    const missedTextKo =
+      at.missedSavingsUsd !== null
+        ? `$${at.missedSavingsUsd.toFixed(2)}${at.unverifiedMissedTokens > 0 ? ` (+미확인 ${at.unverifiedMissedTokens.toLocaleString()}t)` : ""}`
+        : `${at.missedSavingsTokens.toLocaleString()}t (단가 미확인)`;
+    const missedTextEn =
+      at.missedSavingsUsd !== null
+        ? `$${at.missedSavingsUsd.toFixed(2)}${at.unverifiedMissedTokens > 0 ? ` (+${at.unverifiedMissedTokens.toLocaleString()}t unverified)` : ""}`
+        : `${at.missedSavingsTokens.toLocaleString()}t (unverified rate)`;
+    const writeText = lang === "en" ? at.writeSurchargeLabelEn : at.writeSurchargeLabelKo;
+
+    if (ttlGapEvents > 0 && isBestEffort) {
+      prescriptions.push({
+        cause: "cache_eviction_possible",
+        agent: ag,
+        severity: "info",
+        title:
+          lang === "en"
+            ? `${agentLabels[ag]}: Possible cache eviction (provider best-effort)`
+            : `${agentLabels[ag]}: 캐시 축출 가능(제공사 best-effort)`,
+        evidence:
+          lang === "en"
+            ? `${ttlGapEvents} gap-related miss(es) · Missed Savings ${missedTextEn} · Write Surcharge ${writeText}`
+            : `공백 후 캐시 하락 ${ttlGapEvents}회 · 놓친 할인 ${missedTextKo} · 쓰기 할증 ${writeText}`,
+        action:
+          lang === "en"
+            ? "This provider does not guarantee an exact TTL window (cache may be evicted by capacity/routing). Do not treat misses as guaranteed TTL expiry; send follow-up turns closer together."
+            : "해당 제공사는 TTL을 보장하지 않는 best-effort 캐시입니다(용량·라우팅에 따라 축출 가능). 'TTL 만료'로 단정하지 말고 연속 작업 간격을 줄이세요.",
+        docUrl:
+          ag === "codex"
+            ? "https://developers.openai.com/api/docs/guides/prompt-caching"
+            : "https://aistudio.google.com/docs/caching",
+        autoFixable: false,
+      });
+    } else if (prefixEvents > 0) {
+      prescriptions.push({
+        cause: "system_prompt_changed",
+        agent: ag,
+        severity: "info",
+        title:
+          lang === "en"
+            ? `${agentLabels[ag]}: mid-session cache drops (${prefixEvents} event(s))`
+            : `${agentLabels[ag]}: 짧은 간격 내 캐시 하락 (${prefixEvents}회)`,
+        evidence:
+          lang === "en"
+            ? `Missed Savings ${missedTextEn} · Write Surcharge ${writeText}`
+            : `놓친 할인 ${missedTextKo} · 쓰기 할증 ${writeText}`,
+        action:
+          lang === "en"
+            ? "Keep AGENTS.md / system instructions and tool definitions static at the top of the prompt prefix."
+            : "AGENTS.md·시스템 지침과 도구 정의 상단을 고정해 프리픽스 변경을 줄이세요.",
+        docUrl:
+          ag === "codex"
+            ? "https://developers.openai.com/api/docs/guides/prompt-caching"
+            : "https://aistudio.google.com/docs/caching",
+        autoFixable: false,
+      });
+    }
+  }
+
   return {
     targetDir: absRoot,
     days,
     lang,
+    agent: sessionAgent,
     observedDisclaimer:
       lang === "en"
         ? "Rate-limit deltas are observational, not causal (shared with claude.ai and other devices)."
@@ -456,6 +604,7 @@ export function buildFixReport(options = {}) {
     limitSummary,
     mcpServerNames,
     volatileHits,
+    sessionAudit: multiAudit,
     prescriptions,
   };
 }
@@ -483,6 +632,36 @@ export function formatFixReport(report, options = {}) {
         ? `Observed 5h limit delta after misses: +${report.limitSummary.missWindowDeltaPct}%p (${report.limitSummary.missEvents} misses) — ${report.observedDisclaimer}`
         : `미스 직후 한도 변화(관찰값, 인과 아님): +${report.limitSummary.missWindowDeltaPct}%p (${report.limitSummary.missEvents}회 미스)`,
     );
+  }
+
+  const byAgent = report.sessionAudit?.byAgent ?? {};
+  const activeAgentIds = (report.sessionAudit?.activeAgents ?? []).filter((id) => byAgent[id]);
+  if (activeAgentIds.length > 0) {
+    const names = { claude: "Claude Code", codex: "Codex CLI", opencode: "OpenCode" };
+    for (const id of activeAgentIds) {
+      const a = byAgent[id];
+      if (a.turnsCount === 0 && a.statusMessageKo) {
+        lines.push(
+          c.dim(
+            `[${names[id] ?? id}] ${lang === "en" ? a.statusMessageEn : a.statusMessageKo}`,
+          ),
+        );
+        continue;
+      }
+      if (a.turnsCount === 0) continue;
+      const mainStr = a.mainCacheHitRatePct !== null ? `${a.mainCacheHitRatePct}%` : "--";
+      const subStr = a.subagentCacheHitRatePct !== null ? `${a.subagentCacheHitRatePct}%` : "--";
+      const missedStr =
+        a.missedSavingsUsd !== null
+          ? `$${a.missedSavingsUsd.toFixed(2)}${a.unverifiedMissedTokens > 0 ? `+${a.unverifiedMissedTokens.toLocaleString()}t` : ""}`
+          : `${a.missedSavingsTokens.toLocaleString()}t(${lang === "en" ? "unverified" : "미확인"})`;
+      const writeStr = lang === "en" ? a.writeSurchargeLabelEn : a.writeSurchargeLabelKo;
+      lines.push(
+        c.dim(
+          `[${names[id] ?? id}] ${lang === "en" ? "Main" : "메인"} ${mainStr} (n=${a.mainWarmTurns ?? 0}) · ${lang === "en" ? "Sub" : "서브"} ${subStr} (n=${a.subagentWarmTurns ?? 0}) · ${lang === "en" ? "Missed Savings" : "놓친 할인"} ${missedStr} · ${lang === "en" ? "Write Surcharge" : "쓰기 할증"} ${writeStr}`,
+        ),
+      );
+    }
   }
 
   if (report.prescriptions.length === 0) {

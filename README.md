@@ -79,9 +79,15 @@ leakmeter fix --apply
 leakmeter fix --apply --include-low-impact   # opt-in for date-only header lines
 leakmeter fix --undo
 
-# Scan current repo + ~/.claude configs + 7-day 3-bucket JSONL X-Ray (local #report= hash by default)
-leakmeter --sessions 7d
+# Scan current repo + ~/.claude configs + 7-day multi-agent cache X-Ray (local #report= hash by default)
+leakmeter --sessions 7d --agent all
+leakmeter --sessions 7d --agent codex
+leakmeter --sessions 7d --agent opencode --opencode-dir /path/to/opencode
 leakmeter --sessions 7d --base-url https://your-viewer.example
+
+# Watch / fix across agents (default: --agent all; only agents with data or status notes are shown)
+leakmeter watch --agent all
+leakmeter fix . --agent all
 
 # Scan a specific project folder only
 leakmeter /path/to/repo --project-only
@@ -92,6 +98,34 @@ leakmeter /path/to/repo --project-only --apply
 # Restore originals byte-for-byte (also reads legacy .contextdiet-backup)
 leakmeter /path/to/repo --undo
 ```
+
+## 지원 에이전트 및 2층 지표 (확인일: 2026-12-19)
+
+Leakmeter는 총량 대시보드로 `ccusage`·`tokscale`과 경쟁하지 않고 **에이전트 캐시 누수 디버거**(메인 vs 서브/하위 적중률, 미스 원인, 놓친 할인)에 집중합니다.
+
+| 에이전트 | 로그 위치 | 메인 / 하위 구분 | `watch` / `fix` / `--sessions` | `statusline` | 쓰기 할증 / TTL 라벨 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Claude Code** | `~/.claude/projects/**/*.jsonl` | `isSidechain` · `agentId`/파일별 체인 | 지원 | **지원 (전용)** | 5m `1.25x` / 1h `2.0x` (보장 TTL) |
+| **Codex CLI** | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` | `forked_from_id` / `parent_thread_id` / `source.subagent` (없으면 메인만) | 지원 *(구버전 `token_count` 없으면 `"이 버전은 캐시 정보 없음"` 안내)* | 미지원 *(훅 계약 상이)* | GPT-5.6+/6+: 30m `1.25x` / 12h `2.5x` · GPT-5.5 이하: `N/A (할증 없음)` (best-effort) |
+| **OpenCode** | `~/.local/share/opencode/storage/message/<ses>/<msg>.json` (구버전) · `opencode.db` (1.2+, Node 22+ `node:sqlite`) | 세션 `parentID` (메시지 `parentID`는 `msg_` 이전 턴 참조이므로 제외) | 지원 *(`node:sqlite` 없으면 DB 건너뛰고 안내)* | 미지원 *(훅 계약 상이)* | 제공사별 자동 판정 (xAI Grok 등 미명시 시 `미확인`, best-effort) |
+
+### 지표 2층 구조
+1. **놓친 할인 (Missed Savings)**: 캐시 가능했던 반복 입력이 캐시 없이 처리돼 못 받은 읽기 할인액(`missedTokens × inputPerM × (1 - cacheReadMult)`). 공식 단가가 확인되지 않은 모델은 가짜 금액 대신 토큰 수와 `미확인`으로 표시합니다.
+2. **쓰기 할증 (Write Surcharge)**: 해당 제공사·모델이 캐시 쓰기에 `1.0x` 초과 할증을 실제로 부과할 때만 계산하며, 할증이 없으면 `N/A (할증 없음)`, 문서에 명시되지 않았으면 `미확인`으로 표시합니다.
+
+※ best-effort 캐시(OpenAI GPT-5.5 이하, Gemini 3/2.5 암시적, Gemini 4 2027-01-12 이전, xAI Grok)에서 공백 후 캐시 하락은 `"TTL 만료"`로 단정하지 않고 **`"캐시 축출 가능(제공사 best-effort)"`**로 표기합니다.
+
+### 호스트 실행 경로 (T3 Code · Orca)
+- **T3 Code·Orca** 등 호스트에서 실행된 Claude Code·Codex·OpenCode 세션도 각 에이전트의 기본 로그 위치에 남으면 자동으로 집계됩니다.
+- 알려진 예외: Orca의 격리된 OpenCode 데이터 경로(`~/Library/Application Support/orca/managed-data-accounts/opencode/<account>/data/opencode`)는 **존재할 때만** 자동 스캔하며, 다른 경로를 쓰면 `--opencode-dir <path>`로 지정할 수 있습니다.
+
+### 공식 제공사 캐시 과금 확인 출처 (2026-12-19 직접 확인)
+- Anthropic: [pricing](https://platform.claude.com/docs/en/about-claude/pricing) · [prompt-caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
+- OpenAI: [pricing](https://developers.openai.com/api/docs/pricing) · [prompt-caching](https://developers.openai.com/api/docs/guides/prompt-caching)
+- Google Gemini: [pricing](https://aistudio.google.com/docs/pricing) · [caching](https://aistudio.google.com/docs/caching) *(Gemini 4 `1.25x` 쓰기 과금은 2027-01-12 시행 예정)*
+- xAI (Grok): [pricing](https://docs.grok.com/developers/pricing) *(쓰기 할증·TTL 보장 미명시 → `미확인`)*
+
+---
 
 ## 비교 (확인일: 2026-12-19)
 

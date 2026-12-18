@@ -3,7 +3,12 @@ import {
   ANTHROPIC_PRICING_SOURCE_URL,
   CACHE_WRITE_1H_MULT,
   CACHE_WRITE_5M_MULT,
+  GEMINI_4_WRITE_SURCHARGE_START_MS,
+  GEMINI_PRICING_SOURCE_URL,
+  OPENAI_PRICING_SOURCE_URL,
+  XAI_PRICING_SOURCE_URL,
   resolveModelRate,
+  resolveProviderBillingProfile,
 } from "../packages/cli/src/pricing.mjs";
 import {
   CACHE_WRITE_1H_MULTIPLIER,
@@ -75,5 +80,47 @@ describe("Anthropic official pricing & cache multiplier verification", () => {
       expect(web.sourceUrl).toBeNull();
       expect(web.label).toContain("미확인");
     }
+  });
+
+  it("verifies OpenAI, Gemini, and xAI rates and write-surcharge profiles from official docs (2026-12-19)", () => {
+    const gpt62Sol = resolveModelRate("gpt-6.2-sol", 10_000);
+    expect(gpt62Sol.verified).toBe(true);
+    expect(gpt62Sol.sourceUrl).toBe(OPENAI_PRICING_SOURCE_URL);
+    expect(gpt62Sol.inputPerM).toBe(2.0);
+    expect(gpt62Sol.cacheReadMult).toBe(0.05);
+
+    const gpt53Codex = resolveModelRate("gpt-5.3-codex", 10_000);
+    expect(gpt53Codex.verified).toBe(true);
+    expect(gpt53Codex.inputPerM).toBe(1.75);
+    expect(gpt53Codex.cacheReadMult).toBe(0.1);
+
+    const gem4Neon = resolveModelRate("gemini-4-neon", 10_000);
+    expect(gem4Neon.verified).toBe(true);
+    expect(gem4Neon.sourceUrl).toBe(GEMINI_PRICING_SOURCE_URL);
+    expect(gem4Neon.inputPerM).toBe(3.0);
+    expect(gem4Neon.cacheReadMult).toBe(0.05);
+
+    const grok47 = resolveModelRate("grok-4.7", 10_000);
+    expect(grok47.verified).toBe(true);
+    expect(grok47.sourceUrl).toBe(XAI_PRICING_SOURCE_URL);
+    expect(grok47.inputPerM).toBe(2.0);
+    expect(grok47.cacheReadMult).toBe(0.25);
+
+    // Billing profiles: write surcharge vs N/A vs unknown + TTL mode
+    expect(resolveProviderBillingProfile("anthropic", "claude-opus-5-5").writeSurchargeMode).toBe("surcharge");
+    expect(resolveProviderBillingProfile("openai", "gpt-5.6-sol").writeSurchargeMode).toBe("surcharge");
+    expect(resolveProviderBillingProfile("openai", "gpt-5.6-sol").defaultWriteMult).toBe(1.25);
+    expect(resolveProviderBillingProfile("openai", "gpt-5.6-sol").longWriteMult).toBe(2.5);
+    expect(resolveProviderBillingProfile("openai", "gpt-5.3-codex").writeSurchargeMode).toBe("none");
+    expect(resolveProviderBillingProfile("openai", "gpt-5.3-codex").cacheTtlMode).toBe("best-effort");
+    expect(
+      resolveProviderBillingProfile("google", "gemini-4-neon", { nowMs: GEMINI_4_WRITE_SURCHARGE_START_MS - 1000 })
+        .writeSurchargeMode,
+    ).toBe("none");
+    expect(
+      resolveProviderBillingProfile("google", "gemini-4-neon", { nowMs: GEMINI_4_WRITE_SURCHARGE_START_MS })
+        .writeSurchargeMode,
+    ).toBe("surcharge");
+    expect(resolveProviderBillingProfile("xai", "grok-4.7").writeSurchargeMode).toBe("unknown");
   });
 });
