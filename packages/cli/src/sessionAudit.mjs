@@ -309,7 +309,7 @@ function buildPrescriptions({
  */
 // Per-file parse cache: numeric usage rows only (no prompt text). Unchanged files are not reread;
 // growing (append-only) session files are read from the last consumed byte offset.
-const CLAUDE_PARSE_CACHE_VERSION = 2;
+const CLAUDE_PARSE_CACHE_VERSION = 3;
 
 function claudeParseCachePath(claudeProjectsDir, cacheDir) {
   const dir = cacheDir ?? path.join(os.tmpdir(), "leakmeter-statusline-cache");
@@ -336,6 +336,35 @@ function saveClaudeParseCache(cachePath, files) {
     fs.renameSync(tmp, cachePath);
   } catch {
     // cache is an optimization only
+  }
+}
+
+/**
+ * Sampled fingerprint of bytes [0, offset): head, 16 evenly spaced probes, and the bytes just before offset.
+ * Catches rewrites that insert/remove/shift content (compaction, truncation + regrow).
+ * shortcut: a same-length in-place edit between probes is not detected; a full hash costs ~16ms per 20MB log.
+ */
+function readTailFingerprint(filePath, offset) {
+  if (!(offset > 0)) return "";
+  const PROBES = 16;
+  const PROBE = 64;
+  const spans = [[0, Math.min(512, offset)]];
+  for (let i = 1; i < PROBES; i++) {
+    const at = Math.floor((offset * i) / PROBES);
+    spans.push([at, Math.min(PROBE, offset - at)]);
+  }
+  spans.push([Math.max(0, offset - 256), Math.min(256, offset)]);
+  const fd = fs.openSync(filePath, "r");
+  try {
+    return spans
+      .map(([at, len]) => {
+        const buf = Buffer.alloc(len);
+        fs.readSync(fd, buf, 0, len, at);
+        return buf.toString("base64");
+      })
+      .join(".");
+  } finally {
+    fs.closeSync(fd);
   }
 }
 
@@ -461,11 +490,17 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
       let entry = oldCache[filePath];
       const unchanged = entry && entry.size === stat.size && entry.mtimeMs === stat.mtimeMs;
       if (!unchanged) {
-        // Appended file: continue from offset. Shrunk/replaced file: start over.
-        if (!entry || !(stat.size > entry.size) || !Array.isArray(entry.rows)) {
+        // Appended file: continue from offset, but only if the bytes before it are unchanged.
+        if (
+          !entry ||
+          !(stat.size > entry.size) ||
+          !Array.isArray(entry.rows) ||
+          readTailFingerprint(filePath, entry.offset) !== entry.tail
+        ) {
           entry = { offset: 0, rows: [], lastCwd: null, anon: 0 };
         }
         parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry);
+        entry.tail = readTailFingerprint(filePath, entry.offset);
         entry.size = stat.size;
         entry.mtimeMs = stat.mtimeMs;
         cacheDirty = true;

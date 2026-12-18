@@ -6,7 +6,7 @@ import process from "node:process";
 // Reuse V8 bytecode across runs (statusline runs every turn); no-op on Node < 22.1.
 module.enableCompileCache?.();
 
-const VERSION = "0.1.2";
+const VERSION = "0.1.3";
 
 function printHelp() {
   console.log(`Leakmeter CLI v${VERSION} (by ERA · Dec 2026 Edition)

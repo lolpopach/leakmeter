@@ -50,6 +50,11 @@ describe("Claude parse cache", () => {
     fs.appendFileSync(file, partial.slice(40));
     expect(compare().turnsCount).toBe(4);
 
+    // File rewritten (not appended) to a LONGER size: an earlier line removed and new ones added.
+    const lines = fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    fs.writeFileSync(file, lines.slice(1).join("\n") + "\n" + line("m5", 4, u(21_000, 0)) + line("m6", 5, u(21_500, 0)));
+    expect(compare().turnsCount).toBe(5);
+
     // File replaced with shorter content: cache must restart, not keep stale rows.
     fs.writeFileSync(file, line("x1", 0, u(0, 9_000)));
     expect(compare().turnsCount).toBe(1);
