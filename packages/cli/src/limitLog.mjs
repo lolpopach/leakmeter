@@ -115,9 +115,35 @@ function pruneAndWrite(logFile, entries, maxBytes, maxEntries) {
   fs.writeFileSync(logFile, serialized, { mode: 0o600 });
 }
 
+function sameMissCauses(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const ka = Object.keys(a).sort();
+  const kb = Object.keys(b).sort();
+  if (ka.length !== kb.length) return false;
+  for (let i = 0; i < ka.length; i++) {
+    if (ka[i] !== kb[i] || a[ka[i]] !== b[kb[i]]) return false;
+  }
+  return true;
+}
+
+function isDuplicateObservation(prev, next) {
+  if (!prev || !next) return false;
+  return (
+    prev.sid === next.sid &&
+    prev.h5Pct === next.h5Pct &&
+    prev.d7Pct === next.d7Pct &&
+    prev.misses === next.misses &&
+    prev.missRecacheTokens === next.missRecacheTokens &&
+    sameMissCauses(prev.missCauses, next.missCauses)
+  );
+}
+
 /**
  * Append a compact rate-limit / prompt-cache observation and return whether misses increased
  * since the previous observation for the same session.
+ * Skips appending if identical to the immediately preceding entry on
+ * (sid, h5Pct, d7Pct, misses, missRecacheTokens, missCauses).
  */
 export function recordLimitObservation({
   cacheDir = defaultStatuslineCacheDir(),
@@ -167,6 +193,16 @@ export function recordLimitObservation({
         needsPrune = true;
       }
       const existing = readLimitObservations({ cacheDir, days: retentionDays, nowMs });
+      const lastEntry = existing.length > 0 ? existing[existing.length - 1] : null;
+      if (isDuplicateObservation(lastEntry, entry)) {
+        return {
+          recorded: false,
+          skippedDuplicate: true,
+          newMiss: false,
+          prevMisses: lastEntry.misses,
+          entry,
+        };
+      }
       for (let i = existing.length - 1; i >= 0; i--) {
         const e = existing[i];
         if (sid !== null && e.sid === sid && e.misses !== null) {

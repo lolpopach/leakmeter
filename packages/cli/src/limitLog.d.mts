@@ -50,6 +50,7 @@ export function recordLimitObservation(params: {
   retentionDays?: number;
 }): {
   recorded: boolean;
+  skippedDuplicate?: boolean;
   newMiss: boolean;
   prevMisses: number | null;
   entry?: LimitObservationEntry;

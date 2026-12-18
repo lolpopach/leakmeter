@@ -118,4 +118,85 @@ describe("CLI JSONL session cache telemetry auditor", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("keeps parallel subagent files/chains separate so they do not trigger false cache busts", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "leakmeter-par-sub-"));
+    const subDir = path.join(tmpDir, "proj-a", "sess-par", "subagents");
+    fs.mkdirSync(subDir, { recursive: true });
+    const nowMs = Date.UTC(2026, 11, 19, 12, 0, 0);
+
+    try {
+      // Agent A: Turn 1 cold write (30K), Turn 2 cache hit (30K read)
+      const a1 = JSON.stringify({
+        sessionId: "sess-par",
+        isSidechain: true,
+        timestamp: new Date(nowMs - 60_000).toISOString(),
+        message: {
+          id: "a-1",
+          model: "claude-sonnet-5-5",
+          usage: { input_tokens: 100, output_tokens: 50, cache_read_input_tokens: 0, cache_creation_input_tokens: 30_000 },
+        },
+      });
+      const a2 = JSON.stringify({
+        sessionId: "sess-par",
+        isSidechain: true,
+        timestamp: new Date(nowMs - 30_000).toISOString(),
+        message: {
+          id: "a-2",
+          model: "claude-sonnet-5-5",
+          usage: { input_tokens: 50, output_tokens: 50, cache_read_input_tokens: 30_000, cache_creation_input_tokens: 500 },
+        },
+      });
+      // Agent B (runs concurrently between A's turns!): Turn 1 cold write (28K), Turn 2 cache hit (28K read)
+      const b1 = JSON.stringify({
+        sessionId: "sess-par",
+        isSidechain: true,
+        timestamp: new Date(nowMs - 50_000).toISOString(),
+        message: {
+          id: "b-1",
+          model: "claude-sonnet-5-5",
+          usage: { input_tokens: 100, output_tokens: 50, cache_read_input_tokens: 0, cache_creation_input_tokens: 28_000 },
+        },
+      });
+      const b2 = JSON.stringify({
+        sessionId: "sess-par",
+        isSidechain: true,
+        timestamp: new Date(nowMs - 20_000).toISOString(),
+        message: {
+          id: "b-2",
+          model: "claude-sonnet-5-5",
+          usage: { input_tokens: 50, output_tokens: 50, cache_read_input_tokens: 28_000, cache_creation_input_tokens: 500 },
+        },
+      });
+
+      fs.writeFileSync(path.join(subDir, "agent-a.jsonl"), `${a1}\n${a2}\n`);
+      fs.writeFileSync(path.join(subDir, "agent-b.jsonl"), `${b1}\n${b2}\n`);
+
+      const stats = auditClaudeSessions({
+        days: 7,
+        nowMs,
+        claudeProjectsDir: tmpDir,
+      });
+
+      // Previously merging into `${sessionId}:sub` interleaved [a1, b1, a2, b2] and falsely reported a bust on b1!
+      expect(stats.cacheBustEvents).toBe(0);
+      expect(stats.subagentTurns).toBe(4);
+      expect(stats.subagentGapStats?.chainsCount).toBe(2);
+      expect(stats.subagentGapStats?.gapPairs).toBe(2);
+      expect(stats.subagentGapStats?.over5mPairs).toBe(0);
+
+      // Browser engine with agentId inside same text must also keep chains separate
+      const combinedWithAgentIds = [
+        JSON.stringify({ ...JSON.parse(a1), agentId: "agent-a" }),
+        JSON.stringify({ ...JSON.parse(b1), agentId: "agent-b" }),
+        JSON.stringify({ ...JSON.parse(a2), agentId: "agent-a" }),
+        JSON.stringify({ ...JSON.parse(b2), agentId: "agent-b" }),
+      ].join("\n");
+      const browserStats = auditJsonlText(combinedWithAgentIds, { days: 7, nowMs });
+      expect(browserStats.cacheBustEvents).toBe(0);
+      expect(browserStats.subagentGapStats?.chainsCount).toBe(2);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

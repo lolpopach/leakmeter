@@ -812,6 +812,10 @@ function encodeBase64Url(str) {
     .replace(/=+$/g, "");
 }
 
+// Neutral viewer base URL constant — empty by default so CLI emits local #report=... only.
+// Replace with a neutral custom domain or GitHub Pages URL when available.
+export const DEFAULT_WEB_VIEWER_URL = "";
+
 export function scanProject(targetDir = ".", options = {}) {
   const homeDir = options.homeDir ?? os.homedir();
   const includeSystemBaseline = options.includeSystemBaseline ?? true;
@@ -819,9 +823,9 @@ export function scanProject(targetDir = ".", options = {}) {
     ? options.agent
     : "claude-code-tool-search";
   const agentProfile = AGENT_PROFILES[targetAgent];
-  const baseUrl = (
-    options.baseUrl ?? "https://era-leakmeter.example.workers.dev"
-  ).replace(/\/$/, "");
+  const baseUrl = String(options.baseUrl ?? DEFAULT_WEB_VIEWER_URL)
+    .trim()
+    .replace(/\/$/, "");
 
   const { records: rawFiles, unresolvedImports } = discoverFiles(targetDir, {
     projectOnly: Boolean(options.projectOnly),
@@ -1302,7 +1306,7 @@ export function scanProject(targetDir = ".", options = {}) {
   };
 
   const hash = `report=${encodeBase64Url(JSON.stringify(payload))}`;
-  const webUrl = `${baseUrl}/#${hash}`;
+  const webUrl = baseUrl ? `${baseUrl}/#${hash}` : `#${hash}`;
 
   const mcpProfiles = { "coding-mcp.json": { mcpServers: {} } };
   for (const m of mcpServers) {

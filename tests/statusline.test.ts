@@ -9,6 +9,7 @@ import {
   computeTtlState,
   formatStatusline,
   installStatusline,
+  isEphemeralBinPath,
   parseStatuslineInput,
 } from "../packages/cli/src/statusline.mjs";
 
@@ -83,6 +84,17 @@ describe("leakmeter statusline engine, TTL, incremental offset cache & --install
     });
     expect(fromStdin.state).toBe("active");
     expect(fromStdin.label).toBe("2:00");
+
+    // TTL > 60 minutes formats as `1h12m`
+    const overHour = computeTtlState({
+      lastCacheTsMs: 0,
+      activeTtlSec: 3600,
+      promptCache: { ttl: "1h", expires_at: Math.floor((baseMs + 72 * 60_000) / 1000) },
+      nowMs: baseMs,
+      lang: "ko",
+    });
+    expect(overHour.state).toBe("active");
+    expect(overHour.label).toBe("1h12m");
   });
 
   it("reads incrementally via os.tmpdir offset cache, handles streaming dedup & subagents, and leaks zero prompt text", () => {
@@ -287,12 +299,20 @@ describe("leakmeter statusline engine, TTL, incremental offset cache & --install
     }
   });
 
-  it("installs statusLine into isolated temp HOME and backs up without overwriting existing statusLine", () => {
+  it("installs direct node bin path into isolated temp HOME, skips backup when already installed, and preserves foreign/legacy entries", () => {
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "lm-home-"));
     const settingsPath = path.join(tmpHome, ".claude", "settings.json");
+    const expectedCliBin = fs.realpathSync(
+      path.resolve(process.cwd(), "packages/cli/bin/leakmeter.mjs"),
+    );
+    const expectedCommand = `node ${JSON.stringify(expectedCliBin)} statusline`;
 
     try {
       // 0. Ownership classification recognizes both leakmeter and legacy contextdiet
+      expect(classifyExistingStatusline({ command: expectedCommand })).toEqual({
+        isOwn: true,
+        isLegacy: false,
+      });
       expect(classifyExistingStatusline({ command: "npx -y leakmeter statusline" })).toEqual({
         isOwn: true,
         isLegacy: false,
@@ -308,17 +328,22 @@ describe("leakmeter statusline engine, TTL, incremental offset cache & --install
         isLegacy: false,
       });
 
-      // 1. Fresh install creates settings.json with default `npx -y leakmeter statusline`
+      // Ephemeral npx cache path detection
+      expect(isEphemeralBinPath("/Users/dev/.npm/_npx/abc123/node_modules/leakmeter/bin/leakmeter.mjs")).toBe(true);
+      expect(isEphemeralBinPath("/opt/homebrew/lib/node_modules/leakmeter/bin/leakmeter.mjs")).toBe(false);
+
+      // 1. Fresh install creates settings.json with direct `node "<abs>/bin/leakmeter.mjs" statusline`
       const r1 = installStatusline({
         homeDir: tmpHome,
         nowMs: 1_700_000_000_000,
       });
       expect(r1.status).toBe("installed");
       expect(r1.backupPath).toBeNull();
+      expect(r1.ephemeralPath).toBe(false);
       const s1 = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
       expect(s1.statusLine).toEqual({
         type: "command",
-        command: "npx -y leakmeter statusline",
+        command: expectedCommand,
         padding: 0,
       });
 
@@ -354,17 +379,30 @@ describe("leakmeter statusline engine, TTL, incremental offset cache & --install
       expect(fs.existsSync(r3.backupPath!)).toBe(true);
       const s3After = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
       expect(s3After.model).toBe("opus");
-      expect(s3After.statusLine.command).toBe("npx -y leakmeter statusline");
+      expect(s3After.statusLine.command).toBe(expectedCommand);
 
-      // 4. CLI invocation --install recognizes existing leakmeter statusLine and preserves without overwriting
+      // 4. Re-install when Leakmeter is ALREADY installed: no new backup, prints "Already installed", no manual guide
+      const backupsBefore = fs
+        .readdirSync(path.join(tmpHome, ".claude"))
+        .filter((f) => f.includes("leakmeter-backup-"));
+      const r4 = installStatusline({
+        homeDir: tmpHome,
+        nowMs: 1_700_000_030_000,
+      });
+      expect(r4.status).toBe("already_installed");
+      expect(r4.backupPath).toBeNull();
       const cliBin = path.resolve(process.cwd(), "packages/cli/bin/leakmeter.mjs");
       const out = execFileSync(
         "node",
         [cliBin, "statusline", "--install", "--home-dir", tmpHome],
         { encoding: "utf8" },
       );
-      expect(out).toContain("Existing Leakmeter statusLine found");
-      expect(out).toContain("preserved without overwriting");
+      expect(out).toContain("Already installed");
+      expect(out).not.toContain("To switch manually");
+      const backupsAfter = fs
+        .readdirSync(path.join(tmpHome, ".claude"))
+        .filter((f) => f.includes("leakmeter-backup-"));
+      expect(backupsAfter.length).toBe(backupsBefore.length);
 
       // 5. Legacy contextdiet statusLine is recognized as ours (legacy) and preserved safely
       fs.writeFileSync(
@@ -379,7 +417,7 @@ describe("leakmeter statusline engine, TTL, incremental offset cache & --install
       );
       expect(legacyOut).toContain("legacy ContextDiet (now Leakmeter) statusLine found");
       expect(legacyOut).toContain("preserved without overwriting");
-      expect(legacyOut).toContain("npx -y leakmeter statusline");
+      expect(legacyOut).toContain(expectedCliBin);
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true });
     }

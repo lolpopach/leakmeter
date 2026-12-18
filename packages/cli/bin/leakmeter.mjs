@@ -11,14 +11,14 @@ function printHelp() {
 Usage:
   leakmeter statusline [--install] [--lang ko|en] [--transcript <path>]
   leakmeter watch [path] [--days 7] [--interval 3000] [--once]
-  leakmeter fix [path] [--days 7] [--apply] [--undo] [--json]
+  leakmeter fix [path] [--days 7] [--apply] [--include-low-impact] [--undo] [--json]
   leakmeter [path] [options]
 
 Statusline, Watch & Fix Commands:
-  statusline             Read Claude Code stdin JSON & print 1-line limits/cache/TTL status
-  statusline --install   Add statusLine to ~/.claude/settings.json (backs up; never overwrites existing)
+  statusline             Read Claude Code stdin JSON & print 1-line subagent/cache/limits/TTL status
+  statusline --install   Add direct node statusLine hook to ~/.claude/settings.json (backs up; never overwrites)
   watch [path]           Live full-screen terminal dashboard (limits, 7d trend, Main vs Sub, fix summary)
-  fix [path]             Show cause-by-cause cache-miss prescriptions (--apply moves CLAUDE.md volatile header lines safely)
+  fix [path]             Show cause-by-cause cache-miss prescriptions (--apply moves high-impact volatile lines)
 
 Scan Options:
   --project-only         Scan only the target project (skip ~/.claude & desktop MCPs)
@@ -31,7 +31,7 @@ Scan Options:
   --no-baseline          Exclude ~3,500 est. agent system prompt baseline
   --json                 Output sanitized JSON summary (secrets & home paths redacted)
   --url                  Print only the local web report URL (#report=...)
-  --base-url <url>       Override web viewer base URL (default: https://era-leakmeter.example.workers.dev)
+  --base-url <url>       Prepend a web viewer base URL (default: omitted = local #report=... hash only)
   --strict-mcp-out <dir> Write scoped --strict-mcp-config profile JSONs to <dir>
   -h, --help             Show help
   -v, --version          Show version
@@ -113,19 +113,31 @@ Options:
         console.log(`Backup saved to ${res.backupPath}`);
       }
       console.log(`Command: ${res.statusLine?.command}`);
+      if (res.ephemeralPath) {
+        console.log(
+          "Warning: Current binary appears to be in a temporary npx cache path that may be purged.",
+        );
+        console.log(
+          "Run `npm i -g leakmeter && leakmeter statusline --install` to register a permanent global path.",
+        );
+      }
       console.log(
-        "Tip: Run `npx -y leakmeter watch` anytime for 7-day cache trends & worst-session diagnostics.",
+        "Tip: Run `leakmeter watch` anytime for 7-day cache trends & worst-session diagnostics.",
       );
+      process.exit(0);
+    }
+    if (res.status === "already_installed") {
+      console.log("Already installed");
+      console.log(`Settings: ${res.settingsPath}`);
+      if (res.statusLine?.command) {
+        console.log(`Command: ${res.statusLine.command}`);
+      }
       process.exit(0);
     }
     if (res.status === "existing_preserved") {
       if (res.isExistingOurs && res.isLegacy) {
         console.log(
           `Existing legacy ContextDiet (now Leakmeter) statusLine found in ${res.settingsPath} — preserved without overwriting.`,
-        );
-      } else if (res.isExistingOurs) {
-        console.log(
-          `Existing Leakmeter statusLine found in ${res.settingsPath} — preserved without overwriting.`,
         );
       } else {
         console.log(
@@ -243,6 +255,7 @@ function parseScanArgs(argv) {
     agent: "claude-code-tool-search",
     sessionsDays: 0,
     apply: false,
+    includeLowImpact: false,
     undo: false,
     includeSystemBaseline: true,
     json: false,
@@ -259,6 +272,7 @@ function parseScanArgs(argv) {
     else if (a === "-v" || a === "--version") opts.version = true;
     else if (a === "--project-only") opts.projectOnly = true;
     else if (a === "--apply") opts.apply = true;
+    else if (a === "--include-low-impact") opts.includeLowImpact = true;
     else if (a === "--undo") opts.undo = true;
     else if (a === "--no-baseline") opts.includeSystemBaseline = false;
     else if (a === "--json") opts.json = true;
@@ -287,6 +301,7 @@ async function runFixSubcommand(argv) {
     days: 7,
     lang: "ko",
     apply: false,
+    includeLowImpact: false,
     undo: false,
     json: false,
     projectOnly: false,
@@ -301,6 +316,7 @@ async function runFixSubcommand(argv) {
     const a = argv[i];
     if (a === "-h" || a === "--help") opts.help = true;
     else if (a === "--apply") opts.apply = true;
+    else if (a === "--include-low-impact") opts.includeLowImpact = true;
     else if (a === "--undo") opts.undo = true;
     else if (a === "--json") opts.json = true;
     else if (a === "--project-only") opts.projectOnly = true;
@@ -322,8 +338,9 @@ async function runFixSubcommand(argv) {
 
 Options:
   --days <N>        Observation & JSONL window in days (default: 7)
-  --apply           Safely move volatile CLAUDE.md header lines (creates .leakmeter-backup)
-  --undo            Restore the latest .leakmeter-backup snapshot byte-for-byte
+  --apply                Safely move high-impact volatile CLAUDE.md header lines (creates .leakmeter-backup)
+  --include-low-impact   Also move date-only (low-impact) header lines with --apply
+  --undo                 Restore the latest .leakmeter-backup snapshot byte-for-byte
   --lang <ko|en>    Output language (default: ko)
   --json            Output sanitized JSON report
   --project-only    Scan only target project configs
@@ -358,7 +375,9 @@ Options:
     homeDir: opts.homeDir,
   });
 
-  const applied = opts.apply ? applyFixToProject(opts.targetDir) : null;
+  const applied = opts.apply
+    ? applyFixToProject(opts.targetDir, { includeLowImpact: opts.includeLowImpact })
+    : null;
 
   if (opts.json) {
     console.log(JSON.stringify({ ...report, applied }, null, 2));
@@ -381,9 +400,15 @@ Options:
         `  Backup snapshot: ${applied.backupDir} (rollback anytime with \`leakmeter fix --undo\`)`,
       );
     } else if (applied.status === "noop") {
-      console.log(
-        `\nNo volatile header lines found in ${applied.primaryFile} top 35 lines (nothing modified).`,
-      );
+      if (applied.skippedLowImpactCount > 0) {
+        console.log(
+          `\nNo high-impact volatile header lines found in ${applied.primaryFile} (${applied.skippedLowImpactCount} date-only low-impact line(s) skipped; pass --include-low-impact to move them).`,
+        );
+      } else {
+        console.log(
+          `\nNo volatile header lines found in ${applied.primaryFile} top 35 lines (nothing modified).`,
+        );
+      }
     } else {
       console.log("\nNo CLAUDE.md found to modify (nothing modified).");
     }
@@ -586,6 +611,6 @@ if (writtenProfiles.length > 0) {
   }
 }
 
-console.log(`\n${c.bold("Local Web Report & PNG Share Card (0 bytes uploaded):")}`);
+console.log(`\n${c.bold("Local #report= Hash (0 bytes uploaded — pass --base-url <url> for a web viewer link):")}`);
 console.log(c.cyan(result.webUrl));
 console.log("");

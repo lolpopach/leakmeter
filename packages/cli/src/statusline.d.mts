@@ -115,13 +115,15 @@ export function classifyExistingStatusline(statusLine: unknown): {
   isLegacy: boolean;
 };
 
+export function isEphemeralBinPath(binPath: string): boolean;
+
 export function installStatusline(options?: {
   homeDir?: string;
   command?: string;
   binPath?: string;
   nowMs?: number;
 }): {
-  status: "installed" | "existing_preserved" | "invalid_json";
+  status: "installed" | "already_installed" | "existing_preserved" | "invalid_json";
   isExistingOurs?: boolean;
   isLegacy?: boolean;
   settingsPath: string;
@@ -129,5 +131,7 @@ export function installStatusline(options?: {
   statusLine?: { type: "command"; command: string; padding: number };
   existingStatusLine?: unknown;
   suggestedStatusLine?: { type: "command"; command: string; padding: number };
+  binPath?: string;
+  ephemeralPath?: boolean;
   error?: string;
 };

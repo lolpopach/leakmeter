@@ -1,3 +1,4 @@
+export const DEFAULT_WEB_VIEWER_URL: string;
 export const VOLATILE_CACHE_BREAKER_RE: RegExp;
 export const DATE_ONLY_VALUE_RE: RegExp;
 export function findVolatileCacheBreakerLines(

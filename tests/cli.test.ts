@@ -129,7 +129,16 @@ describe("leakmeter local CLI (v0.1.0)", () => {
         [cliBin, tmpDir, "--project-only", "--url"],
         { encoding: "utf8" },
       ).trim();
-      expect(urlOut).toContain("#report=");
+      expect(urlOut.startsWith("#report=")).toBe(true);
+      expect(urlOut).not.toContain("workers.dev");
+      expect(urlOut).not.toContain("example-user");
+
+      const customUrlOut = execFileSync(
+        "node",
+        [cliBin, tmpDir, "--project-only", "--url", "--base-url", "https://viewer.example"],
+        { encoding: "utf8" },
+      ).trim();
+      expect(customUrlOut.startsWith("https://viewer.example/#report=")).toBe(true);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

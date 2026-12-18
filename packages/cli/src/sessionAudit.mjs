@@ -156,6 +156,7 @@ export function auditClaudeSessions(options = {}) {
       filesScanned++;
       totalBytesScanned += stat.size;
       const fallbackSession = path.basename(filePath, ".jsonl");
+      const fileKey = path.relative(claudeProjectsDir, filePath) || path.basename(filePath);
 
       streamLinesSync(filePath, (line) => {
         if (!line || !line.includes('"usage"')) return;
@@ -209,9 +210,18 @@ export function auditClaudeSessions(options = {}) {
             ? `uuid:${obj.uuid}`
             : `anon:${anonIdx++}`;
 
+        const rawAgentId =
+          typeof obj.agentId === "string" && obj.agentId.trim()
+            ? obj.agentId.trim()
+            : typeof obj.agent_id === "string" && obj.agent_id.trim()
+              ? obj.agent_id.trim()
+              : "";
+        const subChainId = rawAgentId ? `agent:${rawAgentId}` : `file:${fileKey}`;
+
         const candidate = {
           sessionId: String(obj.sessionId ?? obj.session_id ?? fallbackSession),
           isSidechain: Boolean(obj.isSidechain),
+          subChainId,
           ts: tsMs,
           dayKey: tsMs > 0 ? formatDayKey(tsMs) : formatDayKey(nowMs),
           model: String(obj.message?.model ?? "claude-sonnet-5-5"),
@@ -255,7 +265,9 @@ export function auditClaudeSessions(options = {}) {
     ephemeral5mTokens += t.eph5m;
     ephemeral1hTokens += t.eph1h;
 
-    const chainKey = `${t.sessionId}:${t.isSidechain ? "sub" : "main"}`;
+    const chainKey = t.isSidechain
+      ? `${t.sessionId}:sub:${t.subChainId}`
+      : `${t.sessionId}:main`;
     const arr = chainGroups.get(chainKey);
     if (arr) arr.push(t);
     else chainGroups.set(chainKey, [t]);
@@ -266,6 +278,14 @@ export function auditClaudeSessions(options = {}) {
   let subCacheRead = 0;
   let subPromptTotal = 0;
   let subagentMissExtraUsd = 0;
+  let subagentGapPairs = 0;
+  let subagentOver5mPairs = 0;
+  let subagentOver5mBusts = 0;
+  let subagentShortBusts = 0;
+  let subagentModelSwitchBusts = 0;
+  let subagentOver5mRecacheTokens = 0;
+  let subagent5mWriteTokens = 0;
+  let subagentChainsCount = 0;
 
   let coldStartWriteTokens = 0;
   let coldStartExtraUsd = 0;
@@ -289,6 +309,7 @@ export function auditClaudeSessions(options = {}) {
   for (const turns of chainGroups.values()) {
     turns.sort((a, b) => a.ts - b.ts);
     const isSidechain = turns[0].isSidechain;
+    if (isSidechain) subagentChainsCount++;
     let sCacheRead = 0;
     let sPromptTotal = 0;
     let sBustEvents = 0;
@@ -315,6 +336,8 @@ export function auditClaudeSessions(options = {}) {
         subagentTurns++;
         subCacheRead += t.cacheReadTokens;
         subPromptTotal += promptSum;
+        const accounted = t.eph5m + t.eph1h;
+        subagent5mWriteTokens += t.eph5m + Math.max(0, t.cacheCreationTokens - accounted);
       } else {
         mainTurns++;
         mainCacheRead += t.cacheReadTokens;
@@ -358,6 +381,12 @@ export function auditClaudeSessions(options = {}) {
         }
       } else {
         const prev = turns[i - 1];
+        const gapSecAll =
+          prev.ts > 0 && t.ts > prev.ts ? (t.ts - prev.ts) / 1000 : null;
+        if (isSidechain && gapSecAll !== null) {
+          subagentGapPairs++;
+          if (gapSecAll > 300) subagentOver5mPairs++;
+        }
         const prevCtx = prev.cacheReadTokens + prev.cacheCreationTokens;
         const isMidSessionBust =
           prevCtx >= BUST_PREFIX_MIN_TOKENS &&
@@ -377,24 +406,29 @@ export function auditClaudeSessions(options = {}) {
 
           const prevUsed1h = prev.eph1h > prev.eph5m;
           const ttlThresholdSec = prevUsed1h ? 3600 : 300;
-          const gapSec =
-            prev.ts > 0 && t.ts > prev.ts ? (t.ts - prev.ts) / 1000 : 0;
+          const gapSec = gapSecAll ?? 0;
 
           if (resolveModelRate(prev.model, 0).label !== rate.label) {
             bustByReason.modelSwitch.events++;
             bustByReason.modelSwitch.tokens += t.cacheCreationTokens;
             bustByReason.modelSwitch.extraUsd += surcharge;
             reasonCounts.model_switch++;
+            if (isSidechain) subagentModelSwitchBusts++;
           } else if (gapSec > ttlThresholdSec) {
             bustByReason.ttlExpiry.events++;
             bustByReason.ttlExpiry.tokens += t.cacheCreationTokens;
             bustByReason.ttlExpiry.extraUsd += surcharge;
             reasonCounts.ttl_expiry++;
+            if (isSidechain) {
+              subagentOver5mBusts++;
+              subagentOver5mRecacheTokens += t.cacheCreationTokens;
+            }
           } else {
             bustByReason.prefixMutation.events++;
             bustByReason.prefixMutation.tokens += t.cacheCreationTokens;
             bustByReason.prefixMutation.extraUsd += surcharge;
             reasonCounts.prefix_mutation++;
+            if (isSidechain) subagentShortBusts++;
           }
         } else {
           incrementalWriteTokens += t.cacheCreationTokens;
@@ -508,6 +542,26 @@ export function auditClaudeSessions(options = {}) {
     cacheBustEvents > 0 ? avoidableBustExtraUsd : subagentMissExtraUsd,
   );
 
+  const subagentTotalBusts = subagentOver5mBusts + subagentShortBusts;
+  const subagentOver5mSharePct =
+    subagentTotalBusts > 0
+      ? Math.round((subagentOver5mBusts / subagentTotalBusts) * 100)
+      : subagentGapPairs > 0
+        ? Math.round((subagentOver5mPairs / subagentGapPairs) * 100)
+        : null;
+  const subagentGapStats = {
+    chainsCount: subagentChainsCount,
+    gapPairs: subagentGapPairs,
+    over5mPairs: subagentOver5mPairs,
+    over5mBusts: subagentOver5mBusts,
+    shortBusts: subagentShortBusts,
+    modelSwitchBusts: subagentModelSwitchBusts,
+    totalNonModelBusts: subagentTotalBusts,
+    over5mSharePct: subagentOver5mSharePct,
+    over5mRecacheTokens: subagentOver5mRecacheTokens,
+    write5mTokens: subagent5mWriteTokens,
+  };
+
   return {
     days,
     isDemoSample: false,
@@ -561,5 +615,6 @@ export function auditClaudeSessions(options = {}) {
       subagentTurns,
       subagentMissExtraUsd,
     }),
+    subagentGapStats,
   };
 }

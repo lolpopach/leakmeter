@@ -45,7 +45,7 @@ export const DICT = {
     cliCardTitle:
       "0-dependency Node 22+ CLI — scans ~/.claude, JSONL cache busts & applies safe --undoable diets",
     cliCardSub:
-      "Reads configs & numeric JSONL usage locally (constant memory), strips secrets/paths, and supports safe .leakmeter-backup rollback. (v0.1.0 · npx -y leakmeter)",
+      "Reads configs & numeric JSONL usage locally (constant memory), strips secrets/paths, and supports safe .leakmeter-backup rollback. (v0.1.0 · npm i -g leakmeter)",
     cliCopyCmd: "Copy runnable command",
     cliBanner:
       "Loaded from local CLI URL hash (#report=). Summary metrics only — 0 raw config bytes or prompt text crossed the network.",
@@ -202,7 +202,7 @@ export const DICT = {
     cliCardTitle:
       "무의존성 Node 22+ CLI — ~/.claude, JSONL 캐시 누수 스캔 & --apply / --undo 안전 적용",
     cliCardSub:
-      "로컬 설정과 숫자형 JSONL usage만 상수 메모리로 읽고 시크릿·경로를 자동 마스킹하며 .leakmeter-backup 안전 롤백을 제공합니다. (v0.1.0 · npx -y leakmeter)",
+      "로컬 설정과 숫자형 JSONL usage만 상수 메모리로 읽고 시크릿·경로를 자동 마스킹하며 .leakmeter-backup 안전 롤백을 제공합니다. (v0.1.0 · npm i -g leakmeter)",
     cliCopyCmd: "실행 명령 복사",
     cliBanner:
       "로컬 CLI URL 해시(#report=)에서 불러온 리포트입니다. 요약 수치만 포함되며 원문은 네트워크로 전송되지 않았습니다.",

@@ -49,6 +49,22 @@ describe("rate-limit observation log & leakmeter fix", () => {
       });
       expect(r2.newMiss).toBe(true);
 
+      // Duplicate entry (same sid, h5Pct, d7Pct, misses, missRecacheTokens, missCauses regardless of key order) must be skipped
+      const dupRes = recordLimitObservation({
+        cacheDir: tmpDir,
+        nowMs: baseMs + 90_000,
+        sessionId: "sess-a",
+        rateLimits: { fiveHour: { usedPct: 16, resetsAt: win1Reset }, sevenDay: null },
+        promptCache: {
+          misses: 1,
+          missRecacheTokens: 30_000,
+          missCauses: { tools_changed: 1 },
+        },
+      });
+      expect(dupRes.recorded).toBe(false);
+      expect(dupRes.skippedDuplicate).toBe(true);
+      expect(dupRes.newMiss).toBe(false);
+
       // Session A, Window 2 (resets_at changed!): miss increases 1 -> 2, must NOT diff!
       recordLimitObservation({
         cacheDir: tmpDir,
@@ -206,37 +222,55 @@ describe("rate-limit observation log & leakmeter fix", () => {
     }
   });
 
-  it("safely applies CLAUDE.md volatile header fix with .leakmeter-backup and restores byte-for-byte with --undo", () => {
+  it("only moves high-impact header lines by default and requires --include-low-impact for date-only lines", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lm-fix-apply-"));
     const claudePath = path.join(tmpDir, "CLAUDE.md");
     const archivePath = path.join(tmpDir, "docs", "volatile-metadata.md");
-    const original = "# Project\nupdated: 2026-12-19\ndate: 2026-12-19\n- Always run npm test.\n";
+    const dateOnlyOriginal = "# Project\nupdated: 2026-12-19\ndate: 2026-12-19\n- Always run npm test.\n";
+    const mixedOriginal = "# Project\nupdated: 2026-12-19\ntimestamp: 2026-12-19 14:30\n- Always run npm test.\n";
 
     try {
-      fs.writeFileSync(claudePath, original, "utf8");
+      // 1. Date-only lines skipped by default
+      fs.writeFileSync(claudePath, dateOnlyOriginal, "utf8");
+      const noopRes = applyFixToProject(tmpDir);
+      expect(noopRes.status).toBe("noop");
+      expect(noopRes.movedCount).toBe(0);
+      expect(noopRes.skippedLowImpactCount).toBe(2);
+      expect(fs.readFileSync(claudePath, "utf8")).toBe(dateOnlyOriginal);
 
+      // 2. Opt-in moves date-only lines cleanly and undo restores
+      const optInRes = applyFixToProject(tmpDir, { includeLowImpact: true });
+      expect(optInRes.status).toBe("applied");
+      expect(optInRes.movedLineNumbers).toEqual([2, 3]);
+      expect(optInRes.backupDir).toContain(".leakmeter-backup");
+      expect(fs.existsSync(archivePath)).toBe(true);
+      expect(fs.readFileSync(claudePath, "utf8")).not.toContain("updated:");
+      expect(fs.readFileSync(archivePath, "utf8")).toContain("updated: 2026-12-19");
+      undoLastDiet(tmpDir);
+      expect(fs.readFileSync(claudePath, "utf8")).toBe(dateOnlyOriginal);
+
+      // 3. Mixed file: default moves ONLY high-impact line (line 3), leaving date-only line 2
+      fs.writeFileSync(claudePath, mixedOriginal, "utf8");
       const applied = applyFixToProject(tmpDir);
       expect(applied.status).toBe("applied");
-      expect(applied.movedLineNumbers).toEqual([2, 3]);
-      expect(applied.backupDir).toContain(".leakmeter-backup");
-      expect(fs.existsSync(archivePath)).toBe(true);
-
+      expect(applied.movedLineNumbers).toEqual([3]);
+      expect(applied.skippedLowImpactCount).toBe(1);
       const afterFix = fs.readFileSync(claudePath, "utf8");
-      expect(afterFix).not.toContain("updated:");
-      expect(afterFix).not.toContain("date:");
+      expect(afterFix).toContain("updated: 2026-12-19");
+      expect(afterFix).not.toContain("timestamp:");
       expect(afterFix).toContain("Always run npm test.");
-
       const archived = fs.readFileSync(archivePath, "utf8");
-      expect(archived).toContain("updated: 2026-12-19");
-      expect(archived).toContain("date: 2026-12-19");
+      expect(archived).toContain("timestamp: 2026-12-19 14:30");
+      expect(archived).not.toContain("updated:");
 
       const undone = undoLastDiet(tmpDir);
       expect(undone.restoredFiles).toContain("CLAUDE.md");
       expect(undone.removedFiles).toContain("docs/volatile-metadata.md");
-      expect(fs.readFileSync(claudePath, "utf8")).toBe(original);
+      expect(fs.readFileSync(claudePath, "utf8")).toBe(mixedOriginal);
       expect(fs.existsSync(archivePath)).toBe(false);
 
-      // End-to-end CLI smoke check
+      // End-to-end CLI smoke check on date-only file
+      fs.writeFileSync(claudePath, dateOnlyOriginal, "utf8");
       const cliBin = path.resolve(process.cwd(), "packages/cli/bin/leakmeter.mjs");
       const out = execFileSync(
         "node",
@@ -248,6 +282,109 @@ describe("rate-limit observation log & leakmeter fix", () => {
       expect(out).toContain("낮은 영향");
       expect(out).toContain("CLAUDE.md:2");
       expect(out).not.toContain("2026-12-19");
+
+      // CLI --apply skips date-only lines unless --include-low-impact is supplied
+      const cliSkip = execFileSync(
+        "node",
+        [cliBin, "fix", tmpDir, "--project-only", "--apply", "--no-color", "--home-dir", tmpDir, "--cache-dir", path.join(tmpDir, "c"), "--claude-projects-dir", path.join(tmpDir, "l")],
+        { encoding: "utf8" },
+      );
+      expect(cliSkip).toContain("--include-low-impact");
+      expect(fs.readFileSync(claudePath, "utf8")).toBe(dateOnlyOriginal);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("recommends subagentPromptCacheTtl / experimental.cacheTtl with 2.0x vs 1.25x trade-off ONLY when >5m gap share is high", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lm-sub-ttl-"));
+    const nowMs = Date.UTC(2026, 11, 19, 0, 0, 0);
+
+    try {
+      // Case A: High >5m TTL expiry ratio (4/5 = 80%)
+      const highReport = buildFixReport({
+        targetDir: tmpDir,
+        projectOnly: true,
+        homeDir: tmpDir,
+        cacheDir: path.join(tmpDir, "empty-c"),
+        claudeProjectsDir: path.join(tmpDir, "empty-l"),
+        nowMs,
+        observations: [],
+        telemetry: {
+          mainTurns: 30,
+          mainCacheHitRatePct: 95,
+          subagentTurns: 14,
+          subagentCacheHitRatePct: 22,
+          bustByReason: {
+            ttlExpiry: { events: 4, tokens: 100000, extraUsd: 0.4 },
+            prefixMutation: { events: 1, tokens: 20000, extraUsd: 0.1 },
+            modelSwitch: { events: 0, tokens: 0, extraUsd: 0 },
+          },
+          subagentGapStats: {
+            chainsCount: 3,
+            gapPairs: 10,
+            over5mPairs: 5,
+            over5mBusts: 4,
+            shortBusts: 1,
+            modelSwitchBusts: 0,
+            totalNonModelBusts: 5,
+            over5mSharePct: 80,
+            over5mRecacheTokens: 120000,
+            write5mTokens: 200000,
+          },
+        },
+      });
+      const highSub = highReport.prescriptions.find((p) => p.cause === "subagent_low_hit")!;
+      expect(highSub).toBeDefined();
+      expect(highSub.evidence).toContain("80%");
+      expect(highSub.action).toContain("subagentPromptCacheTtl");
+      expect(highSub.action).toContain("experimental.cacheTtl");
+      expect(highSub.action).toContain("2.0x");
+      expect(highSub.action).toContain("1.25x");
+      expect(highSub.action).toContain("v2.1.242");
+      expect(highSub.action).toContain("v2.1.248");
+
+      // Case B: Short gaps (0/6 >5m) -> must NOT recommend TTL setting; honestly mention prefix change
+      const shortReport = buildFixReport({
+        targetDir: tmpDir,
+        projectOnly: true,
+        homeDir: tmpDir,
+        cacheDir: path.join(tmpDir, "empty-c"),
+        claudeProjectsDir: path.join(tmpDir, "empty-l"),
+        nowMs,
+        observations: [],
+        telemetry: {
+          mainTurns: 30,
+          mainCacheHitRatePct: 95,
+          subagentTurns: 12,
+          subagentCacheHitRatePct: 18,
+          bustByReason: {
+            ttlExpiry: { events: 0, tokens: 0, extraUsd: 0 },
+            prefixMutation: { events: 3, tokens: 60000, extraUsd: 0.2 },
+            modelSwitch: { events: 0, tokens: 0, extraUsd: 0 },
+          },
+          subagentGapStats: {
+            chainsCount: 2,
+            gapPairs: 6,
+            over5mPairs: 0,
+            over5mBusts: 0,
+            shortBusts: 3,
+            modelSwitchBusts: 0,
+            totalNonModelBusts: 3,
+            over5mSharePct: 0,
+            over5mRecacheTokens: 0,
+            write5mTokens: 150000,
+          },
+        },
+      });
+      const shortSub = shortReport.prescriptions.find((p) => p.cause === "subagent_low_hit")!;
+      expect(shortSub).toBeDefined();
+      expect(shortSub.title).toContain("프리픽스 변경 가능성");
+      expect(shortSub.action).not.toContain("subagentPromptCacheTtl");
+      expect(shortSub.action).not.toContain("experimental.cacheTtl");
+      expect(shortSub.action).toContain("권하지 않습니다");
+      expect(shortSub.action).toContain("2.0x");
+      expect(shortSub.action).toContain("1.25x");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

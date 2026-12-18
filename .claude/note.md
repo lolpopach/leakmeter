@@ -27,12 +27,20 @@ Leakmeter by ERA — Claude Code의 캐시 누수·서브에이전트 5분 TTL �
 - `npm test`(20스위트 66테스트), `typecheck`, `next build` 및 1440×900 한국어 캡처 확인 완료.
 - 홍보 전 4대 마감 반영 완료: (1) 구독자용 공유 카드(`subscriber` 모드) 기본화(메인 vs 서브 적중률, 7일 미스 원인 분포 4종, 미스 직후 한도 변화 관찰값/인과 아님, 처방 1줄; 달러 카드는 API 사용자 모드로 유지), (2) 랜딩 히어로·콜아웃 01~05·설계 범례 평범한 문구화(필드명은 푸터 "측정 방법 자세히"로 이동) 및 한국어 `word-break: keep-all` 전역 적용, (3) `scanner.mjs`/`fix.mjs`/`rules.ts` 날짜만(시간 없음) 항목을 INFO "낮은 영향"으로 하향(시각·타임스탬프·동적 출력만 WARN), (4) README 상단 10줄 홍보용 개편(비교표 하단 유지).
 - 최종 검증: `npm test`(20스위트 69테스트), `npm run typecheck`, `npm run build` 통과, `leakmeter fix .`에서 `.claude/note.md:3` `updated` 항목 `[INFO]`(낮은 영향·날짜만) 확인, 데스크톱/모바일/구독자 공유 카드 `-v8.png` 캡처 확인.
+- 방향 전환 및 P0/P1 반영(v9): 범용 상태줄 경쟁(`ccusage`·`ccstatusline` v2.2.34·`@owloops/claude-powerline` v1.34.0) 및 Claude Code `/usage`(`d`/`w` 24h·7d 기여도·`f to fix` v2.1.305+) 반영 후 **서브에이전트 캐시 계량기**로 포지셔닝(`subagentStatusLine` v2.1.323 제거).
+  - P0 성능: `--install`이 `npx -y` 대신 `node "<abs>/bin/leakmeter.mjs" statusline` 직접 실행 경로 등록(`_npx` 등 임시 경로면 전역 설치 안내). `npm pack` tarball → 임시 HOME 설치 후 20회 실측(12.9MB transcript): first 68.8ms / min 52.4ms / p50 57.7ms / **p95 59.3ms** / max 68.8ms.
+  - P0 URL·로그·병렬·안전: 기본 `DEFAULT_WEB_VIEWER_URL = ""`(로컬 `#report=`만 출력, 개인 `workers.dev` 제거), `limitLog.mjs` 직전 동일 기록 중복 생략, `sessionAudit.mjs`·`sessionAudit.ts` 병렬 서브에이전트 파일/`agentId`별 체인 분리 + 5분 초과 턴 간격/만료 통계(`subagentGapStats`), `applyDiet.mjs` 미아카이브 코드블록 삭제 금지·보호 섹션 보존·`assertInsideRoot` `lstat`/`realpath` 심링크 탈출 차단·`fix --apply`는 high-impact만 이동(`--include-low-impact` 옵트인).
+  - 서브에이전트 처방 강화: `fix.mjs` `subagent_low_hit`가 5분 초과 만료 비중이 높을 때만 `subagentPromptCacheTtl`(v2.1.242+) / `experimental.cacheTtl: "1h"`(v2.1.248+) 제안 + `2.0x` vs `1.25x`(+60%) 비용 상충·구독/API 범위 명시. 이 Mac 7일 실측(메인 96.6%/2,445턴 vs 서브 16.5%/16턴, 5분 초과 0/8쌍 0%)에서는 TTL 변경 미권장 및 프리픽스 변경 가능성으로 안내.
+  - P1 반영: 이미 설치 시 백업·수동 안내 생략(`Already installed`), TTL 60분 초과 `1h12m` 형식, 구독자 모드 `watch`에서 `$` 숨김.
+  - v9 검증: `npm test`(20스위트 73테스트), `npm run typecheck`, `npm run build` 통과, 데스크톱 1440×900·모바일 390×844·공유 카드 1080×1080 `-v9.png` 캡처 확인(`.callout-reveal opacity=1`, `overflowPx=0`).
 
 ## 다음 할 일
-- `packages/cli`에서 `npm publish` 실행 및 Cloudflare Workers(`era-leakmeter`) 배포(`wrangler deploy`).
+- 커스텀/중립 뷰어 도메인 확정 시 `packages/cli/src/scanner.mjs`의 `DEFAULT_WEB_VIEWER_URL` 상수 교체 검토.
+- `packages/cli`에서 `npm publish` 실행 및 Cloudflare Workers 배포 여부 결정.
 - 실제 Claude Code v2.1.251+ / v2.1.260+ 구독 세션에서 `rate_limits`·`prompt_cache` 실시간 수신 및 `leakmeter fix` 실효성 검증.
 
 ## 이어받기
-1) 브랜치 `leakmeter-v0.1`에서 홍보 전 4대 수정 사항이 작업 트리에 반영돼 있습니다(`git commit`/`push`/`publish`/`deploy` 미실행 상태). 작업 전 `git status`로 변경 범위를 확인하세요.
+1) 브랜치 `leakmeter-v0.1`에서 v9 변경이 작업 트리에 반영돼 있습니다(`git commit`/`push`/`publish`/`deploy` 미실행 상태). 작업 전 `git status`로 변경 범위를 확인하세요.
 2) 구독 한도 변화 문구는 반드시 "관찰값, 인과 아님"을 유지하고, 공유 카드 기본 모드는 `subscriber`(API 사용자만 `cache` 달러 모드), 랜딩 본문에는 개발자 필드명을 노출하지 않고 푸터 "측정 방법 자세히" 안에만 유지하세요.
-3) 날짜만 있는 frontmatter(`updated: YYYY-MM-DD`)는 `scanner.mjs`·`rules.ts` 모두 `info`("낮은 영향") 기준을 유지하세요.
+3) 날짜만 있는 frontmatter(`updated: YYYY-MM-DD`)는 `scanner.mjs`·`rules.ts` 모두 `info`("낮은 영향") 기준을 유지하며 `fix --apply`는 기본 제외(`--include-low-impact` 옵트인)합니다.
+4) `DEFAULT_WEB_VIEWER_URL`은 개인 도메인 없이 빈 문자열(로컬 `#report=` 전용)로 유지하세요.

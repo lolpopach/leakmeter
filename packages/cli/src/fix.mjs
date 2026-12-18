@@ -15,6 +15,7 @@ import { auditClaudeSessions } from "./sessionAudit.mjs";
 
 export const DOC_URLS = {
   promptCaching: "https://code.claude.com/docs/en/prompt-caching.md",
+  subAgents: "https://code.claude.com/docs/en/sub-agents.md",
   costs: "https://code.claude.com/docs/en/costs.md",
   statusline: "https://code.claude.com/docs/en/statusline.md",
 };
@@ -267,7 +268,7 @@ export function buildFixReport(options = {}) {
     });
   }
 
-  // 4. subagent_low_hit — STRICT FACT-ONLY (no unverified advice!)
+  // 4. subagent_low_hit — evidence-based >5m gap ratio & official 2.0x vs 1.25x trade-off
   const subTurns = telemetry?.subagentTurns ?? 0;
   const subHit = telemetry?.subagentCacheHitRatePct ?? null;
   const mainHit = telemetry?.mainCacheHitRatePct ?? null;
@@ -277,26 +278,106 @@ export function buildFixReport(options = {}) {
     subHit !== null &&
     (subHit < 50 || (mainHit !== null && mainHit - subHit >= 25))
   ) {
-    prescriptions.push({
-      cause: "subagent_low_hit",
-      severity: "info",
-      title:
+    const gap = telemetry?.subagentGapStats ?? null;
+    const gapPairs = gap?.gapPairs ?? 0;
+    const over5mPairs = gap?.over5mPairs ?? 0;
+    const over5mBusts = gap?.over5mBusts ?? 0;
+    const shortBusts = gap?.shortBusts ?? 0;
+    const totalNonModelBusts = gap?.totalNonModelBusts ?? over5mBusts + shortBusts;
+    const over5mSharePct = gap?.over5mSharePct ?? null;
+    const over5mRecacheTokens = gap?.over5mRecacheTokens ?? 0;
+    const write5mTokens = gap?.write5mTokens ?? 0;
+
+    const highOver5mExpiry =
+      (totalNonModelBusts > 0 && over5mBusts > 0 && (over5mSharePct ?? 0) >= 50) ||
+      (totalNonModelBusts === 0 && gapPairs > 0 && over5mPairs > 0 && (over5mSharePct ?? 0) >= 50);
+
+    const hasShortGapLowHit =
+      !highOver5mExpiry &&
+      ((totalNonModelBusts > 0 && shortBusts > 0) ||
+        (gapPairs > 0 && over5mPairs === 0) ||
+        (gapPairs > 0 && (over5mSharePct ?? 0) < 50));
+
+    const evidenceParts = [
+      lang === "en"
+        ? `Subagent hit rate ${subHit}% (${subTurns} turns)` +
+          (mainHit !== null ? ` vs Main ${mainHit}% (${mainTurns} turns)` : "")
+        : `서브에이전트 적중률 ${subHit}% (${subTurns}턴)` +
+          (mainHit !== null ? ` vs 메인 ${mainHit}% (${mainTurns}턴)` : ""),
+    ];
+
+    if (totalNonModelBusts > 0) {
+      evidenceParts.push(
         lang === "en"
-          ? "Observed low subagent cache hit rate (facts only)"
-          : "서브에이전트 캐시 적중률 낮음 (관찰 사실)",
-      evidence:
+          ? `>5m TTL-expiry busts ${over5mBusts}/${totalNonModelBusts} (${over5mSharePct ?? 0}%) · <=5m busts ${shortBusts}`
+          : `5분 초과 만료 붕괴 ${over5mBusts}/${totalNonModelBusts}건 (${over5mSharePct ?? 0}%) · 5분 이내 깨짐 ${shortBusts}건`,
+      );
+    } else if (gapPairs > 0) {
+      evidenceParts.push(
         lang === "en"
-          ? `Subagent hit rate ${subHit}% (${subTurns} turns)` +
-            (mainHit !== null ? ` vs Main ${mainHit}% (${mainTurns} turns)` : "")
-          : `서브에이전트 적중률 ${subHit}% (${subTurns}턴)` +
-            (mainHit !== null ? ` vs 메인 ${mainHit}% (${mainTurns}턴)` : ""),
-      action:
-        lang === "en"
-          ? "Documented facts only: subagents use a 5m cache TTL (subscriber main chats default to 1h), and official /usage & default statusLine report the main conversation only."
-          : "공식 문서 기준 사실: 구독 메인 대화 기본 캐시 TTL은 1h이고 서브에이전트는 5m이며, /usage·statusLine 기본 표시는 메인 대화만 포함합니다.",
-      docUrl: DOC_URLS.promptCaching,
-      autoFixable: false,
-    });
+          ? `turn gaps >5m: ${over5mPairs}/${gapPairs} pairs (${over5mSharePct ?? 0}%)`
+          : `턴 간격 5분 초과: ${over5mPairs}/${gapPairs}쌍 (${over5mSharePct ?? 0}%)`,
+      );
+    }
+
+    if (highOver5mExpiry) {
+      const tokenNoteKo =
+        over5mRecacheTokens > 0 || write5mTokens > 0
+          ? ` (5분 초과 재작성 ${over5mRecacheTokens.toLocaleString()}t · 서브 5m 쓰기 ${write5mTokens.toLocaleString()}t 기준)`
+          : "";
+      const tokenNoteEn =
+        over5mRecacheTokens > 0 || write5mTokens > 0
+          ? ` (${over5mRecacheTokens.toLocaleString()}t rewritten after >5m gaps vs ${write5mTokens.toLocaleString()}t total subagent 5m writes)`
+          : "";
+
+      prescriptions.push({
+        cause: "subagent_low_hit",
+        severity: "warning",
+        title:
+          lang === "en"
+            ? `Subagent cache expiring past 5m TTL (${over5mSharePct ?? 0}% of gaps/busts)`
+            : `서브에이전트 5분 TTL 만료 비중 높음 (${over5mSharePct ?? 0}%)`,
+        evidence: evidenceParts.join(" · "),
+        action:
+          lang === "en"
+            ? `Consider setting \`subagentPromptCacheTtl: "1h"\` (v2.1.242+, applies to all non-main requests: subagents/workflows/forks/compaction) or per-agent frontmatter \`experimental.cacheTtl: "1h"\` (v2.1.248+, used when no bucket setting/env overrides it; ignored while a Claude subscription is using usage credits). Official scope: within a Claude subscription plan, main defaults to 1h and subagents to 5m; on API keys, cloud providers, or usage credits, both default to 5m. Cost trade-off: 1h cache writes cost 2.0x base input vs 1.25x for 5m (+60% per write, +0.75x base input), so 1h only pays off when reused after >5m gaps${tokenNoteEn}.`
+            : `공식 설정 \`subagentPromptCacheTtl: "1h"\`(v2.1.242+, 서브에이전트·워크플로·fork·컴팩션 등 메인 외 요청 전체 적용) 또는 에이전트 frontmatter \`experimental.cacheTtl: "1h"\`(v2.1.248+, 상위 TTL 설정·환경변수가 없을 때 적용·구독 추가 크레딧 사용 중엔 1h 무시) 검토를 제안합니다. 문서 범위: 구독 기본 한도 내에서는 메인 1h·서브 5m, API 키·클라우드·추가 크레딧은 둘 다 5m가 기본입니다. 비용 상충: 1h 쓰기는 기본 입력의 2.0x로 5m 쓰기(1.25x)보다 회당 +60%(+0.75x) 비싸므로 5분 초과 재사용이 있을 때만 이득입니다${tokenNoteKo}.`,
+        docUrl: DOC_URLS.promptCaching,
+        autoFixable: false,
+      });
+    } else if (hasShortGapLowHit) {
+      prescriptions.push({
+        cause: "subagent_low_hit",
+        severity: "info",
+        title:
+          lang === "en"
+            ? "Low subagent hit rate with short gaps (possible prefix change)"
+            : "짧은 간격인데 서브에이전트 적중률 낮음 (프리픽스 변경 가능성)",
+        evidence: evidenceParts.join(" · "),
+        action:
+          lang === "en"
+            ? "Gaps are mostly <=5m, so TTL settings (`subagentPromptCacheTtl` / `experimental.cacheTtl`) are NOT recommended. Switching to 1h would raise write cost from 1.25x to 2.0x (+60%) without fixing short-gap misses. Investigate possible prefix changes (system prompt/tool list differences, model changes, or isolated subagent prompts)."
+            : "턴 간격이 대부분 5분 이내이므로 1h TTL 설정을 권하지 않습니다. 1h 쓰기는 1.25x → 2.0x(+60%)로 비싸질 뿐 짧은 간격 미스를 막지 못합니다. 프리픽스 변경 가능성(서브에이전트별 도구/시스템 프롬프트 차이·모델 변경 등)을 먼저 확인하세요.",
+        docUrl: DOC_URLS.promptCaching,
+        autoFixable: false,
+      });
+    } else {
+      prescriptions.push({
+        cause: "subagent_low_hit",
+        severity: "info",
+        title:
+          lang === "en"
+            ? "Observed low subagent cache hit rate (facts only)"
+            : "서브에이전트 캐시 적중률 낮음 (관찰 사실)",
+        evidence: evidenceParts.join(" · "),
+        action:
+          lang === "en"
+            ? "Documented facts only: subagents use a 5m cache TTL (subscriber main chats default to 1h; API key/cloud provider/usage credits default both to 5m), and official /usage & default statusLine report the main conversation only. Not enough multi-turn timestamp gaps to judge TTL expiry — do not switch to 1h blindly (2.0x vs 1.25x write, +60%)."
+            : "공식 문서 기준 사실: 구독 기본 한도 내 메인 대화는 1h, 서브에이전트는 5m이며 API 키·클라우드·추가 크레딧은 둘 다 5m가 기본입니다. /usage·statusLine 기본 표시는 메인 대화만 포함합니다. 턴 간격 표본이 부족해 TTL 만료 여부를 단정할 수 없어 1h 전환(2.0x vs 1.25x, +60%)은 권하지 않습니다.",
+        docUrl: DOC_URLS.promptCaching,
+        autoFixable: false,
+      });
+    }
   }
 
   // 5. likely_server_side
@@ -397,6 +478,6 @@ export function formatFixReport(report, options = {}) {
   return `${lines.join("\n")}\n`;
 }
 
-export function applyFixToProject(targetDir = ".") {
-  return applyVolatileHeaderFix(targetDir);
+export function applyFixToProject(targetDir = ".", options = {}) {
+  return applyVolatileHeaderFix(targetDir, options);
 }

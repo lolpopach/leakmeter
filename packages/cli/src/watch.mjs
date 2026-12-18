@@ -147,6 +147,11 @@ export function renderWatchFrame(snapshot, options = {}) {
   const nowMs = snapshot.updatedAtMs ?? Date.now();
 
   // 2. Subscriber Rate Limits & Observed Miss Delta
+  const isSubscriber = Boolean(
+    !options.apiMode &&
+      limitSummary &&
+      (limitSummary.latestFiveHour || limitSummary.latestSevenDay),
+  );
   if (limitSummary && (limitSummary.latestFiveHour || limitSummary.latestSevenDay)) {
     const winParts = [];
     if (limitSummary.latestFiveHour) {
@@ -237,24 +242,40 @@ export function renderWatchFrame(snapshot, options = {}) {
   lines.push(fitLine(hitLine, width));
 
   if (st) {
-    const bustUsd = `$${st.avoidableBustExtraUsd.toFixed(2)}`;
-    const spendUsd = `$${st.estimatedActualCostUsd.toFixed(2)}`;
     const ttlC = st.bustByReason.ttlExpiry.events;
     const preC = st.bustByReason.prefixMutation.events;
     const modC = st.bustByReason.modelSwitch.events;
-    lines.push(
-      fitLine(
-        `${c.bold("누수(중도붕괴)")} ${st.avoidableBustExtraUsd > 0 ? c.yellow(bustUsd) : c.green(bustUsd)} ` +
-          `(${st.cacheBustEvents}회: TTL ${ttlC} · Prefix ${preC} · Model ${modC})  |  지출 ${spendUsd}`,
-        width,
-      ),
-    );
-    lines.push(
-      fitLine(
-        `${c.dim("3-Bucket:")} 콜드 $${st.coldStartExtraUsd.toFixed(2)} | 정상증가 $${st.incrementalExtraUsd.toFixed(2)} | 중도붕괴 $${st.avoidableBustExtraUsd.toFixed(2)} (${st.sessionsCount}세션 · ${st.turnsCount.toLocaleString()}턴)`,
-        width,
-      ),
-    );
+    if (isSubscriber) {
+      lines.push(
+        fitLine(
+          `${c.bold("중도붕괴")} ${st.cacheBustEvents > 0 ? c.yellow(`${st.cacheBustEvents}회`) : c.green("0회")} ` +
+            `(TTL ${ttlC} · Prefix ${preC} · Model ${modC})  |  재작성 ${st.cacheBustWriteTokens.toLocaleString()}t`,
+          width,
+        ),
+      );
+      lines.push(
+        fitLine(
+          `${c.dim("3-Bucket:")} 콜드 ${st.coldStartWriteTokens.toLocaleString()}t | 정상증가 ${st.incrementalWriteTokens.toLocaleString()}t | 중도붕괴 ${st.cacheBustWriteTokens.toLocaleString()}t (${st.sessionsCount}세션 · ${st.turnsCount.toLocaleString()}턴)`,
+          width,
+        ),
+      );
+    } else {
+      const bustUsd = `$${st.avoidableBustExtraUsd.toFixed(2)}`;
+      const spendUsd = `$${st.estimatedActualCostUsd.toFixed(2)}`;
+      lines.push(
+        fitLine(
+          `${c.bold("누수(중도붕괴)")} ${st.avoidableBustExtraUsd > 0 ? c.yellow(bustUsd) : c.green(bustUsd)} ` +
+            `(${st.cacheBustEvents}회: TTL ${ttlC} · Prefix ${preC} · Model ${modC})  |  지출 ${spendUsd}`,
+          width,
+        ),
+      );
+      lines.push(
+        fitLine(
+          `${c.dim("3-Bucket:")} 콜드 $${st.coldStartExtraUsd.toFixed(2)} | 정상증가 $${st.incrementalExtraUsd.toFixed(2)} | 중도붕괴 $${st.avoidableBustExtraUsd.toFixed(2)} (${st.sessionsCount}세션 · ${st.turnsCount.toLocaleString()}턴)`,
+          width,
+        ),
+      );
+    }
   } else {
     lines.push(fitLine(c.dim("최근 세션 JSONL 로그 없음"), width));
   }
@@ -273,9 +294,14 @@ export function renderWatchFrame(snapshot, options = {}) {
       const bar = makeBar(pt.cacheHitRatePct, 10);
       const rate = `${pt.cacheHitRatePct.toFixed(1).padStart(5)}%`;
       const bustCnt = `bust ${String(pt.bustEvents).padStart(2)}x`;
-      const bustUsd = `$${pt.bustExtraUsd.toFixed(2).padStart(6)}`;
-      const row = `  ${mmdd}  ${turns}  ${pt.cacheHitRatePct >= 90 ? c.green(bar) : c.yellow(bar)}  ${rate}  ${bustCnt}  ${pt.bustExtraUsd > 0 ? c.yellow(bustUsd) : c.dim(bustUsd)}`;
-      lines.push(fitLine(row, width));
+      if (isSubscriber) {
+        const row = `  ${mmdd}  ${turns}  ${pt.cacheHitRatePct >= 90 ? c.green(bar) : c.yellow(bar)}  ${rate}  ${pt.bustEvents > 0 ? c.yellow(bustCnt) : c.dim(bustCnt)}`;
+        lines.push(fitLine(row, width));
+      } else {
+        const bustUsd = `$${pt.bustExtraUsd.toFixed(2).padStart(6)}`;
+        const row = `  ${mmdd}  ${turns}  ${pt.cacheHitRatePct >= 90 ? c.green(bar) : c.yellow(bar)}  ${rate}  ${bustCnt}  ${pt.bustExtraUsd > 0 ? c.yellow(bustUsd) : c.dim(bustUsd)}`;
+        lines.push(fitLine(row, width));
+      }
     }
   }
 
@@ -283,7 +309,16 @@ export function renderWatchFrame(snapshot, options = {}) {
 
   // 4. Top 5 Worst Sessions (Strictly Anonymized)
   lines.push(
-    fitLine(c.bold(c.cyan("최악 세션 Top 5 (익명 ID · 턴수 · 누수액)")), width),
+    fitLine(
+      c.bold(
+        c.cyan(
+          isSubscriber
+            ? "최악 세션 Top 5 (익명 ID · 턴수 · 붕괴)"
+            : "최악 세션 Top 5 (익명 ID · 턴수 · 누수액)",
+        ),
+      ),
+      width,
+    ),
   );
   const worst = (st?.worstSessions ?? []).slice(0, 5);
   if (worst.length === 0) {
@@ -294,9 +329,15 @@ export function renderWatchFrame(snapshot, options = {}) {
       const turns = `${String(w.turns).padStart(4)}t`;
       const hit = `hit ${w.cacheHitRatePct.toFixed(1).padStart(5)}%`;
       const bust = `bust ${String(w.bustEvents).padStart(2)}x`;
-      const usd = `$${w.avoidableBustExtraUsd.toFixed(2).padStart(6)}`;
-      const line = `  ${label} ${turns}  ${hit}  ${bust}  ${w.avoidableBustExtraUsd > 0 ? c.yellow(usd) : c.dim(usd)}`;
-      lines.push(fitLine(line, width));
+      if (isSubscriber) {
+        const tok = `${Math.round((w.bustWriteTokens ?? 0) / 1000).toLocaleString().padStart(5)}Kt`;
+        const line = `  ${label} ${turns}  ${hit}  ${bust}  ${w.bustEvents > 0 ? c.yellow(tok) : c.dim(tok)}`;
+        lines.push(fitLine(line, width));
+      } else {
+        const usd = `$${w.avoidableBustExtraUsd.toFixed(2).padStart(6)}`;
+        const line = `  ${label} ${turns}  ${hit}  ${bust}  ${w.avoidableBustExtraUsd > 0 ? c.yellow(usd) : c.dim(usd)}`;
+        lines.push(fitLine(line, width));
+      }
     }
   }
 

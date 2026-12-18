@@ -284,6 +284,19 @@ export interface SubscriberLimitSummary {
   topPrescriptionKo?: string;
 }
 
+export interface SubagentGapStats {
+  chainsCount: number;
+  gapPairs: number;
+  over5mPairs: number;
+  over5mBusts: number;
+  shortBusts: number;
+  modelSwitchBusts: number;
+  totalNonModelBusts: number;
+  over5mSharePct: number | null;
+  over5mRecacheTokens: number;
+  write5mTokens: number;
+}
+
 export interface SessionCacheTelemetry {
   days: number;
   isDemoSample?: boolean;
@@ -324,6 +337,7 @@ export interface SessionCacheTelemetry {
   worstSessions: WorstCacheSessionSummary[];
   prescriptions: CacheRecoveryPrescription[];
   subscriberSummary?: SubscriberLimitSummary;
+  subagentGapStats?: SubagentGapStats;
 }
 
 export interface JsonlStreamProgress {

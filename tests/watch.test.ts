@@ -135,9 +135,24 @@ describe("leakmeter watch terminal dashboard", () => {
         expect(plain).toContain("최악 세션 Top 5");
         expect(plain).toContain("설정 진단 요약");
         expect(plain).toContain("Session #1");
+        expect(plain).not.toContain("$"); // subscriber mode hides $
         expect(plain).not.toContain("raw-secret-uuid-999");
         expect(plain).not.toContain("RAW_PROMPT_MUST_NEVER_RENDER");
       }
+
+      // API mode (no rate-limit observations) keeps $ figures
+      const apiSnapshot = collectWatchSnapshot({
+        days: 7,
+        targetDir: tmpDir,
+        homeDir: tmpDir,
+        claudeProjectsDir: path.join(tmpDir, "claude-logs"),
+        cacheDir: path.join(tmpDir, "empty-obs-cache"),
+        projectOnly: true,
+        nowMs,
+        observations: [],
+      });
+      const apiPlain = stripAnsi(renderWatchFrame(apiSnapshot, { width: 100, color: false }));
+      expect(apiPlain).toContain("$");
 
       // End-to-end --once run
       const cliBin = path.resolve(process.cwd(), "packages/cli/bin/leakmeter.mjs");

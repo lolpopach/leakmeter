@@ -1,43 +1,76 @@
 # leakmeter
 
-**Leakmeter by ERA** — Zero-dependency Claude Code statusline meter & local prompt-cache leak X-Ray.
+**Leakmeter by ERA** — 서브에이전트 캐시가 조용히 무너지는 걸 잡는 계량기. Zero-dependency Claude Code statusline meter & local prompt-cache leak X-Ray.
 
-Measures subscriber 5h/7d limits alongside main cache hit rate, subagent 5m-TTL hit rate (omitted by official `/usage` & `statusLine`), miss causes, active TTL countdown, and 7-day history. Runs 100% locally on Node.js 22+ with **0 bytes uploaded** and **no prompt text read or printed**. Dollar leak (`$`) is shown by default only for API users (when `rate_limits` is absent).
+```text
+› 5h 42% ↺2:10 · 캐시 96.6% · 서브 16.5% ⚠ · 미스 2 도구변경 · TTL 47:12
+```
+*(캐시 96.6%·서브 16.5%는 이 Mac 7일 실측치: 메인 2,445턴 vs 서브 16턴 / 5h·미스·TTL은 데모 예시)*
+
+Official `prompt_cache` and `/usage` track the **main conversation only** (and `subagentStatusLine` was removed in v2.1.323). Leakmeter separates subagent 5m-TTL cache hit rates and >5m expiry ratios in real time alongside main cache, subscriber 5h/7d limits, active TTL countdown, and 7-day observations. Runs 100% locally on Node.js 22+ with **0 bytes uploaded** and **no prompt text read or printed**. Dollar leak (`$`) is shown by default only for API users (when `rate_limits` is absent).
 
 > Observed post-miss limit `%` deltas are **observational only (not causal)** — subscription limits are shared with `claude.ai` and other devices.
 
 ## Quick Start
 
 ```bash
-# Install into ~/.claude/settings.json (backs up; never overwrites an existing statusLine)
-npx -y leakmeter statusline --install
+# Install globally & register direct node path (avoids npx startup latency; backs up ~/.claude/settings.json)
+npm i -g leakmeter && leakmeter statusline --install
 
-# Live terminal dashboard (limits, observed deltas, 7-day trend, Main vs Sub, fix summary)
-npx -y leakmeter watch
+# Live terminal dashboard (limits, observed deltas, 7-day trend, Main vs Sub, fix summary; hides $ in subscriber mode)
+leakmeter watch
 
-# Cause-by-cause cache-miss prescriptions (--apply safely moves CLAUDE.md volatile header lines)
-npx -y leakmeter fix
+# Cause-by-cause cache-miss prescriptions (subagent >5m expiry ratio + safe --apply for high-impact lines)
+leakmeter fix
+leakmeter fix --apply
+leakmeter fix --apply --include-low-impact   # opt-in for date-only header lines
 
-# One-shot 7-day cache X-Ray + startup config audit
-npx -y leakmeter --sessions 7d
+# One-shot 7-day cache X-Ray + startup config audit (emits local #report= hash by default)
+leakmeter --sessions 7d
+leakmeter --sessions 7d --base-url https://your-viewer.example
 ```
+
+*(Note: `p95 < 100ms` applies to direct execution via the installed absolute path, not `npx -y`.)*
 
 ## Commands
 
 - `leakmeter statusline [--install] [--lang ko|en] [--transcript <path>]`
   - Reads Claude Code hook stdin JSON (`rate_limits` & `prompt_cache` prioritized when present; falls back to incremental byte-offset JSONL tail reads for older versions/API and always for subagents).
-  - Logs compact 7-day rate-limit observations (`ts`, hashed session, `5h %`, `resets_at`, `misses`, `miss_recache_tokens`) to the temp cache folder (size-capped; never diffs across `resets_at` boundaries).
-  - `--install` writes `npx -y leakmeter statusline` to `~/.claude/settings.json` after creating a timestamped backup. Existing `statusLine` entries are never overwritten; legacy `contextdiet` entries are recognized as Leakmeter's own.
+  - Formats TTL >60 minutes as `1h12m`.
+  - Deduplicates consecutive identical rate-limit observations `(sid, h5Pct, d7Pct, misses, missRecacheTokens, missCauses)` before appending to the 7-day temp cache log.
+  - `--install` writes `node "<abs>/bin/leakmeter.mjs" statusline` to `~/.claude/settings.json` (warns if running from an ephemeral `_npx` cache path). Prints `Already installed` without creating a backup when Leakmeter is already configured. Foreign and legacy `contextdiet` entries are backed up and preserved.
 - `leakmeter watch [path] [--days 7] [--interval 3000] [--once]`
-  - Live terminal dashboard with 5h/7d limits, observed post-miss deltas ("observational, not causal"), miss cause distribution, prescription summary, 7-day trend, Main vs Subagent split, and config diagnostics.
-- `leakmeter fix [path] [--days 7] [--apply] [--undo] [--json]`
-  - Prints cause-by-cause prescriptions (`system_prompt_changed`, `tools_changed`, `ttl_expired_5m`, factual subagent stats, `likely_server_side`) with evidence numbers, line numbers/rule names only (no raw text), and official doc links.
-  - `--apply` safely moves volatile header lines from `CLAUDE.md` top 35 lines to `docs/volatile-metadata.md` with `.leakmeter-backup` rollback (`--undo`).
+  - Live terminal dashboard with 5h/7d limits, observed post-miss deltas ("observational, not causal"), miss cause distribution, prescription summary, 7-day trend, Main vs Subagent split, and config diagnostics. Hides `$` figures in subscriber mode.
+- `leakmeter fix [path] [--days 7] [--apply] [--include-low-impact] [--undo] [--json]`
+  - Prints cause-by-cause prescriptions (`system_prompt_changed`, `tools_changed`, `ttl_expired_5m`, `subagent_low_hit`, `likely_server_side`) with evidence numbers, line numbers/rule names only (no raw text), and official doc links.
+  - For `subagent_low_hit`: measures how often subagent gaps/busts exceeded 5 minutes. Suggests `subagentPromptCacheTtl: "1h"` (v2.1.242+) or per-agent `experimental.cacheTtl: "1h"` (v2.1.248+) **only** when >5m expiry share is high, with the `2.0x` vs `1.25x` (+60%) write cost trade-off and official subscription/API scope. When gaps are short, honestly points to possible prefix changes instead.
+  - `--apply` safely moves **high-impact** volatile header lines from `CLAUDE.md` top 35 lines to `docs/volatile-metadata.md` with `.leakmeter-backup` rollback (`--undo`). Date-only (low-impact) lines require `--include-low-impact`.
 - `leakmeter [path] [options]`
   - `--project-only`: Skip `~/.claude` and desktop MCP configs.
-  - `--sessions [days]`: Audit `~/.claude/projects` JSONL 3-bucket cache anatomy (default: `7d`).
-  - `--apply` / `--undo`: Safely slim `CLAUDE.md` / `AGENTS.md` with `.leakmeter-backup/<timestamp>/` rollback (`--undo` also reads legacy `.contextdiet-backup`).
-  - `--json` / `--url`: Emit sanitized JSON or a local `#report=` URL hash.
+  - `--sessions [days]`: Audit `~/.claude/projects` JSONL 3-bucket cache anatomy (default: `7d`). Parallel subagents are tracked per agent/file chain.
+  - `--apply` / `--undo`: Safely slim `CLAUDE.md` / `AGENTS.md` with `.leakmeter-backup/<timestamp>/` rollback (never deletes unarchived code blocks or protected core sections; validates symlinks stay inside project root; `--undo` also reads legacy `.contextdiet-backup`).
+  - `--json` / `--url` / `--base-url <url>`: Emit sanitized JSON or a local `#report=` hash (prepend a viewer URL only when `--base-url` is provided).
+
+## Comparison (verified 2026-12-19)
+
+| Feature | Claude Code `/usage`·`statusLine` | `ccusage statusline` (v20.1.3) | `ccstatusline` (v2.2.34) | `@owloops/claude-powerline` (v1.34.0) | Leakmeter |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `5h`/`7d` limits & reset | Yes (`rate_limits`) | No *(5h billing block est.)* | Yes (with forecast timers) | Yes (`rate_limits`, pace, thresholds) | Supporting readout |
+| Main cache hit / misses / causes / timer | Yes (`prompt_cache`, v2.1.251+) | No | Yes (`Cache Misses`, `Last Cache Miss`, `Cache Timer`) | `Cache Timer` (elapsed/remaining) | Supporting readout |
+| 24h/7d attribution & `f to fix` | Yes (`d`/`w`, `f to fix` v2.1.305+) | Daily/monthly cost | Daily spend & forecast | Block/weekly usage | — |
+| **Live subagent cache split** | **No (main only; `subagentStatusLine` removed v2.1.323)** | No | No *(relies on official `prompt_cache`)* | `--agent` name only | **Yes (`Sub XX% ⚠`)** |
+| **Deterministic fix + backup/`--undo`** | General tips / `f` prompt | No | No | No | **Yes (lines, `.mcp.json`, >5m TTL trade-off, `--apply`/`--undo`)** |
+| **7d post-miss limit delta log** | No *(single snapshot)* | No | No | No | **Yes (deduped, observed, not causal)** |
+
+Sources (verified 2026-12-19):
+- [statusLine docs](https://code.claude.com/docs/en/statusline.md)
+- [`/usage` & `f to fix` docs](https://code.claude.com/docs/en/costs.md)
+- [Prompt caching docs](https://code.claude.com/docs/en/prompt-caching.md)
+- [Sub-agents (`experimental.cacheTtl`) docs](https://code.claude.com/docs/en/sub-agents.md)
+- [Claude Code CHANGELOG](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)
+- [`ryoppippi/ccusage`](https://github.com/ryoppippi/ccusage/blob/main/docs/guide/statusline.md)
+- [`sirmalloc/ccstatusline`](https://github.com/sirmalloc/ccstatusline)
+- [`Owloops/claude-powerline`](https://github.com/Owloops/claude-powerline)
 
 ## Privacy
 

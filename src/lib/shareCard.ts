@@ -417,172 +417,174 @@ function renderSubscriberCard(params: {
   ctx.font = `400 ${isSq ? 38 : 29}px ${FONT_SERIF}`;
   ctx.fillText(
     lang === "ko"
-      ? `최근 ${st.days}일 캐시 · 한도 계측${isDemo ? " (데모)" : ""}`
-      : `${st.days}-Day Cache & Limit Meter${isDemo ? " (Demo)" : ""}`,
+      ? `서브에이전트 캐시 격차 계측${isDemo ? " (데모)" : ""}`
+      : `Subagent Cache Gap Meter${isDemo ? " (Demo)" : ""}`,
     innerX,
     y + 18,
   );
-  y += isSq ? 54 : 38;
+  y += isSq ? 52 : 36;
 
-  // Row 1: Main vs Subagent hit bars (left 56%) + Observed post-miss limit delta (right 44%)
-  const heroH = isSq ? 222 : 156;
-  const gap = 20;
-  const leftW = Math.round(innerW * 0.56);
-  const rightW = innerW - leftW - gap;
+  // Row 1 (HERO): Full-width Main vs Subagent cache gap plate
+  const mainRate = st.mainCacheHitRatePct ?? st.cacheHitRatePct;
+  const subRate = st.subagentCacheHitRatePct;
+  const gapPp =
+    subRate !== null ? Number((mainRate - subRate).toFixed(1)) : null;
+  const subLow = subRate !== null && subRate < 50;
 
-  strokeSharpRect(ctx, innerX, y, leftW, heroH, p.borderStrong, 1);
+  const heroH = isSq ? 216 : 148;
+  fillSharpRect(ctx, innerX, y, innerW, heroH, subLow ? p.leakSoft : p.bgCard);
+  strokeSharpRect(ctx, innerX, y, innerW, heroH, subLow ? p.leak : p.borderStrong, 2);
 
-  const lx = innerX + 24;
-  const lw = leftW - 48;
-  ctx.fillStyle = p.textMuted;
+  const hx = innerX + 26;
+  const hw = innerW - 52;
+  ctx.fillStyle = subLow ? p.leak : p.textMuted;
   ctx.font = `700 12px ${FONT_MONO}`;
   ctx.fillText(
     lang === "ko"
-      ? "01 / 메인 vs 서브에이전트 적중률"
-      : "01 / MAIN VS SUBAGENT HIT RATE",
-    lx,
-    y + (isSq ? 26 : 21),
+      ? "01 / 메인 vs 서브에이전트 캐시 적중률 (공식 화면 미포함)"
+      : "01 / MAIN VS SUBAGENT CACHE HIT RATE (HIDDEN FROM BUILT-IN VIEWS)",
+    hx,
+    y + (isSq ? 26 : 20),
   );
 
-  const mainRate = st.mainCacheHitRatePct ?? st.cacheHitRatePct;
-  const subRate = st.subagentCacheHitRatePct;
+  // Right-hand gap badge inside hero box
+  const gapColW = isSq ? 236 : 196;
+  const barsW = hw - gapColW - 28;
+  const gapX = hx + barsW + 28;
 
-  const mY = y + (isSq ? 66 : 50);
-  ctx.fillStyle = p.textPrimary;
-  ctx.font = `600 ${isSq ? 18 : 14}px ${FONT_SANS}`;
+  // Vertical rule separating bars and gap number
+  ctx.strokeStyle = subLow ? p.leak : p.border;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(gapX - 14, y + (isSq ? 46 : 36));
+  ctx.lineTo(gapX - 14, y + heroH - (isSq ? 20 : 14));
+  ctx.stroke();
+
+  // Main bar (secondary/baseline)
+  const mY = y + (isSq ? 66 : 48);
+  ctx.fillStyle = p.textSecondary;
+  ctx.font = `600 ${isSq ? 17 : 13}px ${FONT_SANS}`;
   ctx.fillText(
     lang === "ko"
-      ? `메인 (${st.mainTurns.toLocaleString()}턴)`
-      : `Main (${st.mainTurns.toLocaleString()} turns)`,
-    lx,
+      ? `메인 대화 (${st.mainTurns.toLocaleString()}턴)`
+      : `Main chat (${st.mainTurns.toLocaleString()} turns)`,
+    hx,
     mY,
   );
   ctx.textAlign = "right";
   ctx.fillStyle = p.textPrimary;
   ctx.font = `700 ${isSq ? 26 : 20}px ${FONT_MONO}`;
-  ctx.fillText(`${mainRate}%`, lx + lw, mY);
+  ctx.fillText(`${mainRate}%`, hx + barsW, mY);
   ctx.textAlign = "left";
 
   ctx.fillStyle = p.barTrack;
-  ctx.fillRect(lx, mY + 16, lw, 12);
+  ctx.fillRect(hx, mY + 14, barsW, isSq ? 14 : 11);
   ctx.fillStyle = p.textPrimary;
   ctx.fillRect(
-    lx,
-    mY + 16,
-    Math.max(10, Math.round((mainRate / 100) * lw)),
-    12,
+    hx,
+    mY + 14,
+    Math.max(10, Math.round((mainRate / 100) * barsW)),
+    isSq ? 14 : 11,
   );
 
-  const sY = y + (isSq ? 138 : 102);
-  const subLow = subRate !== null && subRate < 50;
-  ctx.fillStyle = p.textPrimary;
-  ctx.font = `600 ${isSq ? 18 : 14}px ${FONT_SANS}`;
+  // Subagent bar (HERO alert)
+  const sY = y + (isSq ? 136 : 96);
+  ctx.fillStyle = subLow ? p.leak : p.textPrimary;
+  ctx.font = `700 ${isSq ? 19 : 14}px ${FONT_SANS}`;
   ctx.fillText(
     lang === "ko"
       ? `서브에이전트 (${st.subagentTurns.toLocaleString()}턴)`
-      : `Subagent (${st.subagentTurns.toLocaleString()} turns)`,
-    lx,
+      : `Subagents (${st.subagentTurns.toLocaleString()} turns)`,
+    hx,
     sY,
   );
   ctx.textAlign = "right";
   ctx.fillStyle = subLow ? p.leak : p.textPrimary;
-  ctx.font = `700 ${isSq ? 26 : 20}px ${FONT_MONO}`;
-  ctx.fillText(subRate !== null ? `${subRate}%` : "N/A", lx + lw, sY);
+  ctx.font = `700 ${isSq ? 30 : 22}px ${FONT_MONO}`;
+  ctx.fillText(subRate !== null ? `${subRate}%` : "N/A", hx + barsW, sY);
   ctx.textAlign = "left";
 
   ctx.fillStyle = p.barTrack;
-  ctx.fillRect(lx, sY + 16, lw, 12);
+  ctx.fillRect(hx, sY + 15, barsW, isSq ? 18 : 13);
   ctx.fillStyle = subLow ? p.leak : p.textSecondary;
   ctx.fillRect(
-    lx,
-    sY + 16,
-    subRate !== null ? Math.max(8, Math.round((subRate / 100) * lw)) : 0,
-    12,
+    hx,
+    sY + 15,
+    subRate !== null ? Math.max(8, Math.round((subRate / 100) * barsW)) : 0,
+    isSq ? 18 : 13,
   );
 
   ctx.fillStyle = p.textMuted;
-  ctx.font = `500 ${isSq ? 12 : 11}px ${FONT_SANS}`;
+  ctx.font = `500 ${isSq ? 12 : 10}px ${FONT_SANS}`;
   ctx.fillText(
     lang === "ko"
-      ? "구독 메인 기본 1시간 · 서브에이전트 5분 유지"
-      : "Main default 1h cache · Subagent 5m cache",
-    lx,
-    y + heroH - (isSq ? 22 : 15),
+      ? "구독 기본 한도 내 메인 1h · 서브 5m TTL (공식 문서 기준)"
+      : "Main 1h default · Subagent 5m TTL within subscription plan",
+    hx,
+    y + heroH - (isSq ? 18 : 12),
   );
 
-  // Right Box: Post-miss observed limit delta (NOT causal)
-  const rx = innerX + leftW + gap;
-  fillSharpRect(ctx, rx, y, rightW, heroH, p.leakSoft);
-  strokeSharpRect(ctx, rx, y, rightW, heroH, p.leak, 1);
-
-  const rPad = 24;
-  ctx.fillStyle = p.leak;
-  ctx.font = `700 12px ${FONT_MONO}`;
+  // Right hero stat: Gap (%p)
+  ctx.fillStyle = p.textMuted;
+  ctx.font = `700 ${isSq ? 12 : 10}px ${FONT_MONO}`;
   ctx.fillText(
-    lang === "ko" ? "02 / 미스 직후 한도 변화" : "02 / POST-MISS LIMIT DELTA",
-    rx + rPad,
-    y + (isSq ? 26 : 21),
+    lang === "ko" ? "적중률 격차" : "HIT-RATE GAP",
+    gapX,
+    y + (isSq ? 62 : 46),
   );
-
+  ctx.fillStyle = subLow ? p.leak : p.textPrimary;
+  ctx.font = `700 ${isSq ? 52 : 36}px ${FONT_MONO}`;
+  ctx.fillText(
+    gapPp !== null ? `-${gapPp}%p` : "N/A",
+    gapX,
+    y + (isSq ? 116 : 84),
+  );
   ctx.fillStyle = p.textSecondary;
   ctx.font = `600 ${isSq ? 13 : 11}px ${FONT_SANS}`;
-  ctx.fillText(
-    isDemo
+  drawFittedText(
+    ctx,
+    subLow
       ? lang === "ko"
-        ? "데모 · 관찰값, 인과 아님"
-        : "Demo · observed, not causal"
+        ? "서브 캐시가 조용히 깨지는 중"
+        : "Subagent cache quietly missing"
       : lang === "ko"
-        ? "관찰값, 인과 아님"
-        : "Observed, not causal",
-    rx + rPad,
-    y + (isSq ? 48 : 39),
+        ? "서브 캐시 양호"
+        : "Subagent cache healthy",
+    gapX,
+    y + (isSq ? 156 : 112),
+    gapColW,
   );
 
   const delta = st.subscriberSummary?.observedMissLimitDeltaPct;
   const intervals = st.subscriberSummary?.observedMissIntervals;
   const hasDelta = typeof delta === "number" && Number.isFinite(delta);
-
-  ctx.fillStyle = hasDelta ? p.leak : p.textMuted;
-  ctx.font = `700 ${isSq ? (hasDelta ? 58 : 44) : hasDelta ? 42 : 30}px ${FONT_MONO}`;
-  ctx.fillText(
-    hasDelta ? `${delta >= 0 ? "+" : ""}${delta}%p` : lang === "ko" ? "미수집" : "N/A",
-    rx + rPad,
-    y + (isSq ? 114 : 84),
-  );
-
   const causes = getSubscriberBreakdown(st);
-  ctx.fillStyle = p.textPrimary;
-  ctx.font = `600 ${isSq ? 15 : 12}px ${FONT_SANS}`;
-  const subDeltaLine = hasDelta
-    ? lang === "ko"
-      ? `${st.days}일 미스 ${causes.total}회${intervals ? ` · 관찰 구간 ${intervals}회` : ""}`
-      : `${causes.total} misses / ${st.days}d${intervals ? ` · ${intervals} intervals` : ""}`
-    : lang === "ko"
-      ? "상태줄 훅 설치 후 7일 누적"
-      : "Install statusLine hook to log 7d";
-  drawFittedText(ctx, subDeltaLine, rx + rPad, y + (isSq ? 164 : 116), rightW - rPad * 2);
 
   ctx.fillStyle = p.textMuted;
-  ctx.font = `500 ${isSq ? 12 : 10}px ${FONT_SANS}`;
+  ctx.font = `500 ${isSq ? 11 : 10}px ${FONT_MONO}`;
   drawFittedText(
     ctx,
-    lang === "ko"
-      ? "claude.ai · 다른 기기 사용과 섞일 수 있음"
-      : "Shared with claude.ai & other devices",
-    rx + rPad,
-    y + heroH - (isSq ? 22 : 15),
-    rightW - rPad * 2,
+    hasDelta
+      ? lang === "ko"
+        ? `미스 후 5h ${delta >= 0 ? "+" : ""}${delta}%p (관찰, 인과 아님)`
+        : `Post-miss 5h ${delta >= 0 ? "+" : ""}${delta}%p (obs.)`
+      : lang === "ko"
+        ? `${st.days}일 미스 ${causes.total}회${intervals ? ` · ${intervals}구간` : ""}`
+        : `${causes.total} misses / ${st.days}d`,
+    gapX,
+    y + heroH - (isSq ? 18 : 12),
+    gapColW,
   );
 
-  y += heroH + (isSq ? 28 : 18);
+  y += heroH + (isSq ? 24 : 16);
 
   // Row 2: 7-day miss count & cause distribution (4 causes)
   ctx.fillStyle = p.textMuted;
   ctx.font = `700 12px ${FONT_MONO}`;
   ctx.fillText(
     lang === "ko"
-      ? `03 / ${st.days}일 미스 원인 분포`
-      : `03 / ${st.days}D MISS CAUSES`,
+      ? `02 / ${st.days}일 미스 원인 분포`
+      : `02 / ${st.days}D MISS CAUSES`,
     innerX,
     y,
   );
@@ -591,8 +593,8 @@ function renderSubscriberCard(params: {
   ctx.font = `700 12px ${FONT_MONO}`;
   ctx.fillText(
     lang === "ko"
-      ? `총 ${causes.total}회 미스${isDemo ? " (데모)" : ""}`
-      : `${causes.total} TOTAL MISSES${isDemo ? " (DEMO)" : ""}`,
+      ? `총 ${causes.total}회 미스${hasDelta ? ` · 5h +${delta}%p(관찰)` : ""}${isDemo ? " (데모)" : ""}`
+      : `${causes.total} MISSES${hasDelta ? ` · 5h +${delta}%p (obs.)` : ""}${isDemo ? " (DEMO)" : ""}`,
     innerX + innerW,
     y,
   );
@@ -706,14 +708,14 @@ function renderSubscriberCard(params: {
   ctx.fillStyle = p.textMuted;
   ctx.font = `700 12px ${FONT_MONO}`;
   ctx.fillText(
-    lang === "ko" ? "04 / 처방 1줄" : "04 / ONE-LINE FIX",
+    lang === "ko" ? "03 / 처방 1줄" : "03 / ONE-LINE FIX",
     innerX + 24,
     y + (isSq ? 26 : 20),
   );
   ctx.textAlign = "right";
   ctx.fillStyle = p.textMuted;
   ctx.font = `600 11px ${FONT_MONO}`;
-  ctx.fillText("npx -y leakmeter fix", innerX + innerW - 22, y + (isSq ? 26 : 20));
+  ctx.fillText("leakmeter fix", innerX + innerW - 22, y + (isSq ? 26 : 20));
   ctx.textAlign = "left";
 
   const oneLineFix = getSubscriberOneLineFix(st, lang, causes);
@@ -738,8 +740,8 @@ function renderSubscriberCard(params: {
     ctx.font = `700 12px ${FONT_MONO}`;
     ctx.fillText(
       lang === "ko"
-        ? `05 / ${st.days}일 일별 미스 횟수 추이 (${st.sessionsCount}세션 · ${st.turnsCount.toLocaleString()}턴)`
-        : `05 / DAILY MISS COUNT (${st.sessionsCount} SESSIONS · ${st.turnsCount.toLocaleString()} TURNS)`,
+        ? `04 / ${st.days}일 일별 미스 횟수 추이 (${st.sessionsCount}세션 · ${st.turnsCount.toLocaleString()}턴)`
+        : `04 / DAILY MISS COUNT (${st.sessionsCount} SESSIONS · ${st.turnsCount.toLocaleString()} TURNS)`,
       innerX + 22,
       y + 24,
     );

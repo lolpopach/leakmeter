@@ -654,14 +654,14 @@ export function InputZone({
 
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-white/20 bg-black/30 px-3.5 py-2.5 font-mono text-xs">
                 <code className="text-[var(--terminal-fg)]">
-                  npx -y leakmeter statusline --install
+                  npm i -g leakmeter &amp;&amp; leakmeter statusline --install
                 </code>
                 <button
                   type="button"
                   onClick={() =>
                     void copyText(
                       "cli-main",
-                      "npx -y leakmeter statusline --install",
+                      "npm i -g leakmeter && leakmeter statusline --install",
                     )
                   }
                   className="inline-flex h-7 items-center gap-1.5 rounded-[2px] border border-white/25 px-2.5 text-xs font-medium text-[var(--terminal-fg)] transition hover:bg-white hover:text-[#16140f]"

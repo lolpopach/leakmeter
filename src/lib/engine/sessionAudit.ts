@@ -15,6 +15,7 @@ const BUST_PREFIX_MIN_TOKENS = 5_000;
 interface TurnRecord {
   sessionId: string;
   isSidechain: boolean;
+  subChainId: string;
   ts: number;
   dayKey: string;
   model: string;
@@ -308,7 +309,7 @@ export class JsonlTurnAccumulator {
     this.cutoffMs = nowMs - days * 86_400_000;
   }
 
-  ingestLine(line: string, fallbackSession: string): void {
+  ingestLine(line: string, fallbackSession: string, fileKey?: string): void {
     const trimmed = line.trim();
     if (!trimmed || !trimmed.includes('"usage"')) return;
 
@@ -370,9 +371,20 @@ export class JsonlTurnAccumulator {
         ? `uuid:${uuid}`
         : `anon:${this.anonIdx++}`;
 
+    const rawAgentId =
+      typeof obj.agentId === "string" && obj.agentId.trim()
+        ? obj.agentId.trim()
+        : typeof obj.agent_id === "string" && obj.agent_id.trim()
+          ? obj.agent_id.trim()
+          : "";
+    const subChainId = rawAgentId
+      ? `agent:${rawAgentId}`
+      : `file:${fileKey ?? fallbackSession}`;
+
     const candidate: TurnRecord = {
       sessionId: String(obj.sessionId ?? obj.session_id ?? fallbackSession),
       isSidechain: Boolean(obj.isSidechain),
+      subChainId,
       ts: tsMs,
       dayKey: tsMs > 0 ? formatDayKey(tsMs) : formatDayKey(Date.now()),
       model: String(msg?.model ?? "claude-sonnet-5-5"),
@@ -419,6 +431,14 @@ export class JsonlTurnAccumulator {
     let subCacheRead = 0;
     let subPromptTotal = 0;
     let subagentMissExtraUsd = 0;
+    let subagentGapPairs = 0;
+    let subagentOver5mPairs = 0;
+    let subagentOver5mBusts = 0;
+    let subagentShortBusts = 0;
+    let subagentModelSwitchBusts = 0;
+    let subagentOver5mRecacheTokens = 0;
+    let subagent5mWriteTokens = 0;
+    let subagentChainsCount = 0;
 
     let coldStartWriteTokens = 0;
     let coldStartExtraUsd = 0;
@@ -467,7 +487,9 @@ export class JsonlTurnAccumulator {
       ephemeral5mTokens += t.eph5m;
       ephemeral1hTokens += t.eph1h;
 
-      const chainKey = `${t.sessionId}:${t.isSidechain ? "sub" : "main"}`;
+      const chainKey = t.isSidechain
+        ? `${t.sessionId}:sub:${t.subChainId}`
+        : `${t.sessionId}:main`;
       const arr = chainGroups.get(chainKey);
       if (arr) arr.push(t);
       else chainGroups.set(chainKey, [t]);
@@ -487,6 +509,7 @@ export class JsonlTurnAccumulator {
     for (const [, turns] of chainGroups.entries()) {
       turns.sort((a, b) => a.ts - b.ts);
       const isSidechain = turns[0].isSidechain;
+      if (isSidechain) subagentChainsCount++;
       let sCacheRead = 0;
       let sPromptTotal = 0;
       let sBustEvents = 0;
@@ -514,6 +537,8 @@ export class JsonlTurnAccumulator {
           subagentTurns++;
           subCacheRead += t.cacheReadTokens;
           subPromptTotal += promptSum;
+          const accounted = t.eph5m + t.eph1h;
+          subagent5mWriteTokens += t.eph5m + Math.max(0, t.cacheCreationTokens - accounted);
         } else {
           mainTurns++;
           mainCacheRead += t.cacheReadTokens;
@@ -558,6 +583,12 @@ export class JsonlTurnAccumulator {
           }
         } else {
           const prev = turns[i - 1];
+          const gapSecAll =
+            prev.ts > 0 && t.ts > prev.ts ? (t.ts - prev.ts) / 1000 : null;
+          if (isSidechain && gapSecAll !== null) {
+            subagentGapPairs++;
+            if (gapSecAll > 300) subagentOver5mPairs++;
+          }
           const prevCtx = prev.cacheReadTokens + prev.cacheCreationTokens;
           const isMidSessionBust =
             prevCtx >= BUST_PREFIX_MIN_TOKENS &&
@@ -577,24 +608,29 @@ export class JsonlTurnAccumulator {
 
             const prevUsed1h = prev.eph1h > prev.eph5m;
             const ttlThresholdSec = prevUsed1h ? 3600 : 300;
-            const gapSec =
-              prev.ts > 0 && t.ts > prev.ts ? (t.ts - prev.ts) / 1000 : 0;
+            const gapSec = gapSecAll ?? 0;
 
             if (normalizeModelFamily(prev.model) !== mFamily) {
               bustByReason.modelSwitch.events++;
               bustByReason.modelSwitch.tokens += t.cacheCreationTokens;
               bustByReason.modelSwitch.extraUsd += surcharge;
               reasonCounts.model_switch++;
+              if (isSidechain) subagentModelSwitchBusts++;
             } else if (gapSec > ttlThresholdSec) {
               bustByReason.ttlExpiry.events++;
               bustByReason.ttlExpiry.tokens += t.cacheCreationTokens;
               bustByReason.ttlExpiry.extraUsd += surcharge;
               reasonCounts.ttl_expiry++;
+              if (isSidechain) {
+                subagentOver5mBusts++;
+                subagentOver5mRecacheTokens += t.cacheCreationTokens;
+              }
             } else {
               bustByReason.prefixMutation.events++;
               bustByReason.prefixMutation.tokens += t.cacheCreationTokens;
               bustByReason.prefixMutation.extraUsd += surcharge;
               reasonCounts.prefix_mutation++;
+              if (isSidechain) subagentShortBusts++;
             }
           } else {
             incrementalWriteTokens += t.cacheCreationTokens;
@@ -744,6 +780,14 @@ export class JsonlTurnAccumulator {
       subagentMissExtraUsd: roundUsd(subagentMissExtraUsd),
     });
 
+    const subagentTotalBusts = subagentOver5mBusts + subagentShortBusts;
+    const subagentOver5mSharePct =
+      subagentTotalBusts > 0
+        ? Math.round((subagentOver5mBusts / subagentTotalBusts) * 100)
+        : subagentGapPairs > 0
+          ? Math.round((subagentOver5mPairs / subagentGapPairs) * 100)
+          : null;
+
     return {
       days: meta.days,
       isDemoSample: meta.isDemoSample ?? false,
@@ -791,6 +835,18 @@ export class JsonlTurnAccumulator {
       modelBreakdown,
       worstSessions,
       prescriptions,
+      subagentGapStats: {
+        chainsCount: subagentChainsCount,
+        gapPairs: subagentGapPairs,
+        over5mPairs: subagentOver5mPairs,
+        over5mBusts: subagentOver5mBusts,
+        shortBusts: subagentShortBusts,
+        modelSwitchBusts: subagentModelSwitchBusts,
+        totalNonModelBusts: subagentTotalBusts,
+        over5mSharePct: subagentOver5mSharePct,
+        over5mRecacheTokens: subagentOver5mRecacheTokens,
+        write5mTokens: subagent5mWriteTokens,
+      },
     };
   }
 }
@@ -903,6 +959,7 @@ export async function auditJsonlFilesStreaming(
   for (let fi = 0; fi < jsonlFiles.length; fi++) {
     const file = jsonlFiles[fi];
     const fallbackSession = file.name.replace(/\.jsonl$/i, "");
+    const fileKey = `${(file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name}#${fi}`;
     let offset = 0;
     let carry = "";
 
@@ -914,7 +971,7 @@ export async function auditJsonlFilesStreaming(
       carry = end < file.size ? (lines.pop() ?? "") : "";
 
       for (const line of lines) {
-        acc.ingestLine(line, fallbackSession);
+        acc.ingestLine(line, fallbackSession, fileKey);
       }
 
       bytesProcessed += end - offset;
@@ -930,7 +987,7 @@ export async function auditJsonlFilesStreaming(
     }
 
     if (carry.trim()) {
-      acc.ingestLine(carry, fallbackSession);
+      acc.ingestLine(carry, fallbackSession, fileKey);
     }
 
     if (file.size === 0) {

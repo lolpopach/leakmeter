@@ -121,4 +121,71 @@ describe("CLI --apply and --undo safe backup/rollback", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("never deletes unarchived code blocks or protected core sections and leaves no dangling archive pointers", async () => {
+    const { applyDietToProject } = await import("../packages/cli/src/applyDiet.mjs");
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "leakmeter-keep-code-"));
+
+    // 16-line code block is below scanner's >20 offload threshold, so it stays in keptBlocks.
+    const snippet16 = Array.from({ length: 16 }, (_, i) => `const line${i} = ${i};`).join("\n");
+    const claude = [
+      "# Project Guide",
+      "",
+      "## Core Security Rules",
+      "- Never expose keys.",
+      "```ts",
+      snippet16,
+      "```",
+      "",
+      "## Quick Helper Example",
+      "```js",
+      snippet16,
+      "```",
+      "",
+    ].join("\n");
+
+    try {
+      fs.writeFileSync(path.join(tmpDir, "CLAUDE.md"), claude, "utf8");
+      applyDietToProject(tmpDir, {});
+      const after = fs.readFileSync(path.join(tmpDir, "CLAUDE.md"), "utf8");
+      expect(after).toContain("const line0 = 0;");
+      expect(after).toContain("const line15 = 15;");
+      expect(after).not.toContain("Trimmed");
+      expect(after).not.toContain("@docs/context-archive.md");
+      expect(fs.existsSync(path.join(tmpDir, "docs/context-archive.md"))).toBe(false);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("blocks symlink escapes outside target project in applyDiet and applyVolatileHeaderFix", async () => {
+    const { applyDietToProject, applyVolatileHeaderFix } = await import(
+      "../packages/cli/src/applyDiet.mjs"
+    );
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "leakmeter-symlink-"));
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "leakmeter-outside-"));
+    const outsideFile = path.join(outsideDir, "victim.md");
+
+    try {
+      fs.writeFileSync(outsideFile, "OUTSIDE_CONTENT\n", "utf8");
+      fs.mkdirSync(path.join(tmpDir, "docs"), { recursive: true });
+      fs.symlinkSync(outsideFile, path.join(tmpDir, "docs", "volatile-metadata.md"));
+      fs.writeFileSync(
+        path.join(tmpDir, "CLAUDE.md"),
+        "# Rules\ntimestamp: 2026-12-19 10:20\n- Keep clean.\n",
+        "utf8",
+      );
+
+      expect(() => applyVolatileHeaderFix(tmpDir)).toThrow(/symlink|outside/i);
+      expect(fs.readFileSync(outsideFile, "utf8")).toBe("OUTSIDE_CONTENT\n");
+
+      // Also block symlinked CLAUDE.md pointing outside root
+      fs.unlinkSync(path.join(tmpDir, "CLAUDE.md"));
+      fs.symlinkSync(outsideFile, path.join(tmpDir, "CLAUDE.md"));
+      expect(() => applyDietToProject(tmpDir, {})).toThrow(/symlink|outside/i);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
 });

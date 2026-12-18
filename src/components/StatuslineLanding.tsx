@@ -33,9 +33,9 @@ interface StatuslineLandingProps {
   onOpenDemoReport: () => void;
 }
 
-const INSTALL_CMD = "npx -y leakmeter statusline --install";
-const WATCH_CMD = "npx -y leakmeter watch";
-const FIX_CMD = "npx -y leakmeter fix";
+const INSTALL_CMD = "npm i -g leakmeter && leakmeter statusline --install";
+const WATCH_CMD = "leakmeter watch";
+const FIX_CMD = "leakmeter fix";
 const INITIAL_TTL_SECONDS = 47 * 60 + 12; // 47:12 (1h subscriber main chat TTL)
 const SEGMENT_COUNT = 5;
 
@@ -57,6 +57,11 @@ interface LeaderGeometry {
 function formatCountdown(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
+  if (m > 60) {
+    const h = Math.floor(m / 60);
+    const remM = m % 60;
+    return `${h}h${String(remM).padStart(2, "0")}m`;
+  }
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
@@ -333,7 +338,7 @@ export function StatuslineLanding({
           startY,
           endX,
           endY,
-          isLeak: i === 2 || i === 3,
+          isLeak: i === 2,
         });
       }
 
@@ -393,33 +398,33 @@ export function StatuslineLanding({
       },
       {
         num: "02",
-        metric: lang === "ko" ? "캐시 91%" : "Cache 91%",
-        title: lang === "ko" ? "메인 적중률" : "Main Hit Rate",
+        metric: lang === "ko" ? "캐시 96.6%" : "Cache 96.6%",
+        title: lang === "ko" ? "메인 적중률 (보조)" : "Main Hit Rate",
         note:
           lang === "ko"
-            ? "메인 대화가 이전 캐시를 재사용한 비율(기록 없으면 로그로 보완)"
-            : "Share of main-chat turns reusing cached context (log fallback if missing)",
+            ? "메인 대화 캐시 재사용률 · 이 Mac 7일 실측 96.6% (2,445턴)"
+            : "Main-chat cache reuse · measured on this Mac: 96.6% (2,445 turns, 7d)",
         isLeak: false,
       },
       {
         num: "03",
-        metric: lang === "ko" ? "서브 18%" : "Sub 18%",
-        title: lang === "ko" ? "서브에이전트 캐시" : "Subagent Cache",
+        metric: lang === "ko" ? "서브 16.5%" : "Sub 16.5%",
+        title: lang === "ko" ? "서브에이전트 캐시 ★" : "Subagent Cache ★",
         note:
           lang === "ko"
-            ? "기본 화면에 안 보이는 서브에이전트 캐시 적중률(5분 유지)"
-            : "Subagent cache hit rate hidden from the default view (5-min lifetime)",
+            ? "공식 화면에서 빠지는 서브에이전트 캐시 · 이 Mac 7일 실측 16.5% (16턴)"
+            : "Subagent cache hidden from official views · this Mac: 16.5% (16 turns, 7d)",
         isLeak: true,
       },
       {
         num: "04",
         metric: lang === "ko" ? "미스 2 도구변경" : "Miss 2 tools",
-        title: lang === "ko" ? "미스 횟수·원인" : "Misses & Cause",
+        title: lang === "ko" ? "미스 횟수·원인 (보조)" : "Misses & Cause",
         note:
           lang === "ko"
-            ? "캐시가 깨진 횟수와 최근 원인 · 원인별 처방은 leakmeter fix"
-            : "Cache-miss count and latest cause · run leakmeter fix for next steps",
-        isLeak: true,
+            ? "캐시가 깨진 횟수와 최근 원인 · 데모 예시 (처방은 leakmeter fix)"
+            : "Cache-miss count and latest cause · demo value (run leakmeter fix)",
+        isLeak: false,
       },
       {
         num: "05",
@@ -474,12 +479,12 @@ export function StatuslineLanding({
         num: "04",
         title:
           lang === "ko"
-            ? "새 기록만 증분 판독 (p95 < 100ms)"
-            : "Incremental log reader (p95 < 100ms)",
+            ? "증분 판독 (p95 < 100ms · 직접 실행 기준)"
+            : "Incremental reader (p95 < 100ms · direct exec)",
         body:
           lang === "ko"
-            ? "매 턴 새로 추가된 로그 끝부분의 숫자만 읽어 전체를 다시 훑지 않으며, 대화 원문은 0바이트 전송합니다."
-            : "Reads only newly appended numeric stats at the end of each log file, with zero prompt text uploaded.",
+            ? "전역 설치 절대 경로로 직접 실행해 npx 기동 지연을 없애고, 새로 추가된 숫자 기록만 읽어 대화 원문은 0바이트 전송합니다."
+            : "Runs directly via the installed absolute path to avoid npx startup latency, reading only newly appended numeric stats with zero prompt text uploaded.",
       },
     ],
     [lang],
@@ -496,7 +501,7 @@ export function StatuslineLanding({
       {/* ================================================================= */}
       <section aria-labelledby="hero-heading" className="space-y-6 sm:space-y-8">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--rule)] pb-2 font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
-          <span>FIG. 01 — CLAUDE CODE STATUSLINE METER</span>
+          <span>FIG. 01 — SUBAGENT CACHE METER</span>
           <span>
             {lang === "ko"
               ? "원문 전송 0바이트 · 로컬 증분 판독"
@@ -509,28 +514,39 @@ export function StatuslineLanding({
           <div className="min-w-0 lg:col-span-8">
             <h1
               id="hero-heading"
-              className="font-serif text-[2.35rem] leading-[1.03] tracking-[-0.02em] text-[var(--ink)] sm:text-[3.35rem] lg:text-[4rem]"
+              className="font-serif text-[2.2rem] leading-[1.05] tracking-[-0.02em] text-[var(--ink)] sm:text-[3.1rem] lg:text-[3.75rem]"
             >
               {lang === "ko" ? (
                 <>
-                  <em className="italic text-[var(--leak-text)]">한도</em>가 왜
-                  빨리 닳는지,
-                  <br className="hidden sm:inline" /> 한 줄로 봅니다.
+                  메인은 <span className="tabular-nums">96.6%</span>, 서브는{" "}
+                  <em className="italic tabular-nums text-[var(--leak-text)]">
+                    16.5%
+                  </em>
+                  .
+                  <br className="hidden sm:inline" /> 공식 화면엔 안 보입니다.
                 </>
               ) : (
                 <>
-                  See why your{" "}
-                  <em className="italic text-[var(--leak-text)]">limits</em>{" "}
-                  drain, in one line.
+                  Main is <span className="tabular-nums">96.6%</span>, subagents{" "}
+                  <em className="italic tabular-nums text-[var(--leak-text)]">
+                    16.5%
+                  </em>
+                  .
+                  <br className="hidden sm:inline" /> Hidden from built-in views.
                 </>
               )}
             </h1>
+            <p className="mt-2.5 font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+              {lang === "ko"
+                ? "※ 이 Mac 7일 실측치 (메인 2,445턴 vs 서브 16턴 · 원문 제외)"
+                : "※ Measured on this Mac over 7d (2,445 main turns vs 16 subagent turns · 0 prompt text)"}
+            </p>
           </div>
           <div className="min-w-0 lg:col-span-4 lg:pb-1">
             <p className="border-l-2 border-[var(--rule-strong)] pl-3.5 text-sm leading-relaxed text-[var(--ink-secondary)]">
               {lang === "ko"
-                ? "Claude 기본 화면은 메인 대화만 보여 줍니다. Leakmeter는 5시간 한도 사용률과 캐시, 안 보이던 서브에이전트 캐시, 깨진 원인별 처방, 최근 7일 기록을 한 줄로 묶어 줍니다. 한도 변화는 관찰값이며 인과를 단정하지 않습니다."
-                : "Claude's built-in view only covers the main chat. Leakmeter puts your 5-hour limit, cache reuse, hidden subagent cache, cause-specific fixes, and 7-day history on one line. Limit changes are observed, not causal."}
+                ? "공식 캐시 지표와 /usage는 메인 대화만 봅니다. Leakmeter는 조용히 무너지는 서브에이전트 캐시 적중률과 5분 초과 만료 비중을 따로 분리해 계측하고, 메인 캐시·한도는 보조로 보여 줍니다."
+                : "Official cache metrics and /usage only cover the main chat. Leakmeter separates hidden subagent cache hit rates and >5m expiry ratios, with main cache and limits alongside."}
             </p>
           </div>
         </div>
@@ -546,9 +562,13 @@ export function StatuslineLanding({
               <span>CLAUDE CODE · STATUSLINE OUTPUT</span>
               <div className="flex items-center gap-3 tabular-nums">
                 <span className="border border-white/25 px-1.5 py-0.5 text-[var(--terminal-fg)]">
-                  {lang === "ko" ? "데모 값 · DEMO" : "DEMO READOUT"}
+                  {lang === "ko" ? "일부 데모 · 혼합 예시" : "MIXED DEMO + MAC 7D"}
                 </span>
-                <span>p95 &lt; 100ms</span>
+                <span>
+                  {lang === "ko"
+                    ? "p95 < 100ms (직접 실행 기준)"
+                    : "p95 < 100ms (direct exec)"}
+                </span>
               </div>
             </div>
 
@@ -592,12 +612,12 @@ export function StatuslineLanding({
                     }}
                     className="inline-flex flex-col items-start gap-1"
                   >
-                    <span className="font-bold text-[var(--terminal-fg)]">
-                      {lang === "ko" ? "캐시 91%" : "Cache 91%"}
+                    <span className="font-medium text-white/80">
+                      {lang === "ko" ? "캐시 96.6%" : "Cache 96.6%"}
                     </span>
                     <span
                       aria-hidden="true"
-                      className="h-[2px] w-full bg-white/35"
+                      className="h-[2px] w-full bg-white/25"
                     />
                   </span>
                 </span>
@@ -614,15 +634,15 @@ export function StatuslineLanding({
                     ref={(el) => {
                       segRefs.current[2] = el;
                     }}
-                    className="inline-flex flex-col items-start gap-1"
+                    className="inline-flex flex-col items-start gap-1 rounded-[2px] border border-[var(--terminal-leak)]/80 bg-[var(--terminal-leak)]/15 px-2.5 py-1"
                   >
-                    <span className="inline-flex items-center gap-1 font-bold text-[var(--terminal-leak)]">
-                      <span>{lang === "ko" ? "서브 18%" : "Sub 18%"}</span>
-                      <WarningTriGlyph className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                    <span className="inline-flex items-center gap-1.5 text-[1.06em] font-bold text-[var(--terminal-leak)]">
+                      <span>{lang === "ko" ? "서브 16.5%" : "Sub 16.5%"}</span>
+                      <WarningTriGlyph className="h-4 w-4 shrink-0 sm:h-[1.1rem] sm:w-[1.1rem]" />
                     </span>
                     <span
                       aria-hidden="true"
-                      className="h-[2px] w-full bg-[var(--terminal-leak)]"
+                      className="h-[3px] w-full bg-[var(--terminal-leak)]"
                     />
                   </span>
                 </span>
@@ -641,12 +661,12 @@ export function StatuslineLanding({
                     }}
                     className="inline-flex flex-col items-start gap-1"
                   >
-                    <span className="font-bold text-[var(--terminal-leak)]">
+                    <span className="font-medium text-white/80">
                       {lang === "ko" ? "미스 2 도구변경" : "Miss 2 tools"}
                     </span>
                     <span
                       aria-hidden="true"
-                      className="h-[2px] w-full bg-[var(--terminal-leak)]"
+                      className="h-[2px] w-full bg-white/25"
                     />
                   </span>
                 </span>
@@ -677,8 +697,8 @@ export function StatuslineLanding({
               </div>
               <p className="mt-3 font-mono text-[10px] text-[var(--terminal-muted)]">
                 {lang === "ko"
-                  ? "※ 구독자 기본 출력 예시 · API 사용자는 예상 누수 금액($) 표시"
-                  : "※ Default subscriber readout · API mode shows avoidable leak $"}
+                  ? "※ 캐시 96.6%·서브 16.5%는 이 Mac 7일 실측치 / 5h 42%·미스 2·TTL 47:12는 데모 예시 · API 사용자는 예상 누수($) 표시"
+                  : "※ Cache 96.6% / Sub 16.5% measured on this Mac (7d); 5h 42%, Miss 2, TTL 47:12 are demo values · API mode shows leak $"}
               </p>
             </div>
           </div>
@@ -846,7 +866,7 @@ export function StatuslineLanding({
             <div className="px-3.5 py-3 font-mono text-[11px] leading-relaxed sm:text-[13px]">
               <code className="block whitespace-pre-wrap break-words text-[var(--terminal-fg)]">
                 <span className="select-none text-[var(--terminal-muted)]">$ </span>
-                npx -y leakmeter{" "}
+                npm i -g leakmeter &amp;&amp; leakmeter{" "}
                 <span className="whitespace-nowrap">statusline --install</span>
               </code>
             </div>
@@ -855,7 +875,7 @@ export function StatuslineLanding({
               <div className="min-w-0 flex-1">
                 <code className="block whitespace-pre-wrap break-words text-[var(--terminal-fg)]">
                   <span className="select-none text-[var(--terminal-muted)]">$ </span>
-                  npx -y leakmeter{" "}
+                  leakmeter{" "}
                   <span className="whitespace-nowrap">watch</span>
                 </code>
               </div>
@@ -883,7 +903,7 @@ export function StatuslineLanding({
               <div className="min-w-0 flex-1">
                 <code className="block whitespace-pre-wrap break-words text-[var(--terminal-fg)]">
                   <span className="select-none text-[var(--terminal-muted)]">$ </span>
-                  npx -y leakmeter{" "}
+                  leakmeter{" "}
                   <span className="whitespace-nowrap">fix</span>
                 </code>
               </div>

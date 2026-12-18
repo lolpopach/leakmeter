@@ -616,11 +616,19 @@ export function computeTtlState({
 
   const mins = Math.floor(remainingSec / 60);
   const secs = remainingSec % 60;
+  let label;
+  if (mins > 60) {
+    const hours = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    label = `${hours}h${String(remMins).padStart(2, "0")}m`;
+  } else {
+    label = `${mins}:${String(secs).padStart(2, "0")}`;
+  }
   return {
     state: "active",
     ttlSec,
     remainingSec,
-    label: `${mins}:${String(secs).padStart(2, "0")}`,
+    label,
     source,
   };
 }
@@ -1098,13 +1106,23 @@ export function formatStatusline(metrics, options = {}) {
 }
 
 function defaultBinPath() {
-  return path.resolve(
+  const candidate = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
     "../bin/leakmeter.mjs",
   );
+  try {
+    return fs.realpathSync(candidate);
+  } catch {
+    return candidate;
+  }
 }
 
-const DEFAULT_STATUSLINE_COMMAND = "npx -y leakmeter statusline";
+const EPHEMERAL_NPX_PATH_RE = /(?:^|[\\/])(?:_npx|npm-cache[\\/]_npx|npx[\\/]|pnpm-dlx|yarn[\\/]dlx)(?:[\\/]|$)/i;
+
+export function isEphemeralBinPath(binPath) {
+  return typeof binPath === "string" && EPHEMERAL_NPX_PATH_RE.test(binPath);
+}
+
 const OWN_STATUSLINE_RE =
   /(?:^|[\s/\\"'])(?<pkg>leakmeter|contextdiet)(?:\.mjs)?(?:\s|["'])[\s\S]*\bstatusline\b/i;
 
@@ -1132,19 +1150,20 @@ function backupTimestamp(nowMs) {
 
 /**
  * Safely configure `statusLine` in `<homeDir>/.claude/settings.json`.
- * Never overwrites an existing `statusLine` entry; writes a backup and reports it instead.
- * Recognizes both `leakmeter` and legacy `contextdiet` commands as our own.
+ * Registers direct `node "<abs>/bin/leakmeter.mjs" statusline` by default to avoid npx startup latency.
+ * Never overwrites an existing `statusLine` entry; skips backup & manual guide when already installed.
  */
 export function installStatusline(options = {}) {
   const homeDir = options.homeDir ?? os.homedir();
   const nowMs = options.nowMs ?? Date.now();
   const claudeDir = path.join(homeDir, ".claude");
   const settingsPath = path.join(claudeDir, "settings.json");
+  const resolvedBinPath = options.binPath
+    ? path.resolve(options.binPath)
+    : defaultBinPath();
+  const ephemeralPath = !options.command && isEphemeralBinPath(resolvedBinPath);
   const command =
-    options.command ??
-    (options.binPath
-      ? `node ${JSON.stringify(options.binPath)} statusline`
-      : DEFAULT_STATUSLINE_COMMAND);
+    options.command ?? `node ${JSON.stringify(resolvedBinPath)} statusline`;
 
   const statusLineConfig = {
     type: "command",
@@ -1162,20 +1181,21 @@ export function installStatusline(options = {}) {
       settingsPath,
       backupPath: null,
       statusLine: statusLineConfig,
+      binPath: resolvedBinPath,
+      ephemeralPath,
     };
   }
 
   const rawExisting = fs.readFileSync(settingsPath, "utf8");
-  const backupPath = path.join(
-    claudeDir,
-    `settings.json.leakmeter-backup-${backupTimestamp(nowMs)}.json`,
-  );
-  fs.writeFileSync(backupPath, rawExisting, "utf8");
-
   let parsed;
   try {
     parsed = rawExisting.trim() ? JSON.parse(rawExisting) : {};
   } catch (err) {
+    const backupPath = path.join(
+      claudeDir,
+      `settings.json.leakmeter-backup-${backupTimestamp(nowMs)}.json`,
+    );
+    fs.writeFileSync(backupPath, rawExisting, "utf8");
     return {
       status: "invalid_json",
       settingsPath,
@@ -1186,6 +1206,11 @@ export function installStatusline(options = {}) {
   }
 
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    const backupPath = path.join(
+      claudeDir,
+      `settings.json.leakmeter-backup-${backupTimestamp(nowMs)}.json`,
+    );
+    fs.writeFileSync(backupPath, rawExisting, "utf8");
     return {
       status: "invalid_json",
       settingsPath,
@@ -1197,6 +1222,25 @@ export function installStatusline(options = {}) {
 
   if (parsed.statusLine !== undefined && parsed.statusLine !== null) {
     const ownership = classifyExistingStatusline(parsed.statusLine);
+    if (ownership.isOwn && !ownership.isLegacy) {
+      return {
+        status: "already_installed",
+        isExistingOurs: true,
+        isLegacy: false,
+        settingsPath,
+        backupPath: null,
+        existingStatusLine: parsed.statusLine,
+        statusLine: parsed.statusLine,
+        binPath: resolvedBinPath,
+        ephemeralPath,
+      };
+    }
+
+    const backupPath = path.join(
+      claudeDir,
+      `settings.json.leakmeter-backup-${backupTimestamp(nowMs)}.json`,
+    );
+    fs.writeFileSync(backupPath, rawExisting, "utf8");
     return {
       status: "existing_preserved",
       isExistingOurs: ownership.isOwn,
@@ -1205,8 +1249,16 @@ export function installStatusline(options = {}) {
       backupPath,
       existingStatusLine: parsed.statusLine,
       suggestedStatusLine: statusLineConfig,
+      binPath: resolvedBinPath,
+      ephemeralPath,
     };
   }
+
+  const backupPath = path.join(
+    claudeDir,
+    `settings.json.leakmeter-backup-${backupTimestamp(nowMs)}.json`,
+  );
+  fs.writeFileSync(backupPath, rawExisting, "utf8");
 
   const nextSettings = {
     ...parsed,
@@ -1218,5 +1270,7 @@ export function installStatusline(options = {}) {
     settingsPath,
     backupPath,
     statusLine: statusLineConfig,
+    binPath: resolvedBinPath,
+    ephemeralPath,
   };
 }

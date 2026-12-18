@@ -39,6 +39,7 @@ export interface FixReport {
 
 export const DOC_URLS: {
   promptCaching: string;
+  subAgents: string;
   costs: string;
   statusline: string;
 };
@@ -62,7 +63,10 @@ export function formatFixReport(
   options?: { lang?: "ko" | "en"; color?: boolean },
 ): string;
 
-export function applyFixToProject(targetDir?: string): {
+export function applyFixToProject(
+  targetDir?: string,
+  options?: { includeLowImpact?: boolean },
+): {
   status: "applied" | "noop" | "no_claude_md";
   primaryFile: string | null;
   backupDir: string | null;
@@ -70,4 +74,6 @@ export function applyFixToProject(targetDir?: string): {
   movedLineNumbers: number[];
   movedKeys?: string[];
   movedCount: number;
+  skippedLowImpactCount?: number;
+  includeLowImpact?: boolean;
 };

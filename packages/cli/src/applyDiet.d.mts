@@ -17,7 +17,10 @@ export function undoLastDiet(targetDir?: string): {
   removedFiles: string[];
 };
 
-export function applyVolatileHeaderFix(targetDir?: string): {
+export function applyVolatileHeaderFix(
+  targetDir?: string,
+  options?: { includeLowImpact?: boolean },
+): {
   status: "applied" | "noop" | "no_claude_md";
   primaryFile: string | null;
   backupDir: string | null;
@@ -25,4 +28,6 @@ export function applyVolatileHeaderFix(targetDir?: string): {
   movedLineNumbers: number[];
   movedKeys?: string[];
   movedCount: number;
+  skippedLowImpactCount?: number;
+  includeLowImpact?: boolean;
 };

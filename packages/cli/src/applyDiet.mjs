@@ -11,13 +11,57 @@ const BACKUP_ROOT = ".leakmeter-backup";
 const LEGACY_BACKUP_ROOT = ".contextdiet-backup";
 
 function assertInsideRoot(absRoot, candidatePath) {
+  const absRootReal = fs.realpathSync(absRoot);
   const resolved = path.resolve(candidatePath);
-  const rootWithSep = absRoot.endsWith(path.sep)
-    ? absRoot
-    : `${absRoot}${path.sep}`;
-  if (resolved !== absRoot && !resolved.startsWith(rootWithSep)) {
+  const rootWithSep = absRootReal.endsWith(path.sep)
+    ? absRootReal
+    : `${absRootReal}${path.sep}`;
+
+  if (resolved !== absRootReal && !resolved.startsWith(rootWithSep)) {
     throw new Error(`Refusing path outside target project: ${resolved}`);
   }
+
+  // Walk upward to verify no existing path component is a symlink escaping absRootReal
+  // (also rejects dangling symlinks).
+  let probe = resolved;
+  const trailing = [];
+  while (true) {
+    let lstat = null;
+    try {
+      lstat = fs.lstatSync(probe);
+    } catch (err) {
+      if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+        // does not exist yet — keep walking up
+      } else {
+        throw err;
+      }
+    }
+
+    if (lstat !== null) {
+      let realProbe;
+      try {
+        realProbe = fs.realpathSync(probe);
+      } catch {
+        throw new Error(`Refusing dangling or unresolvable symlink: ${probe}`);
+      }
+      if (realProbe !== absRootReal && !realProbe.startsWith(rootWithSep)) {
+        throw new Error(`Refusing symlink path outside target project: ${probe} -> ${realProbe}`);
+      }
+      const reconstructed =
+        trailing.length > 0 ? path.resolve(realProbe, ...trailing.reverse()) : realProbe;
+      if (reconstructed !== absRootReal && !reconstructed.startsWith(rootWithSep)) {
+        throw new Error(`Refusing path outside target project: ${reconstructed}`);
+      }
+      return reconstructed;
+    }
+
+    if (probe === absRootReal || probe === path.dirname(probe)) {
+      break;
+    }
+    trailing.push(path.basename(probe));
+    probe = path.dirname(probe);
+  }
+
   return resolved;
 }
 
@@ -77,34 +121,23 @@ function splitMarkdownSectionsWithText(content, fileName) {
   return blocks;
 }
 
-function stripLargeCodeBlocksAndDuplicates(text) {
+/**
+ * Deduplicate repeated non-code prose lines (>=24 chars) while NEVER deleting fenced code blocks
+ * or emitting dangling archive pointers for content that was not actually archived.
+ */
+function dedupeProseLinesPreservingCode(text) {
   const out = [];
   const seenNorm = new Set();
   let inFence = false;
-  let fenceHeader = "```";
-  let fenceLines = [];
 
   for (const line of text.split(/\r?\n/)) {
     if (/^(?:```|~~~)/.test(line.trim())) {
-      if (inFence) {
-        if (fenceLines.length > 14) {
-          out.push(
-            `> [Trimmed ${fenceLines.length}-line example — full snippet archived in @docs/context-archive.md]`,
-          );
-        } else {
-          out.push(fenceHeader, ...fenceLines, line);
-        }
-        inFence = false;
-        fenceLines = [];
-      } else {
-        inFence = true;
-        fenceHeader = line;
-        fenceLines = [];
-      }
+      inFence = !inFence;
+      out.push(line);
       continue;
     }
     if (inFence) {
-      fenceLines.push(line);
+      out.push(line);
       continue;
     }
     const norm = line.trim().replace(/^[-*•]\s+/, "").toLowerCase();
@@ -113,9 +146,6 @@ function stripLargeCodeBlocksAndDuplicates(text) {
     out.push(line);
   }
 
-  if (inFence) {
-    out.push(fenceHeader, ...fenceLines);
-  }
   return out.join("\n");
 }
 
@@ -178,13 +208,32 @@ export function applyDietToProject(targetDir = ".", scanResult) {
       (sec.looksLikeChangelog || sec.hasLargeCodeBlock || sec.tokens >= 500)
     ) {
       offloadedSections.push(sec);
-    } else {
+    } else if (sec.isProtectedCore) {
+      // Never mutate or trim protected core sections.
       keptBlocks.push(sec.text.trim());
+    } else {
+      keptBlocks.push(dedupeProseLinesPreservingCode(sec.text.trim()));
     }
   }
 
   const docsIndexRel = "docs/INDEX.md";
   const docsArchiveRel = "docs/context-archive.md";
+  const archiveAbsPre =
+    offloadedSections.length > 0
+      ? assertInsideRoot(absRoot, path.join(absRoot, docsArchiveRel))
+      : null;
+  const indexAbsPre =
+    offloadedSections.length > 0
+      ? assertInsideRoot(absRoot, path.join(absRoot, docsIndexRel))
+      : null;
+  if (scanResult?.mcpProfiles && Object.keys(scanResult.mcpProfiles).length > 0) {
+    for (const profileName of Object.keys(scanResult.mcpProfiles)) {
+      assertInsideRoot(
+        absRoot,
+        path.join(absRoot, ".claude", "mcp-profiles", profileName),
+      );
+    }
+  }
   const pointerBlock =
     offloadedSections.length > 0
       ? [
@@ -196,9 +245,10 @@ export function applyDietToProject(targetDir = ".", scanResult) {
         ].join("\n")
       : "";
 
-  const combinedSlim = stripLargeCodeBlocksAndDuplicates(
-    [...keptBlocks, pointerBlock].filter(Boolean).join("\n\n").trim(),
-  );
+  const combinedSlim = [...keptBlocks, pointerBlock]
+    .filter(Boolean)
+    .join("\n\n")
+    .trim();
   const slimContent = `${combinedSlim}\n`;
   const afterTokens = estimateTokens(slimContent);
 
@@ -210,11 +260,11 @@ export function applyDietToProject(targetDir = ".", scanResult) {
   modifiedFiles.push(primaryRel);
 
   if (offloadedSections.length > 0) {
-    const archiveAbs = assertInsideRoot(
+    const archiveAbs = archiveAbsPre ?? assertInsideRoot(
       absRoot,
       path.join(absRoot, docsArchiveRel),
     );
-    const indexAbs = assertInsideRoot(absRoot, path.join(absRoot, docsIndexRel));
+    const indexAbs = indexAbsPre ?? assertInsideRoot(absRoot, path.join(absRoot, docsIndexRel));
 
     const archiveExisted = fs.existsSync(archiveAbs);
     const indexExisted = fs.existsSync(indexAbs);
@@ -366,9 +416,12 @@ function createBackupSnapshotDir(absRoot) {
  * Safely move volatile header lines (matching PROMPT_CACHE_BREAKER in the top 35 lines)
  * out of CLAUDE.md / .claude/CLAUDE.md into `docs/volatile-metadata.md`, using the same
  * `.leakmeter-backup/<timestamp>/manifest.json` snapshot format that `undoLastDiet()` restores.
+ * By default moves only `impact === "high"` lines; date-only (`impact === "low"`) lines require
+ * `{ includeLowImpact: true }`.
  * Returns line numbers & rule metadata only (zero raw line contents).
  */
-export function applyVolatileHeaderFix(targetDir = ".") {
+export function applyVolatileHeaderFix(targetDir = ".", options = {}) {
+  const includeLowImpact = Boolean(options?.includeLowImpact);
   const absRoot = fs.realpathSync(path.resolve(targetDir));
   const candidates = ["CLAUDE.md", ".claude/CLAUDE.md"];
   const primaryRel = candidates.find((rel) =>
@@ -383,12 +436,18 @@ export function applyVolatileHeaderFix(targetDir = ".") {
       archiveFile: null,
       movedLineNumbers: [],
       movedCount: 0,
+      skippedLowImpactCount: 0,
+      includeLowImpact,
     };
   }
 
   const primaryAbs = assertInsideRoot(absRoot, path.join(absRoot, primaryRel));
   const originalContent = fs.readFileSync(primaryAbs, "utf8");
-  const volatileMatches = findVolatileCacheBreakerLines(originalContent, 35);
+  const allMatches = findVolatileCacheBreakerLines(originalContent, 35);
+  const volatileMatches = includeLowImpact
+    ? allMatches
+    : allMatches.filter((m) => m.impact === "high");
+  const skippedLowImpactCount = allMatches.length - volatileMatches.length;
 
   if (volatileMatches.length === 0) {
     return {
@@ -398,6 +457,8 @@ export function applyVolatileHeaderFix(targetDir = ".") {
       archiveFile: null,
       movedLineNumbers: [],
       movedCount: 0,
+      skippedLowImpactCount,
+      includeLowImpact,
     };
   }
 
@@ -415,6 +476,10 @@ export function applyVolatileHeaderFix(targetDir = ".") {
     }
   }
 
+  const archiveRel = "docs/volatile-metadata.md";
+  // Validate archive destination BEFORE creating backup/modifying primary file.
+  const archiveAbs = assertInsideRoot(absRoot, path.join(absRoot, archiveRel));
+
   const { backupRelDir, backupAbsDir, backupFilesDir } =
     createBackupSnapshotDir(absRoot);
   const manifest = {
@@ -424,9 +489,6 @@ export function applyVolatileHeaderFix(targetDir = ".") {
     backedUpFiles: [],
     createdFiles: [],
   };
-
-  const archiveRel = "docs/volatile-metadata.md";
-  const archiveAbs = assertInsideRoot(absRoot, path.join(absRoot, archiveRel));
 
   backupFile(absRoot, primaryRel, backupFilesDir, manifest);
   backupFile(absRoot, archiveRel, backupFilesDir, manifest);
@@ -457,5 +519,7 @@ export function applyVolatileHeaderFix(targetDir = ".") {
     movedLineNumbers: volatileMatches.map((m) => m.line),
     movedKeys: volatileMatches.map((m) => m.key),
     movedCount: volatileMatches.length,
+    skippedLowImpactCount,
+    includeLowImpact,
   };
 }
