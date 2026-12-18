@@ -489,7 +489,8 @@ function discoverFiles(targetDir, options = {}) {
       }
     }
   };
-  walk(absTarget, 0);
+  // Home is not a project: walking it sweeps every agent's skill dirs and nested repos into "startup" cost.
+  if (absTarget !== path.resolve(homeDir)) walk(absTarget, 0);
 
   if (!options.projectOnly) {
     const globalCandidates = [
