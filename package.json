@@ -1,0 +1,35 @@
+{
+  "name": "leakmeter-era",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Leakmeter (by ERA) — 100% client-side AI coding config token-bloat auditor, interactive diet simulator, refactor generator, share-card studio, and local CLI.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "typecheck": "tsc --noEmit && tsc -p worker/tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "preview:worker": "wrangler dev",
+    "deploy": "npm run build && wrangler deploy",
+    "cli": "node packages/cli/bin/leakmeter.mjs"
+  },
+  "dependencies": {
+    "js-tiktoken": "^1.0.21",
+    "lucide-react": "^1.94.0",
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^22.20.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "postcss": "^8.5.35",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
+  }
+}

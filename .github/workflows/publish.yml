@@ -1,0 +1,38 @@
+# Publishes packages/cli to npm via Trusted Publishing (OIDC, no token).
+# Release: bump packages/cli/package.json version, commit, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
+name: Publish leakmeter
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  id-token: write # required for npm OIDC
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24" # ships npm >= 11.5.1, needed for trusted publishing
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+
+      - name: Tag must match packages/cli version
+        run: |
+          PKG="v$(node -p "require('./packages/cli/package.json').version")"
+          if [ "$PKG" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match packages/cli version $PKG"; exit 1
+          fi
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+
+      - run: npm publish --access public
+        working-directory: packages/cli

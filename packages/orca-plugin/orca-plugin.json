@@ -1,0 +1,40 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "leakmeter",
+  "name": "Leakmeter",
+  "version": "0.1.0",
+  "description": "Cache-leak debugger across Orca worktrees and coding agents (Claude Code, Codex CLI, OpenCode). Shows Turn-1-excluded main vs subagent hit rates, miss causes, and missed savings.",
+  "author": {
+    "name": "ERA",
+    "url": "https://github.com/lolpopach/era"
+  },
+  "repository": "https://github.com/lolpopach/era",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.246"
+  },
+  "pluginApi": 1,
+  "main": "worker/main.mjs",
+  "contributes": {
+    "panels": [
+      {
+        "id": "meter",
+        "title": "Leakmeter",
+        "icon": "gauge",
+        "entry": "panel/index.html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "refresh",
+        "title": "Leakmeter: Refresh Cache Report"
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "agent:read" }
+  ]
+}

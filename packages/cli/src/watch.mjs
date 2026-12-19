@@ -1,0 +1,675 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { buildFixReport } from "./fix.mjs";
+import {
+  defaultStatuslineCacheDir,
+  readLimitObservations,
+  summarizeLimitObservations,
+} from "./limitLog.mjs";
+import { scanProject } from "./scanner.mjs";
+import {
+  auditSessionsByAgent,
+  normalizeSessionAgent,
+} from "./sessionAudit.mjs";
+import { formatMissCauseLabel, formatResetCountdown } from "./statusline.mjs";
+
+const ANSI_RE = /\x1b\[[0-9;]*m/g;
+
+export function stripAnsi(str) {
+  return String(str).replace(ANSI_RE, "");
+}
+
+function codePointCols(cp) {
+  if (cp === undefined) return 0;
+  if (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    (cp >= 0x2e80 && cp <= 0xa4cf) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe10 && cp <= 0xfe6f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x1f300 && cp <= 0x1faff) ||
+    cp === 0x26a0
+  ) {
+    return 2;
+  }
+  return 1;
+}
+
+export function displayWidth(str) {
+  const clean = stripAnsi(str);
+  let width = 0;
+  for (const ch of clean) {
+    width += codePointCols(ch.codePointAt(0));
+  }
+  return width;
+}
+
+/**
+ * Truncate an ANSI-colored string to fit within `maxCols` display columns without breaking ANSI sequences.
+ */
+export function fitLine(str, maxCols) {
+  const raw = String(str).replace(/[\r\n]+/g, " ");
+  if (maxCols <= 0) return "";
+  if (displayWidth(raw) <= maxCols) return raw;
+
+  const target = Math.max(1, maxCols - 1);
+  let cols = 0;
+  let out = "";
+  let i = 0;
+  let sawAnsi = false;
+
+  while (i < raw.length) {
+    if (raw[i] === "\x1b" && raw[i + 1] === "[") {
+      const m = raw.slice(i).match(/^\x1b\[[0-9;]*m/);
+      if (m) {
+        out += m[0];
+        sawAnsi = true;
+        i += m[0].length;
+        continue;
+      }
+    }
+    const cp = raw.codePointAt(i);
+    const ch = String.fromCodePoint(cp);
+    const cw = codePointCols(cp);
+    if (cols + cw > target) {
+      out += "…";
+      break;
+    }
+    out += ch;
+    cols += cw;
+    i += ch.length;
+  }
+
+  if (sawAnsi && !out.endsWith("\x1b[0m")) {
+    out += "\x1b[0m";
+  }
+  return out;
+}
+
+function makeBar(pct, len = 10) {
+  if (pct === null || pct === undefined || !Number.isFinite(pct)) {
+    return `[${"·".repeat(len)}]`;
+  }
+  const clamped = Math.max(0, Math.min(100, pct));
+  const filled = Math.round((clamped / 100) * len);
+  return `[${"█".repeat(filled)}${"░".repeat(Math.max(0, len - filled))}]`;
+}
+
+function formatClock(ms) {
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const ss = String(d.getSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
+}
+
+function padRightCols(str, targetCols) {
+  const w = displayWidth(str);
+  return w >= targetCols ? str : `${str}${" ".repeat(targetCols - w)}`;
+}
+
+/**
+ * Render full-screen ANSI dashboard frame strictly bounded to `width` columns.
+ * Displays ONLY anonymized metrics and numeric telemetry — zero prompt text or raw session IDs.
+ */
+export function renderWatchFrame(snapshot, options = {}) {
+  const width = Math.max(40, Math.min(120, Number(options.width ?? 80) || 80));
+  const color = Boolean(options.color);
+  const days = snapshot.days ?? 7;
+  const st = snapshot.telemetry;
+  const scan = snapshot.scan;
+
+  const c = {
+    bold: (s) => (color ? `\x1b[1m${s}\x1b[0m` : s),
+    cyan: (s) => (color ? `\x1b[36m${s}\x1b[0m` : s),
+    green: (s) => (color ? `\x1b[32m${s}\x1b[0m` : s),
+    yellow: (s) => (color ? `\x1b[33m${s}\x1b[0m` : s),
+    red: (s) => (color ? `\x1b[31m${s}\x1b[0m` : s),
+    dim: (s) => (color ? `\x1b[2m${s}\x1b[0m` : s),
+  };
+
+  const lines = [];
+  const divider = c.dim("─".repeat(width));
+
+  // 1. Header
+  const leftHead = `${c.bold(c.cyan(`Leakmeter Watch (${days}d)`))} ${c.dim("· 0-Upload Local")}`;
+  const rightHead = `${c.dim(formatClock(snapshot.updatedAtMs ?? Date.now()))} ${c.dim("[r:갱신 q/Ctrl+C:종료]")}`;
+  const gapCols = Math.max(
+    1,
+    width - displayWidth(leftHead) - displayWidth(rightHead),
+  );
+  lines.push(fitLine(`${leftHead}${" ".repeat(gapCols)}${rightHead}`, width));
+  lines.push(fitLine(divider, width));
+
+  const limitSummary = snapshot.limitSummary ?? null;
+  const fixReport = snapshot.fixReport ?? null;
+  const nowMs = snapshot.updatedAtMs ?? Date.now();
+
+  // 2. Subscriber Rate Limits & Observed Miss Delta
+  const isSubscriber = Boolean(
+    !options.apiMode &&
+      limitSummary &&
+      (limitSummary.latestFiveHour || limitSummary.latestSevenDay),
+  );
+  if (limitSummary && (limitSummary.latestFiveHour || limitSummary.latestSevenDay)) {
+    const winParts = [];
+    if (limitSummary.latestFiveHour) {
+      const pct = Math.round(limitSummary.latestFiveHour.usedPct);
+      const rst = formatResetCountdown(limitSummary.latestFiveHour.resetsAt, nowMs);
+      const raw = `5h ${pct}%${rst ? ` (↺${rst})` : ""}`;
+      winParts.push(pct >= 80 ? c.red(raw) : pct >= 50 ? c.yellow(raw) : raw);
+    }
+    if (limitSummary.latestSevenDay) {
+      const pct = Math.round(limitSummary.latestSevenDay.usedPct);
+      const rst = formatResetCountdown(limitSummary.latestSevenDay.resetsAt, nowMs);
+      const raw = `7d ${pct}%${rst ? ` (↺${rst})` : ""}`;
+      winParts.push(pct >= 80 ? c.red(raw) : pct >= 50 ? c.yellow(raw) : raw);
+    }
+    lines.push(fitLine(`${c.bold("한도")} ${winParts.join(" · ")}`, width));
+  }
+
+  if (limitSummary) {
+    if (limitSummary.missIntervals > 0) {
+      lines.push(
+        fitLine(
+          `${c.bold("미스 직후 한도 변화(관찰, 인과 아님):")} ` +
+            c.yellow(`+${limitSummary.missWindowDeltaPct}%p`) +
+            ` (${limitSummary.missEvents}회 미스)`,
+          width,
+        ),
+      );
+    } else if (limitSummary.totalEntries > 0) {
+      lines.push(
+        fitLine(
+          c.dim("미스 직후 한도 변화(관찰, 인과 아님): 구간 집계 대기"),
+          width,
+        ),
+      );
+    }
+
+    const causeEntries = Object.entries(limitSummary.missCauses ?? {}).sort(
+      (a, b) => b[1] - a[1],
+    );
+    if (causeEntries.length > 0) {
+      const dist = causeEntries
+        .slice(0, 4)
+        .map(([k, v]) => `${formatMissCauseLabel(k, "ko")} ${v}`)
+        .join(" · ");
+      lines.push(fitLine(`${c.bold("미스 원인:")} ${dist}`, width));
+    }
+  }
+
+  if (fixReport && Array.isArray(fixReport.prescriptions)) {
+    const count = fixReport.prescriptions.length;
+    if (count > 0) {
+      const fixCauseLabel = (cause) =>
+        cause === "subagent_low_hit" ? "서브저적중" : formatMissCauseLabel(cause, "ko");
+      const topLabels = fixReport.prescriptions
+        .slice(0, 2)
+        .map((p) => fixCauseLabel(p.cause))
+        .join(", ");
+      lines.push(
+        fitLine(
+          `${c.bold("처방:")} ${topLabels} 등 ${count}건 ${c.cyan("→ leakmeter fix")}`,
+          width,
+        ),
+      );
+    } else {
+      lines.push(fitLine(`${c.bold("처방:")} ${c.green("특이사항 없음")}`, width));
+    }
+  }
+
+  if (
+    (limitSummary && (limitSummary.latestFiveHour || limitSummary.latestSevenDay || limitSummary.totalEntries > 0)) ||
+    (fixReport && Array.isArray(fixReport.prescriptions))
+  ) {
+    lines.push(fitLine(divider, width));
+  }
+
+  // 3. Per-agent summary lines (only agents with data or explicit telemetry status)
+  const sessionAudit = snapshot.sessionAudit ?? null;
+  const activeAgentIds = (sessionAudit?.activeAgents ?? []).filter(
+    (id) => sessionAudit?.byAgent?.[id],
+  );
+  if (activeAgentIds.length > 0) {
+    const labelMap = { claude: "Claude", codex: "Codex", opencode: "OpenCode" };
+    lines.push(fitLine(c.bold(c.cyan("에이전트별 캐시 (첫 턴 제외)")), width));
+    for (const id of activeAgentIds) {
+      const a = sessionAudit.byAgent[id];
+      const name = padRightCols(labelMap[id] ?? id, 8);
+      if (a.turnsCount === 0 && a.statusMessageKo) {
+        lines.push(fitLine(`  ${name} ${c.dim(a.statusMessageKo)}`, width));
+        continue;
+      }
+      if (a.turnsCount === 0) continue;
+      const mStr = a.mainCacheHitRatePct !== null ? `${a.mainCacheHitRatePct}%` : "--";
+      const sStr = a.subagentCacheHitRatePct !== null ? `${a.subagentCacheHitRatePct}%` : "--";
+      const missedStr = isSubscriber
+        ? `${(a.missedSavingsTokens ?? 0).toLocaleString()}t`
+        : a.missedSavingsUsd !== null
+          ? `$${a.missedSavingsUsd.toFixed(2)}${a.unverifiedMissedTokens > 0 ? `+${a.unverifiedMissedTokens.toLocaleString()}t` : ""}`
+          : `${(a.missedSavingsTokens ?? 0).toLocaleString()}t(미확인)`;
+      const writeStr = isSubscriber
+        ? a.writeSurchargeStatus === "surcharge"
+          ? `${(a.cacheCreationTokens ?? 0).toLocaleString()}t쓰기`
+          : a.writeSurchargeLabelKo
+        : a.writeSurchargeLabelKo;
+      lines.push(
+        fitLine(
+          `  ${c.bold(name)} 메인 ${mStr}(n=${a.mainWarmTurns ?? 0}) 서브 ${sStr}(n=${a.subagentWarmTurns ?? 0}) · 놓친 ${missedStr} · 쓰기 ${writeStr}`,
+          width,
+        ),
+      );
+    }
+    lines.push(fitLine(divider, width));
+  }
+
+  // 4. Main vs Subagent & Cache Leak Summary (Turn-1 cold start excluded for fair comparison)
+  const mainPct = st?.mainCacheHitRatePct ?? null;
+  const subPct = st?.subagentCacheHitRatePct ?? null;
+  const subWarmN = st?.subagentWarmTurns ?? st?.subagentTurns ?? 0;
+  const subChainsN = st?.subagentChainsCount ?? st?.subagentGapStats?.chainsCount ?? 0;
+  const singleTurnSubN = st?.singleTurnSubagentChains ?? 0;
+  const subInclPct = st?.subagentCacheHitRateInclColdPct ?? null;
+  const subColdTok = st?.subagentColdStartWriteTokens ?? 0;
+  const mainWarmN = st?.mainWarmTurns ?? st?.mainTurns ?? 0;
+
+  const overallPct = st ? `${st.cacheHitRatePct}%` : "N/A";
+  const mainStr = mainPct !== null ? `${mainPct}%` : "--";
+  const subStr =
+    subWarmN === 0 || subPct === null
+      ? "--"
+      : `${subPct}%`;
+  const subShowWarn = subWarmN >= 5 && subPct !== null && subPct < 50;
+  const subWarn = subShowWarn ? c.yellow(" ⚠") : "";
+
+  const hitLine =
+    `${c.bold("적중률")} ${c.bold(overallPct)}  ` +
+    `메인 ${c.green(mainStr)} ${c.green(makeBar(mainPct, 8))}  ` +
+    `서브 ${subShowWarn ? c.yellow(subStr) : c.cyan(subStr)} ${makeBar(subWarmN === 0 ? null : subPct, 8)}${subWarn}`;
+  lines.push(fitLine(hitLine, width));
+
+  if (st) {
+    const sampleParts = [
+      `첫 턴 제외: 메인 n=${mainWarmN}`,
+      `서브 n=${subWarmN}${subChainsN > 0 ? `/${subChainsN}체인` : ""}${subWarmN > 0 && subWarmN < 5 ? "·소표본" : ""}`,
+    ];
+    if (singleTurnSubN > 0) sampleParts.push(`1턴제외 ${singleTurnSubN}`);
+    if (subInclPct !== null) sampleParts.push(`포함 ${subInclPct}%`);
+    if (subColdTok > 0) sampleParts.push(`콜드 ${subColdTok.toLocaleString()}t`);
+    lines.push(fitLine(c.dim(`  ${sampleParts.join(" · ")}`), width));
+  }
+
+  if (st) {
+    const ttlC = st.bustByReason.ttlExpiry.events;
+    const preC = st.bustByReason.prefixMutation.events;
+    const modC = st.bustByReason.modelSwitch.events;
+    if (isSubscriber) {
+      lines.push(
+        fitLine(
+          `${c.bold("중도붕괴")} ${st.cacheBustEvents > 0 ? c.yellow(`${st.cacheBustEvents}회`) : c.green("0회")} ` +
+            `(TTL ${ttlC} · Prefix ${preC} · Model ${modC})  |  재작성 ${st.cacheBustWriteTokens.toLocaleString()}t`,
+          width,
+        ),
+      );
+      lines.push(
+        fitLine(
+          `${c.dim("3-Bucket:")} 콜드 ${st.coldStartWriteTokens.toLocaleString()}t | 정상증가 ${st.incrementalWriteTokens.toLocaleString()}t | 중도붕괴 ${st.cacheBustWriteTokens.toLocaleString()}t (${st.sessionsCount}세션 · ${st.turnsCount.toLocaleString()}턴)`,
+          width,
+        ),
+      );
+    } else {
+      const bustUsd = `$${st.avoidableBustExtraUsd.toFixed(2)}`;
+      const spendUsd = `$${st.estimatedActualCostUsd.toFixed(2)}`;
+      lines.push(
+        fitLine(
+          `${c.bold("누수(중도붕괴)")} ${st.avoidableBustExtraUsd > 0 ? c.yellow(bustUsd) : c.green(bustUsd)} ` +
+            `(${st.cacheBustEvents}회: TTL ${ttlC} · Prefix ${preC} · Model ${modC})  |  지출 ${spendUsd}`,
+          width,
+        ),
+      );
+      lines.push(
+        fitLine(
+          `${c.dim("3-Bucket:")} 콜드 $${st.coldStartExtraUsd.toFixed(2)} | 정상증가 $${st.incrementalExtraUsd.toFixed(2)} | 중도붕괴 $${st.avoidableBustExtraUsd.toFixed(2)} (${st.sessionsCount}세션 · ${st.turnsCount.toLocaleString()}턴)`,
+          width,
+        ),
+      );
+    }
+  } else {
+    lines.push(fitLine(c.dim("최근 세션 JSONL 로그 없음"), width));
+  }
+
+  lines.push(fitLine(divider, width));
+
+  // 3. 7-Day Trend
+  lines.push(fitLine(c.bold(c.cyan(`7일 추세 (${days}d Trend)`)), width));
+  const trendPts = (st?.dailyTrend ?? []).slice(-7);
+  if (trendPts.length === 0) {
+    lines.push(fitLine(c.dim("  표시할 일별 추세 데이터가 없습니다."), width));
+  } else {
+    for (const pt of trendPts) {
+      const mmdd = pt.date.slice(5);
+      const turns = `${String(pt.turns).padStart(4)}t`;
+      const bar = makeBar(pt.cacheHitRatePct, 10);
+      const rate = `${pt.cacheHitRatePct.toFixed(1).padStart(5)}%`;
+      const bustCnt = `bust ${String(pt.bustEvents).padStart(2)}x`;
+      if (isSubscriber) {
+        const row = `  ${mmdd}  ${turns}  ${pt.cacheHitRatePct >= 90 ? c.green(bar) : c.yellow(bar)}  ${rate}  ${pt.bustEvents > 0 ? c.yellow(bustCnt) : c.dim(bustCnt)}`;
+        lines.push(fitLine(row, width));
+      } else {
+        const bustUsd = `$${pt.bustExtraUsd.toFixed(2).padStart(6)}`;
+        const row = `  ${mmdd}  ${turns}  ${pt.cacheHitRatePct >= 90 ? c.green(bar) : c.yellow(bar)}  ${rate}  ${bustCnt}  ${pt.bustExtraUsd > 0 ? c.yellow(bustUsd) : c.dim(bustUsd)}`;
+        lines.push(fitLine(row, width));
+      }
+    }
+  }
+
+  lines.push(fitLine(divider, width));
+
+  // 4. Top 5 Worst Sessions (Strictly Anonymized)
+  lines.push(
+    fitLine(
+      c.bold(
+        c.cyan(
+          isSubscriber
+            ? "최악 세션 Top 5 (익명 ID · 턴수 · 붕괴)"
+            : "최악 세션 Top 5 (익명 ID · 턴수 · 누수액)",
+        ),
+      ),
+      width,
+    ),
+  );
+  const worst = (st?.worstSessions ?? []).slice(0, 5);
+  if (worst.length === 0) {
+    lines.push(fitLine(c.dim("  중도 캐시 붕괴 또는 누수 세션이 없습니다."), width));
+  } else {
+    for (const w of worst) {
+      const label = padRightCols(w.label, 22);
+      const turns = `${String(w.turns).padStart(4)}t`;
+      const hit = `hit ${w.cacheHitRatePct.toFixed(1).padStart(5)}%`;
+      const bust = `bust ${String(w.bustEvents).padStart(2)}x`;
+      if (isSubscriber) {
+        const tok = `${Math.round((w.bustWriteTokens ?? 0) / 1000).toLocaleString().padStart(5)}Kt`;
+        const line = `  ${label} ${turns}  ${hit}  ${bust}  ${w.bustEvents > 0 ? c.yellow(tok) : c.dim(tok)}`;
+        lines.push(fitLine(line, width));
+      } else {
+        const usd = `$${w.avoidableBustExtraUsd.toFixed(2).padStart(6)}`;
+        const line = `  ${label} ${turns}  ${hit}  ${bust}  ${w.avoidableBustExtraUsd > 0 ? c.yellow(usd) : c.dim(usd)}`;
+        lines.push(fitLine(line, width));
+      }
+    }
+  }
+
+  lines.push(fitLine(divider, width));
+
+  // 5. Config Diagnostics Summary
+  lines.push(fitLine(c.bold(c.cyan("설정 진단 요약 (Config Diagnostics)")), width));
+  if (scan) {
+    const winLabel = scan.contextWindowTokens >= 1_000_000 ? "1M" : "200K";
+    const gradeColor =
+      scan.grade === "S" || scan.grade === "A"
+        ? c.green
+        : scan.grade === "B" || scan.grade === "C"
+          ? c.yellow
+          : c.red;
+    const summaryLine =
+      `  등급 ${gradeColor(c.bold(scan.grade))} (${scan.healthScore}/100) · ` +
+      `시작 ${scan.startupTokens.toLocaleString()}t (${scan.contextWindowPct}% of ${winLabel}) · ` +
+      `MCP ${scan.mcpServers.length}개` +
+      (scan.secrets.length > 0
+        ? ` · ${c.red(`시크릿 경고 ${scan.secrets.length}건`)}`
+        : "");
+    lines.push(fitLine(summaryLine, width));
+
+    const findings = scan.findings.slice(0, 3);
+    if (findings.length === 0) {
+      lines.push(fitLine(c.green("  • 비대화/캐시 브레이커 규칙 위반 없음"), width));
+    } else {
+      for (const f of findings) {
+        const tag =
+          f.severity === "critical"
+            ? c.red("[CRIT]")
+            : f.severity === "warning"
+              ? c.yellow("[WARN]")
+              : c.dim("[INFO]");
+        const save =
+          f.saveableTokens > 0
+            ? c.green(` (-${f.saveableTokens.toLocaleString()}t)`)
+            : "";
+        lines.push(fitLine(`  ${tag} ${f.ruleId}${save}`, width));
+      }
+    }
+  }
+
+  return `${lines.join("\n")}\n`;
+}
+
+export function collectWatchSnapshot(options = {}) {
+  const days = Math.max(1, Math.min(90, Number(options.days ?? 7) || 7));
+  const targetDir = options.targetDir ?? ".";
+  const homeDir = options.homeDir ?? os.homedir();
+  const cacheDir = options.cacheDir ?? defaultStatuslineCacheDir();
+  const nowMs = options.nowMs ?? Date.now();
+  const claudeProjectsDir =
+    options.claudeProjectsDir ?? path.join(homeDir, ".claude", "projects");
+  const sessionAgent = normalizeSessionAgent(options.agent ?? "all");
+
+  const sessionAudit = auditSessionsByAgent({
+    agent: sessionAgent,
+    days,
+    nowMs,
+    homeDir,
+    claudeProjectsDir,
+    codexSessionsDir: options.codexSessionsDir,
+    opencodeDir: options.opencodeDir,
+  });
+  const telemetry =
+    sessionAudit.byAgent.claude ??
+    (sessionAgent !== "all" ? sessionAudit.byAgent[sessionAgent] : null) ??
+    null;
+  const scanAgent =
+    sessionAgent === "codex" ? "codex" : options.agent && !["all", "claude", "opencode"].includes(String(options.agent).toLowerCase()) ? options.agent : "claude-code-tool-search";
+  const scan = scanProject(targetDir, {
+    projectOnly: Boolean(options.projectOnly),
+    agent: scanAgent,
+    includeSystemBaseline: true,
+    homeDir,
+  });
+  const observations =
+    options.observations ??
+    (sessionAgent === "all" || sessionAgent === "claude"
+      ? readLimitObservations({ cacheDir, days, nowMs })
+      : []);
+  const limitSummary = summarizeLimitObservations(observations, { nowMs, days });
+  const fixReport = buildFixReport({
+    targetDir,
+    days,
+    nowMs,
+    homeDir,
+    cacheDir,
+    claudeProjectsDir,
+    codexSessionsDir: options.codexSessionsDir,
+    opencodeDir: options.opencodeDir,
+    agent: sessionAgent,
+    projectOnly: Boolean(options.projectOnly),
+    scan,
+    telemetry,
+    sessionAudit,
+    observations,
+  });
+
+  return {
+    days,
+    updatedAtMs: nowMs,
+    telemetry,
+    sessionAudit,
+    scan,
+    limitSummary,
+    fixReport,
+  };
+}
+
+function collectWatchTargets(claudeProjectsDir, targetDir) {
+  const dirs = [];
+  const absTarget = path.resolve(targetDir || ".");
+  if (fs.existsSync(absTarget)) dirs.push(absTarget);
+
+  if (claudeProjectsDir && fs.existsSync(claudeProjectsDir)) {
+    dirs.push(claudeProjectsDir);
+    try {
+      const subdirs = fs
+        .readdirSync(claudeProjectsDir, { withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => {
+          const full = path.join(claudeProjectsDir, e.name);
+          try {
+            return { full, mtimeMs: fs.statSync(full).mtimeMs };
+          } catch {
+            return { full, mtimeMs: 0 };
+          }
+        })
+        .sort((a, b) => b.mtimeMs - a.mtimeMs)
+        .slice(0, 24);
+      for (const sd of subdirs) dirs.push(sd.full);
+    } catch {
+      // ignore unreadable projects dir
+    }
+  }
+  return dirs;
+}
+
+/**
+ * Run interactive full-screen `leakmeter watch` dashboard with fs.watch + polling fallback.
+ */
+export async function runWatchDashboard(options = {}) {
+  const stdout = options.stdout ?? process.stdout;
+  const stdin = options.stdin ?? process.stdin;
+  const once = Boolean(options.once);
+  const intervalMs = Math.max(500, Number(options.intervalMs ?? 3000) || 3000);
+  const isTty = Boolean(stdout.isTTY);
+  const useColor = options.color ?? isTty;
+
+  const draw = () => {
+    const width = stdout.columns || 80;
+    const height = stdout.rows || 24;
+    const snapshot = collectWatchSnapshot(options);
+    const frame = renderWatchFrame(snapshot, {
+      width,
+      height,
+      color: useColor,
+    });
+    if (once) {
+      stdout.write(frame);
+      return;
+    }
+    if (isTty) {
+      stdout.write(`\x1b[H\x1b[J${frame}`);
+    } else {
+      stdout.write(`\n${frame}`);
+    }
+  };
+
+  if (once) {
+    draw();
+    return;
+  }
+
+  const claudeProjectsDir =
+    options.claudeProjectsDir ??
+    path.join(options.homeDir ?? os.homedir(), ".claude", "projects");
+
+  return new Promise((resolve) => {
+    let closed = false;
+    let debounceTimer = null;
+    const watchers = [];
+
+    if (isTty) {
+      stdout.write("\x1b[?1049h\x1b[?25l");
+    }
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(pollTimer);
+      if (debounceTimer) clearTimeout(debounceTimer);
+      for (const w of watchers) {
+        try {
+          w.close();
+        } catch {
+          // ignore
+        }
+      }
+      process.off("SIGINT", onSig);
+      process.off("SIGTERM", onSig);
+      stdout.off?.("resize", onResize);
+      if (stdin.isTTY) {
+        try {
+          stdin.setRawMode(false);
+        } catch {
+          // ignore
+        }
+        stdin.off("data", onData);
+        stdin.pause?.();
+      }
+      if (isTty) {
+        stdout.write("\x1b[?25h\x1b[?1049l");
+      }
+      resolve();
+    };
+
+    const scheduleRefresh = () => {
+      if (closed) return;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        if (!closed) draw();
+      }, 350);
+    };
+
+    const onSig = () => cleanup();
+    const onResize = () => {
+      if (!closed) draw();
+    };
+    const onData = (buf) => {
+      const s = buf.toString("utf8");
+      if (s === "\u0003" || s === "q" || s === "Q") {
+        cleanup();
+      } else if (s === "r" || s === "R") {
+        draw();
+      }
+    };
+
+    process.on("SIGINT", onSig);
+    process.on("SIGTERM", onSig);
+    stdout.on?.("resize", onResize);
+
+    if (stdin.isTTY) {
+      try {
+        stdin.setRawMode(true);
+        stdin.resume();
+        stdin.on("data", onData);
+      } catch {
+        // ignore if raw mode unavailable
+      }
+    }
+
+    for (const dir of collectWatchTargets(claudeProjectsDir, options.targetDir ?? ".")) {
+      try {
+        const watcher = fs.watch(dir, { persistent: false }, scheduleRefresh);
+        watcher.on("error", () => {});
+        watchers.push(watcher);
+      } catch {
+        // fallback polling still covers updates
+      }
+    }
+
+    const pollTimer = setInterval(() => {
+      if (!closed) draw();
+    }, intervalMs);
+
+    draw();
+  });
+}
