@@ -17,6 +17,30 @@ import { formatMissCauseLabel, formatResetCountdown } from "./statusline.mjs";
 
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 
+// Plain-language "what it is / what to do" per scanner rule; `a` = first affected item.
+const FINDING_GUIDE = {
+  CLAUDE_MD_BLOAT: (a) => [`매 세션 읽는 지침 파일이 큼 — ${a}`, "이력·기록은 다른 파일로 옮기고 '필요할 때 읽기' 링크만 남기기"],
+  APPEND_ONLY_LOG_DRIFT: (a) => [`계속 덧붙는 기록 섹션 — ${a}`, "지난 기록은 지우거나 별도 파일로, 지금 상태만 남기기"],
+  MCP_HEAVY_OUTLIER: (a) => [`도구 설명이 큰 MCP — ${a}`, "이 프로젝트에서 안 쓰면 끄기 (/mcp 에서 disable)"],
+  MCP_SERVER_COUNT: () => ["MCP 서버가 많음", "안 쓰는 서버 끄기 (/mcp)"],
+  MCP_TOKEN_OVERLOAD: () => ["MCP 도구 설명이 시작 토큰 대부분", "안 쓰는 서버 끄기 (/mcp)"],
+  SECRET_EXPOSURE_RISK: (a) => [`설정 파일에 토큰 평문 — ${a}`, "토큰 재발급 후, MCP 헤더면 headersHelper(예: gh auth token)로 바꾸기"],
+  PROMPT_CACHE_BREAKER: (a) => [`캐시를 깨는 시각/날짜 값 — ${a}`, "날짜만이면 무시해도 됨, 시각이면 `leakmeter fix --apply`"],
+  SKILL_ALWAYS_LOADED: (a) => [`항상 로드되는 스킬 — ${a}`, "필요할 때만 불러오도록 설명을 짧게"],
+  VERBOSE_EXAMPLES_INLINE: (a) => [`지침에 긴 코드 예시 — ${a}`, "예시는 별도 파일로 옮기기 (`leakmeter --apply`)"],
+  DUPLICATE_RULES: (a) => [`중복 규칙 — ${a}`, "한 곳에만 남기기"],
+  MEMORY_TRUNCATION_RISK: (a) => [`메모리 파일이 잘릴 수 있음 — ${a}`, "200줄 아래로 줄이기"],
+  MISSING_MODULAR_POINTERS: () => ["지침이 한 파일에 몰려 있음", "주제별 파일로 나누고 링크하기 (`leakmeter --apply`)"],
+};
+
+export function describeFinding(f) {
+  const guide = FINDING_GUIDE[f.ruleId];
+  const first = Array.isArray(f.affected) && f.affected.length > 0
+    ? f.affected.slice(0, 2).join(", ") + (f.affected.length > 2 ? ` 외 ${f.affected.length - 2}` : "")
+    : "";
+  return guide ? guide(first) : [f.ruleId, "leakmeter fix 참고"];
+}
+
 export function stripAnsi(str) {
   return String(str).replace(ANSI_RE, "");
 }
@@ -425,22 +449,27 @@ export function renderWatchFrame(snapshot, options = {}) {
         : "");
     lines.push(fitLine(summaryLine, width));
 
-    const findings = scan.findings.slice(0, 3);
+    const rank = { critical: 0, warning: 1, info: 2 };
+    const findings = [...scan.findings]
+      .sort((a, b) => (rank[a.severity] ?? 3) - (rank[b.severity] ?? 3))
+      .slice(0, 4);
     if (findings.length === 0) {
       lines.push(fitLine(c.green("  • 비대화/캐시 브레이커 규칙 위반 없음"), width));
     } else {
       for (const f of findings) {
         const tag =
           f.severity === "critical"
-            ? c.red("[CRIT]")
+            ? c.red("[긴급]")
             : f.severity === "warning"
-              ? c.yellow("[WARN]")
-              : c.dim("[INFO]");
+              ? c.yellow("[주의]")
+              : c.dim("[참고]");
         const save =
           f.saveableTokens > 0
-            ? c.green(` (-${f.saveableTokens.toLocaleString()}t)`)
+            ? c.green(` (줄이면 -${f.saveableTokens.toLocaleString()}t/세션)`)
             : "";
-        lines.push(fitLine(`  ${tag} ${f.ruleId}${save}`, width));
+        const [what, todo] = describeFinding(f);
+        lines.push(fitLine(`  ${tag} ${what}${save}`, width));
+        lines.push(fitLine(`         ${c.cyan("→")} ${todo}`, width));
       }
     }
   }
