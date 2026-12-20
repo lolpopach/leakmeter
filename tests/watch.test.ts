@@ -249,8 +249,8 @@ describe("leakmeter watch terminal dashboard", () => {
     expect(plain).toContain("[주의·로컬]");
     expect(plain).not.toContain("[긴급]");
 
-    const bucketLine = plain.split("\n").find((l) => l.includes("캐시 쓰기")) ?? "";
-    expect(bucketLine).toContain("캐시 쓰기");
+    const bucketLine = plain.split("\n").find((l) => l.includes("쓰기 ")) ?? "";
+    expect(bucketLine).toContain("쓰기 ");
     expect(bucketLine).not.toContain("…");
     expect(displayWidth(bucketLine)).toBeLessThanOrEqual(80);
 

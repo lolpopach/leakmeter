@@ -388,7 +388,7 @@ export function renderWatchFrame(snapshot, options = {}) {
       );
       lines.push(
         fitLine(
-          `${c.dim("캐시 쓰기 추가비용(지출의 일부):")} 콜드 $${st.coldStartExtraUsd.toFixed(2)} · 정상 $${st.incrementalExtraUsd.toFixed(2)} · 붕괴 $${st.avoidableBustExtraUsd.toFixed(2)} (${st.sessionsCount}세션·${st.turnsCount.toLocaleString()}턴)`,
+          `${c.dim("쓰기 추가비용(지출 일부):")} 콜드 $${st.coldStartExtraUsd.toFixed(2)} · 정상 $${st.incrementalExtraUsd.toFixed(2)} · 붕괴 $${st.avoidableBustExtraUsd.toFixed(2)} (${st.sessionsCount}세션·${st.turnsCount.toLocaleString()}턴)`,
           width,
         ),
       );
