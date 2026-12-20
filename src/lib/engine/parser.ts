@@ -27,7 +27,7 @@ const BULLET_DATE_LINE_RE =
   /^\s*[-*•]\s*(?:\*\*)?(?:20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}\/\d{1,2}\s*[:\-–])/;
 
 const CORE_HEADING_RE =
-  /\b(core|invariant|security|rules?|commands?|stack|verify|verification|contract|architecture|constraints?|setup)\b|보안|필수|핵심|명령|규칙|원칙|검증/i;
+  /\b(core|invariant|security|rules?|commands?|stack|verify|verification|contract|architecture|constraints?|setup|decisions?|current\s+status|active\s+state)\b|보안|필수|핵심|명령|규칙|원칙|검증|결정|지금\s*상태|현재\s*상태/i;
 
 const INVARIANT_LINE_RE =
   /\b(never|always|must\s+not|do\s+not|critical|secret|rls|typecheck|security)\b|절대|반드시|금지/gi;

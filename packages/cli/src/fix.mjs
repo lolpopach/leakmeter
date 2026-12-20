@@ -8,7 +8,9 @@ import {
 } from "./remediate.mjs";
 import {
   defaultStatuslineCacheDir,
+  mergeLimitSummaryWithT3Fallback,
   readLimitObservations,
+  readT3ClaudeUsageLimits,
   summarizeLimitObservations,
 } from "./limitLog.mjs";
 import {
@@ -155,17 +157,50 @@ export function buildFixReport(options = {}) {
         nowMs,
       })
     : []);
-  const limitSummary = summarizeLimitObservations(observations, { nowMs, days });
-  const isSubscriber = Boolean(
-    !options.apiMode &&
-      limitSummary &&
-      (limitSummary.latestFiveHour || limitSummary.latestSevenDay),
+  let limitSummary = summarizeLimitObservations(observations, { nowMs, days });
+  if (options.observations === undefined && includeClaude) {
+    const t3Limits = readT3ClaudeUsageLimits({
+      homeDir,
+      t3ClaudeCachePath: options.t3ClaudeCachePath,
+    });
+    limitSummary = mergeLimitSummaryWithT3Fallback(limitSummary, t3Limits, {
+      nowMs,
+      days,
+      cacheDir,
+      homeDir,
+      t3ClaudeCachePath: options.t3ClaudeCachePath,
+      recordObservation: options.recordObservation !== false,
+    });
+  }
+  const hasLoginAuth = Boolean(
+    telemetry?.authSummary?.hasLoginAuth &&
+      !telemetry?.authSummary?.hasApiKeyAuth,
   );
+  const isSubscriber =
+    options.mode === "api" || options.apiMode
+      ? false
+      : options.mode === "subscriber"
+        ? true
+        : Boolean(
+            limitSummary?.latestFiveHour ||
+              limitSummary?.latestSevenDay ||
+              hasLoginAuth,
+          );
 
   const volatileHits = collectVolatileFindings(absRoot);
   const hasAutoFixableClaudeMd = volatileHits.some((h) => h.autoFixable);
   const mcpServerNames = readMcpServerNames(absRoot);
-  const missCauses = limitSummary.missCauses ?? {};
+  const serverDiag = telemetry?.serverCacheDiagnostics ?? null;
+  const serverReasons = serverDiag?.byReason ?? {};
+  const missCauses = { ...(limitSummary.missCauses ?? {}) };
+  for (const [rawReason, info] of Object.entries(serverReasons)) {
+    const mapped =
+      rawReason === "system_changed" ? "system_prompt_changed" : rawReason;
+    const cnt = Number(info?.count ?? 0) || 0;
+    if (cnt > 0) {
+      missCauses[mapped] = Math.max(missCauses[mapped] ?? 0, cnt);
+    }
+  }
 
   const prescriptions = [];
 
@@ -263,6 +298,30 @@ export function buildFixReport(options = {}) {
       docUrl: DOC_URLS.promptCaching,
       autoFixable: false,
       mcpServers: mcpServerNames,
+    });
+  }
+
+  // 2b. messages_changed (from Anthropic server-side diagnostics.cache_miss_reason)
+  const msgMissCount = missCauses.messages_changed ?? 0;
+  if (msgMissCount > 0) {
+    const msgMissedTok = serverReasons.messages_changed?.missedTokens ?? 0;
+    prescriptions.push({
+      cause: "messages_changed",
+      severity: msgMissedTok >= 100_000 ? "warning" : "info",
+      title:
+        lang === "en"
+          ? "Prior conversation messages changed mid-session (server-reported)"
+          : "이전 대화 메시지 블록 변경 감지 (서버 공식 진단)",
+      evidence:
+        lang === "en"
+          ? `messages_changed: ${msgMissCount} event(s)${msgMissedTok > 0 ? ` · ${msgMissedTok.toLocaleString()} missed input tokens` : ""}`
+          : `messages_changed ${msgMissCount}회${msgMissedTok > 0 ? ` · 미스 입력 ${msgMissedTok.toLocaleString()}t` : ""}`,
+      action:
+        lang === "en"
+          ? "Caused by history rewrites, edits, or compaction inside an active thread. Run `/clear` when switching topics to keep prefixes stable."
+          : "대화 도중 컴팩션·메시지 편집/재작성으로 발생합니다. 작업 주제가 바뀔 때 `/clear`로 새로 시작하세요.",
+      docUrl: DOC_URLS.promptCaching,
+      autoFixable: false,
     });
   }
 
@@ -656,6 +715,25 @@ export function formatFixReport(report, options = {}) {
     `${c.bold(c.cyan("Leakmeter Fix"))} ${c.dim(`(${report.days}d · 0-Upload Local)`)}`,
   );
   lines.push(c.dim("─".repeat(72)));
+
+  if (report.limitSummary?.latestFiveHour || report.limitSummary?.latestSevenDay) {
+    const lParts = [];
+    if (report.limitSummary.latestFiveHour) {
+      lParts.push(`5h ${Math.round(report.limitSummary.latestFiveHour.usedPct)}%`);
+    }
+    if (report.limitSummary.latestSevenDay) {
+      lParts.push(`7d ${Math.round(report.limitSummary.latestSevenDay.usedPct)}%`);
+    }
+    const srcTag =
+      report.limitSummary.limitSource === "t3-cache"
+        ? lang === "en"
+          ? " (T3 cache)"
+          : " (T3 캐시)"
+        : "";
+    lines.push(
+      `${c.bold(lang === "en" ? "Limits:" : "한도:")} ${lParts.join(" · ")}${c.dim(srcTag)}`,
+    );
+  }
 
   if (report.limitSummary.missIntervals > 0) {
     lines.push(

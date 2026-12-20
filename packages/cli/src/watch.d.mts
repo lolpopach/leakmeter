@@ -5,6 +5,7 @@ import type { MultiAgentSessionAudit } from "./sessionAudit.mjs";
 
 export interface WatchSnapshot {
   days: number;
+  mode?: "subscriber" | "api";
   updatedAtMs: number;
   telemetry: SessionCacheTelemetry | null;
   sessionAudit?: MultiAgentSessionAudit;
@@ -32,7 +33,7 @@ export function fitLine(str: string, maxCols: number): string;
 
 export function renderWatchFrame(
   snapshot: WatchSnapshot,
-  options?: { width?: number; height?: number; color?: boolean; lang?: "ko" | "en"; toast?: string | null },
+  options?: { width?: number; height?: number; color?: boolean; lang?: "ko" | "en"; mode?: "subscriber" | "api"; apiMode?: boolean; toast?: string | null },
 ): string;
 
 export function renderWatchFixOverlay(
@@ -52,6 +53,10 @@ export function collectWatchSnapshot(options?: {
   targetDir?: string;
   homeDir?: string;
   cacheDir?: string;
+  t3ClaudeCachePath?: string;
+  recordObservation?: boolean;
+  mode?: "subscriber" | "api";
+  apiMode?: boolean;
   claudeProjectsDir?: string;
   codexSessionsDir?: string;
   opencodeDir?: string;
@@ -68,6 +73,10 @@ export function runWatchDashboard(options?: {
   targetDir?: string;
   homeDir?: string;
   cacheDir?: string;
+  t3ClaudeCachePath?: string;
+  recordObservation?: boolean;
+  mode?: "subscriber" | "api";
+  apiMode?: boolean;
   claudeProjectsDir?: string;
   codexSessionsDir?: string;
   opencodeDir?: string;

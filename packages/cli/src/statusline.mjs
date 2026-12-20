@@ -7,6 +7,7 @@ import { writeFileAtomic } from "./applyDiet.mjs";
 import { fileURLToPath } from "node:url";
 import {
   defaultStatuslineCacheDir,
+  readT3ClaudeUsageLimits,
   recordLimitObservation,
 } from "./limitLog.mjs";
 import {
@@ -677,10 +678,22 @@ export function analyzeTranscriptForStatusline(options = {}) {
     options.promptCache && typeof options.promptCache === "object"
       ? parsePromptCache(options.promptCache)
       : null;
-  const rateLimits =
+  let rateLimits =
     options.rateLimits && typeof options.rateLimits === "object"
       ? options.rateLimits
       : null;
+  if (!rateLimits && options.useT3Fallback === true) {
+    const t3 = readT3ClaudeUsageLimits({
+      homeDir: options.homeDir,
+      t3ClaudeCachePath: options.t3ClaudeCachePath,
+    });
+    if (t3 && (t3.fiveHour || t3.sevenDay)) {
+      rateLimits = {
+        fiveHour: t3.fiveHour,
+        sevenDay: t3.sevenDay,
+      };
+    }
+  }
 
   let state = null;
   let cachePath = null;
@@ -970,6 +983,9 @@ const MISS_CAUSE_LABELS = {
   ko: {
     tools_changed: "도구변경",
     system_prompt_changed: "시스템변경",
+    system_changed: "시스템변경",
+    messages_changed: "메시지변경",
+    model_changed: "모델변경",
     ttl_expired_5m: "5m만료",
     ttl_expired_1h: "1h만료",
     likely_server_side: "서버측추정",
@@ -977,6 +993,9 @@ const MISS_CAUSE_LABELS = {
   en: {
     tools_changed: "tools",
     system_prompt_changed: "sys",
+    system_changed: "sys",
+    messages_changed: "messages",
+    model_changed: "model",
     ttl_expired_5m: "5m-exp",
     ttl_expired_1h: "1h-exp",
     likely_server_side: "server",

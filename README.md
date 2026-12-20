@@ -67,14 +67,18 @@ npm run preview:worker
 ## Standalone Zero-Dep CLI (`packages/cli` v0.1.0)
 
 ```bash
-# Global install + direct-path Claude Code statusLine hook (avoids npx latency; backs up ~/.claude/settings.json)
-npm i -g leakmeter && leakmeter statusline --install
+# Recommended: global install + unified setup (statusLine + /leakmeter-doctor skill + interactive diff/approval diet)
+npm i -g leakmeter && leakmeter init
 
-# Live terminal dashboard (5h/7d limits, observed miss deltas, 7d trend, Main vs Sub, fix summary)
+# Or install only the direct-path Claude Code statusLine hook (avoids npx latency; backs up ~/.claude/settings.json)
+leakmeter statusline --install
+
+# Live terminal dashboard (limits, observed deltas, 7d trend, Main vs Sub, fix summary)
 leakmeter watch
 
-# Cause-by-cause cache-miss prescriptions (subagent >5m expiry ratio + safe --apply for high-impact lines)
+# Cause-by-cause cache-miss prescriptions & approval-first remediation (all edits backed up for --undo)
 leakmeter fix
+leakmeter fix -i                          # review diff & approve item-by-item
 leakmeter fix --apply
 leakmeter fix --apply --include-low-impact   # opt-in for date-only header lines
 leakmeter fix --undo

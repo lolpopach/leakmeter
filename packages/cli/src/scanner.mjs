@@ -51,6 +51,10 @@ const IGNORED_DIRS = new Set([
   ".wrangler",
   ".venv",
   "coverage",
+  ".leakmeter-backup",
+  ".contextdiet-backup",
+  "skills.disabled",
+  ".disabled",
 ]);
 
 const SECRET_PATTERNS = [
@@ -398,7 +402,7 @@ function parseFrontmatter(content) {
 
 const IMPORT_PATH_RE = /(?:^|\s)@([a-zA-Z0-9_./-]+\.(?:md|txt))/g;
 
-function extractImports(content) {
+export function extractImports(content) {
   const imports = new Set();
   let inFence = false;
   for (const line of content.split(/\r?\n/)) {
@@ -508,6 +512,27 @@ function discoverFiles(targetDir, options = {}) {
     for (const gc of globalCandidates) {
       tryAdd(gc, "global");
     }
+
+    const globalSkillsDir = path.join(homeDir, ".claude", "skills");
+    if (fs.existsSync(globalSkillsDir)) {
+      try {
+        for (const ent of fs.readdirSync(globalSkillsDir, {
+          withFileTypes: true,
+        })) {
+          if (
+            !ent.isDirectory() ||
+            ent.name.startsWith(".") ||
+            ent.name === ".disabled" ||
+            ent.name === "skills.disabled"
+          ) {
+            continue;
+          }
+          tryAdd(path.join(globalSkillsDir, ent.name, "SKILL.md"), "global");
+        }
+      } catch {
+        // ignore unreadable global skills dir
+      }
+    }
   }
 
   // Follow explicit @imports up to 1 hop inside project/global dirs
@@ -538,7 +563,7 @@ const CHANGELOG_HEADING_RE =
 const BULLET_DATE_LINE_RE =
   /^\s*[-*•]\s*(?:\*\*)?(?:20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}\/\d{1,2}\s*[:\-–])/;
 const CORE_HEADING_RE =
-  /\b(core|invariant|security|rules?|commands?|stack|verify|verification|contract|architecture|constraints?|setup)\b|보안|필수|핵심|명령|규칙|원칙|검증/i;
+  /\b(core|invariant|security|rules?|commands?|stack|verify|verification|contract|architecture|constraints?|setup|decisions?|current\s+status|active\s+state)\b|보안|필수|핵심|명령|규칙|원칙|검증|결정|지금\s*상태|현재\s*상태/i;
 const INVARIANT_LINE_RE =
   /\b(never|always|must\s+not|do\s+not|critical|secret|rls|typecheck|security)\b|절대|반드시|금지/gi;
 export const VOLATILE_CACHE_BREAKER_RE =
@@ -871,6 +896,7 @@ export function scanProject(targetDir = ".", options = {}) {
       mcpServers.push(...srvs);
       files.push({
         name: rf.label,
+        scope: rf.scope ?? "project",
         kind,
         loadMode: "mcp_config",
         tokens: 0,
@@ -898,6 +924,7 @@ export function scanProject(targetDir = ".", options = {}) {
       );
       files.push({
         name: rf.label,
+        scope: rf.scope ?? "project",
         kind,
         loadMode: load.loadMode,
         tokens,
@@ -1231,24 +1258,40 @@ export function scanProject(targetDir = ".", options = {}) {
     keptMcps.reduce((s, m) => s + m.estimatedTokens, 0) *
       agentProfile.mcpStartupMultiplier,
   );
+  const calcFileOffloadSaved = (f) => {
+    if (f.loadMode !== "always") return 0;
+    const kept = f.sections.filter(
+      (s) =>
+        s.isProtectedCore ||
+        (!s.looksLikeChangelog && !s.hasLargeCodeBlock && s.tokens < 500),
+    );
+    const offloaded = f.sections.length - kept.length;
+    const afterF = Math.min(
+      f.startupTokens,
+      kept.reduce((a, b) => a + b.tokens, 0) + offloaded * 25,
+    );
+    return Math.max(0, f.startupTokens - afterF);
+  };
   const afterInstructionTokens = files
     .filter((f) => f.kind !== "mcp_config")
-    .reduce((sum, f) => {
-      if (f.loadMode !== "always") return sum + f.startupTokens;
-      const kept = f.sections.filter(
-        (s) =>
-          s.isProtectedCore ||
-          (!s.looksLikeChangelog && !s.hasLargeCodeBlock && s.tokens < 500),
-      );
-      const offloaded = f.sections.length - kept.length;
-      return (
-        sum +
-        Math.min(
-          f.startupTokens,
-          kept.reduce((a, b) => a + b.tokens, 0) + offloaded * 25,
-        )
-      );
-    }, 0);
+    .reduce((sum, f) => sum + (f.startupTokens - calcFileOffloadSaved(f)), 0);
+  const autoFixableSavedTokens = files
+    .filter(
+      (f) =>
+        f.kind !== "mcp_config" &&
+        f.scope === "project" &&
+        f.loadMode === "always",
+    )
+    .reduce((sum, f) => sum + calcFileOffloadSaved(f), 0);
+  const globalInstructionSavedTokens = files
+    .filter(
+      (f) =>
+        f.kind !== "mcp_config" &&
+        f.scope === "global" &&
+        f.loadMode === "always",
+    )
+    .reduce((sum, f) => sum + calcFileOffloadSaved(f), 0);
+  const manualMcpSavedTokens = Math.max(0, mcpTokens - afterMcpTokens);
 
   const afterTokens =
     afterInstructionTokens + afterMcpTokens + systemBaselineTokens;
@@ -1400,9 +1443,13 @@ export function scanProject(targetDir = ".", options = {}) {
             ).toFixed(1),
           )
         : 0,
+    autoFixableSavedTokens,
+    manualMcpSavedTokens,
+    globalInstructionSavedTokens,
     unresolvedImports,
     files: files.map((f) => ({
       name: f.name,
+      scope: f.scope,
       kind: f.kind,
       loadMode: f.loadMode,
       tokens: f.startupTokens,

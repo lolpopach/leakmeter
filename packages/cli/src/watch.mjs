@@ -5,7 +5,9 @@ import process from "node:process";
 import { buildFixReport } from "./fix.mjs";
 import {
   defaultStatuslineCacheDir,
+  mergeLimitSummaryWithT3Fallback,
   readLimitObservations,
+  readT3ClaudeUsageLimits,
   summarizeLimitObservations,
 } from "./limitLog.mjs";
 import { scanProject } from "./scanner.mjs";
@@ -212,11 +214,20 @@ export function renderWatchFrame(snapshot, options = {}) {
   const nowMs = snapshot.updatedAtMs ?? Date.now();
 
   // 2. Subscriber Rate Limits & Observed Miss Delta
-  const isSubscriber = Boolean(
-    !options.apiMode &&
-      limitSummary &&
-      (limitSummary.latestFiveHour || limitSummary.latestSevenDay),
+  const effMode = options.mode ?? snapshot.mode;
+  const hasLoginAuth = Boolean(
+    st?.authSummary?.hasLoginAuth && !st?.authSummary?.hasApiKeyAuth,
   );
+  const isSubscriber =
+    effMode === "api" || options.apiMode
+      ? false
+      : effMode === "subscriber"
+        ? true
+        : Boolean(
+            (limitSummary &&
+              (limitSummary.latestFiveHour || limitSummary.latestSevenDay)) ||
+              hasLoginAuth,
+          );
   if (limitSummary && (limitSummary.latestFiveHour || limitSummary.latestSevenDay)) {
     const winParts = [];
     if (limitSummary.latestFiveHour) {
@@ -231,7 +242,8 @@ export function renderWatchFrame(snapshot, options = {}) {
       const raw = `7d ${pct}%${rst ? ` (↺${rst})` : ""}`;
       winParts.push(pct >= 80 ? c.red(raw) : pct >= 50 ? c.yellow(raw) : raw);
     }
-    lines.push(fitLine(`${c.bold(L("한도", "Limits"))} ${winParts.join(" · ")}`, width));
+    const srcTag = limitSummary.limitSource === "t3-cache" ? c.dim(" (T3)") : "";
+    lines.push(fitLine(`${c.bold(L("한도", "Limits"))} ${winParts.join(" · ")}${srcTag}`, width));
   }
 
   if (limitSummary) {
@@ -262,26 +274,100 @@ export function renderWatchFrame(snapshot, options = {}) {
         .map(([k, v]) => `${formatMissCauseLabel(k, lang)} ${v}`)
         .join(" · ");
       lines.push(fitLine(`${c.bold(L("미스 원인:", "Miss causes:"))} ${dist}`, width));
+    } else if (st?.serverCacheDiagnostics?.totalEvents > 0) {
+      const srvEntries = Object.entries(st.serverCacheDiagnostics.byReason ?? {}).sort(
+        (a, b) => (b[1]?.count ?? 0) - (a[1]?.count ?? 0),
+      );
+      const dist = srvEntries
+        .slice(0, 3)
+        .map(([k, v]) => {
+          const tok = v.missedTokens > 0 ? `(${formatCompactTokens(v.missedTokens)})` : "";
+          return `${formatMissCauseLabel(k, lang)} ${v.count}${tok}`;
+        })
+        .join(" · ");
+      lines.push(
+        fitLine(
+          `${c.bold(L("서버 미스 원인:", "Server miss causes:"))} ${dist}`,
+          width,
+        ),
+      );
     }
   }
 
   if (fixReport && Array.isArray(fixReport.prescriptions)) {
-    const count = fixReport.prescriptions.length;
-    if (count > 0) {
-      const fixCauseLabel = (cause) =>
-        cause === "subagent_low_hit" ? L("서브저적중", "low subagent hit") : formatMissCauseLabel(cause, lang);
-      const topLabels = fixReport.prescriptions
+    const actionable = fixReport.prescriptions.filter(
+      (p) => p.severity === "warning" || p.autoFixable,
+    );
+    const infoOnly = fixReport.prescriptions.filter(
+      (p) => p.severity !== "warning" && !p.autoFixable,
+    );
+    const safePlanCount = (
+      fixReport.remediationPlan?.projectActions ?? []
+    ).filter((a) => a.risk === "safe").length;
+    const globalOptInCount = (
+      fixReport.remediationPlan?.globalActions ?? []
+    ).length;
+    const fixCauseLabel = (cause) =>
+      cause === "subagent_low_hit"
+        ? L("서브저적중", "low subagent hit")
+        : formatMissCauseLabel(cause, lang);
+
+    if (actionable.length > 0 || safePlanCount > 0) {
+      const topLabels = actionable
         .slice(0, 2)
         .map((p) => fixCauseLabel(p.cause))
         .join(", ");
+      const summary =
+        actionable.length > 0
+          ? L(
+              `${topLabels} 등 ${actionable.length}건`,
+              `${actionable.length} (${topLabels})`,
+            )
+          : L(
+              `안전 보완 ${safePlanCount}건`,
+              `${safePlanCount} safe project fix(es)`,
+            );
       lines.push(
         fitLine(
-          `${c.bold(L("처방:", "Fixes:"))} ${L(`${topLabels} 등 ${count}건`, `${count} (${topLabels})`)} ${c.cyan("→ leakmeter fix")}`,
+          `${c.bold(L("처방:", "Fixes:"))} ${summary} ${c.cyan("→ leakmeter fix -i")}`,
           width,
         ),
       );
+    } else if (infoOnly.length > 0 || globalOptInCount > 0) {
+      if (globalOptInCount > 0) {
+        const partsEn = [];
+        const partsKo = [];
+        if (infoOnly.length > 0) {
+          partsEn.push(`${infoOnly.length} info`);
+          partsKo.push(`안내 ${infoOnly.length}건`);
+        }
+        partsEn.push(`${globalOptInCount} global opt-in`);
+        partsKo.push(`전역 옵트인 ${globalOptInCount}건`);
+        lines.push(
+          fitLine(
+            `${c.dim(L("참고:", "Notes:"))} ${L(partsKo.join(" · "), partsEn.join(" · "))} ${c.cyan("→ leakmeter fix -i")}`,
+            width,
+          ),
+        );
+      } else {
+        const topLabels = infoOnly
+          .slice(0, 2)
+          .map((p) => fixCauseLabel(p.cause))
+          .join(", ");
+        lines.push(
+          fitLine(
+            `${c.dim(L("참고:", "Notes:"))} ${L(`${topLabels} 등 ${infoOnly.length}건 (자동수정 없음)`, `${infoOnly.length} info (${topLabels}) · 0 auto-fixes`)}`,
+            width,
+          ),
+        );
+      }
     } else {
-      lines.push(fitLine(`${c.bold(L("처방:", "Fixes:"))} ${c.green(L("특이사항 없음", "nothing to fix"))}`, width));
+      lines.push(
+        fitLine(
+          `${c.bold(L("처방:", "Fixes:"))} ${c.green(L("특이사항 없음", "nothing to fix"))}`,
+          width,
+        ),
+      );
     }
   }
 
@@ -598,6 +684,17 @@ export function renderWatchFixOverlay(plan, options = {}) {
       lines.push(fitLine(`  ${c.yellow("[GLOBAL]")} ${c.bold(L(a.titleKo, a.titleEn ?? a.titleKo))}`, width));
       lines.push(fitLine(`         ${c.dim(L(a.detailKo, a.detailEn ?? a.detailKo))}`, width));
     }
+    lines.push(
+      fitLine(
+        c.dim(
+          L(
+            "  항목별 diff 확인·승인: leakmeter fix -i",
+            "  Per-item diff & approval: leakmeter fix -i",
+          ),
+        ),
+        width,
+      ),
+    );
   }
 
   lines.push(fitLine(div, width));
@@ -652,7 +749,24 @@ export function collectWatchSnapshot(options = {}) {
     (sessionAgent === "all" || sessionAgent === "claude"
       ? readLimitObservations({ cacheDir, days, nowMs })
       : []);
-  const limitSummary = summarizeLimitObservations(observations, { nowMs, days });
+  let limitSummary = summarizeLimitObservations(observations, { nowMs, days });
+  if (
+    options.observations === undefined &&
+    (sessionAgent === "all" || sessionAgent === "claude")
+  ) {
+    const t3Limits = readT3ClaudeUsageLimits({
+      homeDir,
+      t3ClaudeCachePath: options.t3ClaudeCachePath,
+    });
+    limitSummary = mergeLimitSummaryWithT3Fallback(limitSummary, t3Limits, {
+      nowMs,
+      days,
+      cacheDir,
+      homeDir,
+      t3ClaudeCachePath: options.t3ClaudeCachePath,
+      recordObservation: options.recordObservation !== false,
+    });
+  }
   const fixReport = buildFixReport({
     targetDir,
     days,
@@ -663,15 +777,20 @@ export function collectWatchSnapshot(options = {}) {
     codexSessionsDir: options.codexSessionsDir,
     opencodeDir: options.opencodeDir,
     agent: sessionAgent,
+    mode: options.mode,
+    apiMode: options.apiMode,
+    t3ClaudeCachePath: options.t3ClaudeCachePath,
+    recordObservation: false,
     projectOnly: Boolean(options.projectOnly),
     scan,
     telemetry,
     sessionAudit,
-    observations,
+    ...(options.observations !== undefined ? { observations: options.observations } : {}),
   });
 
   return {
     days,
+    mode: options.mode,
     updatedAtMs: nowMs,
     telemetry,
     sessionAudit,

@@ -36,6 +36,24 @@ export interface BehaviorTelemetry {
   toolErrorRatePct: number;
 }
 
+export interface ClaudeAuthSummary {
+  hasLoginAuth: boolean;
+  hasApiKeyAuth: boolean;
+  loginFilesCount: number;
+  apiKeyFilesCount: number;
+}
+
+export interface ServerCacheDiagnostics {
+  byReason: Record<
+    string,
+    { count: number; sidechainCount: number; missedTokens: number }
+  >;
+  totalEvents: number;
+  totalMissedTokens: number;
+  coldOrNotFoundEvents: number;
+  unavailableEvents: number;
+}
+
 export interface AgentSessionTelemetry extends SessionCacheTelemetry {
   agent: SessionAgentId;
   dataStatus: "ok" | "no_data" | "no_cache_telemetry" | "sqlite_unavailable";
@@ -52,6 +70,8 @@ export interface AgentSessionTelemetry extends SessionCacheTelemetry {
   ttlMode: "guaranteed" | "best-effort" | "mixed" | "unknown";
   evictionPossibleEvents: number;
   behaviorTelemetry?: BehaviorTelemetry;
+  authSummary?: ClaudeAuthSummary;
+  serverCacheDiagnostics?: ServerCacheDiagnostics;
   filesWithTokenCount?: number;
   filesWithoutTokenCount?: number;
   recentFilesWithoutTokenCount?: number;

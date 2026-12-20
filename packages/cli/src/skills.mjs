@@ -460,6 +460,19 @@ export function detectProjectSignals(targetDir = ".") {
   if (exists("vercel.json")) add("vercel", "Vercel");
   if (exists("supabase")) add("supabase", "Supabase");
   if (exists("Package.swift")) add("swift", "Swift");
+  try {
+    for (const ent of fs.readdirSync(absRoot, { withFileTypes: true })) {
+      if (
+        ent.isDirectory() &&
+        (ent.name.endsWith(".xcodeproj") || ent.name.endsWith(".xcworkspace"))
+      ) {
+        add("swift", "Swift");
+        break;
+      }
+    }
+  } catch {
+    // ignore unreadable root
+  }
   if (exists("pyproject.toml") || exists("requirements.txt")) add("python", "Python");
   if (exists("Cargo.toml")) add("rust", "Rust");
   if (exists("go.mod")) add("go", "Go");
@@ -533,6 +546,7 @@ export function auditGhostAssets({
   const skillCounts = behaviorTelemetry.skillCounts ?? {};
   const mcpServerCounts = behaviorTelemetry.mcpServerCounts ?? {};
 
+  const SELF_PROTECTED_SKILLS = new Set(["leakmeter-doctor"]);
   const unusedSkills = [];
   const activeSkills = [];
   for (const sk of skills) {
@@ -540,7 +554,13 @@ export function auditGhostAssets({
     const mcpCalls = mcpKeyMatchesUsage(sk.dirName, mcpServerCounts);
     const calls = skillCalls + mcpCalls;
     if (calls > 0) activeSkills.push({ ...sk, calls });
-    else unusedSkills.push({ ...sk, calls: 0 });
+    else if (
+      SELF_PROTECTED_SKILLS.has(normalizeSlug(sk.dirName)) ||
+      SELF_PROTECTED_SKILLS.has(normalizeSlug(sk.name))
+    ) {
+      // Never flag Leakmeter's own doctor skill as unused (especially right after `init` installs it).
+      continue;
+    } else unusedSkills.push({ ...sk, calls: 0 });
   }
 
   const unusedPlugins = [];
@@ -703,6 +723,18 @@ export function analyzeSkills(options = {}) {
       continue;
     }
 
+    const matchedStacks = (entry.stackSignals ?? []).filter((s) =>
+      stackSignals.has(s),
+    );
+    // Never recommend a language LSP for a language absent from the target project.
+    if (
+      entry.tokenImpact === "lsp" &&
+      (entry.stackSignals ?? []).length > 0 &&
+      matchedStacks.length === 0
+    ) {
+      continue;
+    }
+
     let score = 0;
     const reasonsKo = [];
     const reasonsEn = [];
@@ -780,7 +812,6 @@ export function analyzeSkills(options = {}) {
     }
 
     // 4. Project stack signals
-    const matchedStacks = (entry.stackSignals ?? []).filter((s) => stackSignals.has(s));
     if (matchedStacks.length > 0) {
       const stackBonus = Math.min(35, matchedStacks.length * 20);
       score += stackBonus;
@@ -939,8 +970,8 @@ export function formatSkillsReport(report, options = {}) {
     lines.push(
       c.dim(
         lang === "en"
-          ? `Logs: ${b.toolCallCount} tool calls · ${b.toolErrorCount}/${b.toolResultCount} errors (${b.toolErrorRatePct}%) · active skills ${b.activeSkillsCount} · active MCPs ${b.activeMcpsCount}`
-          : `로그: 툴 호출 ${b.toolCallCount}회 · 에러 ${b.toolErrorCount}/${b.toolResultCount}건(${b.toolErrorRatePct}%) · 활성 스킬 ${b.activeSkillsCount}개 · 활성 MCP ${b.activeMcpsCount}개`,
+          ? `Logs: ${b.toolCallCount} tool calls · ${b.toolErrorCount}/${b.toolResultCount} errors (${b.toolErrorRatePct}%) · ${b.activeSkillsCount} skill/slash cmds invoked · ${b.activeMcpsCount} MCPs used`
+          : `로그: 툴 호출 ${b.toolCallCount}회 · 에러 ${b.toolErrorCount}/${b.toolResultCount}건(${b.toolErrorRatePct}%) · 호출된 스킬/슬래시 ${b.activeSkillsCount}종 · 사용 MCP ${b.activeMcpsCount}개`,
       ),
     );
   }
@@ -966,8 +997,8 @@ export function formatSkillsReport(report, options = {}) {
   } else {
     lines.push(
       lang === "en"
-        ? `   Unused skills: ${g.unusedSkills.length} (~${g.unusedSkillL1Tokens.toLocaleString()}t L1/session) · Active: ${g.activeSkills.length} · Ghost MCPs: ${g.ghostMcps.length}`
-        : `   미사용 스킬: ${g.unusedSkills.length}개 (L1 ~${g.unusedSkillL1Tokens.toLocaleString()}t/세션) · 활성: ${g.activeSkills.length}개 · 미사용 MCP: ${g.ghostMcps.length}개`,
+        ? `   Installed skills (${g.unusedSkills.length + g.activeSkills.length}): ${g.unusedSkills.length} unused (~${g.unusedSkillL1Tokens.toLocaleString()}t L1/session) · ${g.activeSkills.length} active · Ghost MCPs: ${g.ghostMcps.length}`
+        : `   설치 스킬(${g.unusedSkills.length + g.activeSkills.length}개): 미사용 ${g.unusedSkills.length}개 (L1 ~${g.unusedSkillL1Tokens.toLocaleString()}t/세션) · 활성 ${g.activeSkills.length}개 · 미사용 MCP: ${g.ghostMcps.length}개`,
     );
     if (g.unusedSkills.length > 0) {
       const sample = g.unusedSkills
@@ -975,7 +1006,11 @@ export function formatSkillsReport(report, options = {}) {
         .map((s) => `${s.dirName}(${s.l1Tokens}t)`)
         .join(", ");
       const extra =
-        !showAll && g.unusedSkills.length > 8 ? ` 외 ${g.unusedSkills.length - 8}개` : "";
+        !showAll && g.unusedSkills.length > 8
+          ? lang === "en"
+            ? ` +${g.unusedSkills.length - 8} more`
+            : ` 외 ${g.unusedSkills.length - 8}개`
+          : "";
       lines.push(c.yellow(`   • ${sample}${extra}`));
     }
     if (g.ghostMcps.length > 0) {

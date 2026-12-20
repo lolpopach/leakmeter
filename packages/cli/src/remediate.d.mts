@@ -2,7 +2,7 @@ export interface RemediationAction {
   id: string;
   kind: string;
   scope: "project" | "global";
-  risk: "safe" | "opt-in";
+  risk: "safe" | "opt-in" | "manual";
   optInFlag?: string;
   files: string[];
   estimatedSavedTokens: number;
@@ -12,6 +12,16 @@ export interface RemediationAction {
   detailEn: string;
   [key: string]: unknown;
 }
+
+export interface RemediationActionPreview {
+  actionId: string;
+  kind: string;
+  scope: "project" | "global";
+  summary: string;
+  diffLines: string[];
+}
+
+export const DOCTOR_SKILL_CONTENT: string;
 
 export interface RemediationPlan {
   targetDir: string;
@@ -56,8 +66,20 @@ export function buildRemediationPlan(
 
 export function applyRemediationPlan(
   targetDir?: string,
-  options?: Record<string, unknown>,
+  options?: Record<string, unknown> & {
+    selectedActionIds?: string[] | Set<string> | null;
+  },
 ): RemediationApplyResult;
+
+export function previewRemediationAction(
+  targetDir: string | undefined,
+  action: RemediationAction,
+  options?: {
+    includeLowImpact?: boolean;
+    scan?: Record<string, unknown>;
+    homeDir?: string;
+  },
+): RemediationActionPreview;
 
 export function undoGlobalFixes(homeDir?: string): {
   snapshot: string;

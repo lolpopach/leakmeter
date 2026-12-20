@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { defaultStatuslineCacheDir } from "./limitLog.mjs";
+import { defaultStatuslineCacheDir, isPathInsideTmpDir } from "./limitLog.mjs";
 import {
   computeCacheWriteSurchargeUsd,
   computeLayerWriteSurchargeUsd,
@@ -343,7 +343,7 @@ function buildPrescriptions({
  */
 // Per-file parse cache: numeric usage rows only (no prompt text). Unchanged files are not reread;
 // growing (append-only) session files are read from the last consumed byte offset.
-const CLAUDE_PARSE_CACHE_VERSION = 6;
+const CLAUDE_PARSE_CACHE_VERSION = 7;
 
 function claudeParseCachePath(claudeProjectsDir, cacheDir) {
   const dir = cacheDir ?? defaultStatuslineCacheDir();
@@ -500,6 +500,7 @@ function sortCountMap(map) {
 // Row layout: [key, sessionId, cwd|null, isSidechain(0/1), rawAgentId, ts, model, uncachedInput, cacheRead, cacheWrite, eph5m, eph1h, output]
 // bRow layout: [bKey, ts, rowCwd|null, toolName|null (slash command), skillName|null, mcpServer|null, editedExt|null, bashVerb|null]
 // rRow layout: [rKey, ts, rowCwd|null, isError(0/1)]
+// dRow layout: [dKey, ts, rowCwd|null, isSidechain(0/1), reasonType, missedTokens]
 function parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry) {
   let lastKnownCwd = entry.lastCwd ?? null;
   let anon = entry.anon ?? 0;
@@ -507,12 +508,17 @@ function parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry) {
   const rows = entry.rows;
   entry.bRows = Array.isArray(entry.bRows) ? entry.bRows : [];
   entry.rRows = Array.isArray(entry.rRows) ? entry.rRows : [];
+  entry.dRows = Array.isArray(entry.dRows) ? entry.dRows : [];
+  entry.sawLoginAuth = Boolean(entry.sawLoginAuth);
+  entry.sawApiKeyAuth = Boolean(entry.sawApiKeyAuth);
   const bRows = entry.bRows;
   const rRows = entry.rRows;
+  const dRows = entry.dRows;
   // Claude writes one line per content block with the same message id: keep the heaviest row per key.
   const rowIdx = new Map(rows.map((r, i) => [r[0], i]));
   const bRowIdx = new Map(bRows.map((r, i) => [r[0], i]));
   const rRowIdx = new Map(rRows.map((r, i) => [r[0], i]));
+  const dRowIdx = new Map(dRows.map((r, i) => [r[0], i]));
   entry.offset = streamLinesFromOffset(filePath, entry.offset ?? 0, (line) => {
     const curLine = lineIndex++;
     if (
@@ -520,7 +526,10 @@ function parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry) {
       (!line.includes('"usage"') &&
         !line.includes('"tool_use"') &&
         !line.includes('"tool_result"') &&
-        !line.includes("<command-name>/"))
+        !line.includes("<command-name>/") &&
+        !line.includes('"api-request-route"') &&
+        !line.includes('"session-owner"') &&
+        !line.includes('"diagnostics"'))
     ) {
       return;
     }
@@ -530,10 +539,46 @@ function parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry) {
     } catch {
       return;
     }
+    if (obj.type === "api-request-route") {
+      if (obj.credential === "login" || obj.credential === "oauth") {
+        entry.sawLoginAuth = true;
+      } else if (obj.credential === "api_key" || obj.credential === "apiKey") {
+        entry.sawApiKeyAuth = true;
+      }
+      return;
+    }
+    if (obj.type === "session-owner") {
+      if (obj.via === "login") entry.sawLoginAuth = true;
+      return;
+    }
     if (typeof obj.cwd === "string" && obj.cwd.trim()) lastKnownCwd = obj.cwd.trim();
     const rowCwd =
       typeof obj.cwd === "string" && obj.cwd.trim() ? obj.cwd.trim() : lastKnownCwd;
     const ts = obj.timestamp !== undefined ? Math.max(0, parseTimestampMs(obj.timestamp)) : 0;
+
+    // Server-side Anthropic cache miss reason (no prompt text or IDs retained beyond dedupe key).
+    const cmr = obj?.message?.diagnostics?.cache_miss_reason;
+    if (
+      cmr &&
+      typeof cmr === "object" &&
+      typeof cmr.type === "string" &&
+      /^[a-z0-9_.-]{1,48}$/i.test(cmr.type)
+    ) {
+      const dKey = obj.message?.id
+        ? `msg:${obj.message.id}`
+        : obj.uuid
+          ? `uuid:${obj.uuid}`
+          : `diag:${fileKey}:${curLine}`;
+      const missedTokens = Math.max(0, Number(cmr.cache_missed_input_tokens ?? 0) || 0);
+      const dRow = [dKey, ts, rowCwd, obj.isSidechain ? 1 : 0, cmr.type, missedTokens];
+      const prevD = dRowIdx.get(dKey);
+      if (prevD === undefined) {
+        dRowIdx.set(dKey, dRows.length);
+        dRows.push(dRow);
+      } else if (missedTokens >= dRows[prevD][5]) {
+        dRows[prevD] = dRow;
+      }
+    }
 
     // Metadata-only behavior extraction (0 bytes of prompt text, file paths, or command args retained).
     const content = obj?.message?.content;
@@ -671,10 +716,18 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
   const turnMap = new Map();
   const bMap = new Map();
   const rMap = new Map();
+  const dMap = new Map();
   let filesScanned = 0;
   let totalBytesScanned = 0;
+  let loginFilesCount = 0;
+  let apiKeyFilesCount = 0;
 
-  const cachePath = useCache ? claudeParseCachePath(claudeProjectsDir, cacheDir) : null;
+  // Never pollute ~/.cache/leakmeter when callers pass a temp projects directory without an explicit cacheDir.
+  const skipDefaultCacheForTmp = cacheDir == null && isPathInsideTmpDir(claudeProjectsDir);
+  const cachePath =
+    useCache && !skipDefaultCacheForTmp
+      ? claudeParseCachePath(claudeProjectsDir, cacheDir)
+      : null;
   const oldCache = cachePath ? loadClaudeParseCache(cachePath) : {};
   // Cache holds files in this run's time window; a --cwd filter must not evict them.
   const newCache = {};
@@ -705,9 +758,21 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
           !Array.isArray(entry.rows) ||
           !Array.isArray(entry.bRows) ||
           !Array.isArray(entry.rRows) ||
+          !Array.isArray(entry.dRows) ||
           readTailFingerprint(filePath, entry.offset) !== entry.tail
         ) {
-          entry = { offset: 0, rows: [], bRows: [], rRows: [], lastCwd: null, anon: 0, lineIndex: 0 };
+          entry = {
+            offset: 0,
+            rows: [],
+            bRows: [],
+            rRows: [],
+            dRows: [],
+            sawLoginAuth: false,
+            sawApiKeyAuth: false,
+            lastCwd: null,
+            anon: 0,
+            lineIndex: 0,
+          };
         }
         parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry);
         entry.tail = readTailFingerprint(filePath, entry.offset);
@@ -717,6 +782,7 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
       }
       newCache[filePath] = entry;
 
+      let fileHadMatchedTurn = false;
       for (const r of entry.rows) {
         const [key, sessionId, rowCwd, sidechain, rawAgentId, tsMs, model, uncachedInput, cacheRead, cacheWrite, eph5m, eph1h, output] = r;
         if (tsMs > 0 && tsMs < cutoffMs) continue;
@@ -724,6 +790,7 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
           const okByEvent = rowCwd ? matchesCwdFilter(rowCwd, filterCandidates) : dirMatched;
           if (!okByEvent) continue;
         }
+        fileHadMatchedTurn = true;
         const isSidechain = sidechain === 1;
         const subChainId = rawAgentId ? `agent:${rawAgentId}` : `file:${fileKey}`;
         const weight = uncachedInput + output + cacheRead + cacheWrite;
@@ -759,6 +826,26 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
             if (!okByEvent) continue;
           }
           bMap.set(bKey, br);
+        }
+      }
+
+      if (fileHadMatchedTurn) {
+        if (entry.sawLoginAuth) loginFilesCount++;
+        if (entry.sawApiKeyAuth) apiKeyFilesCount++;
+      }
+
+      if (Array.isArray(entry.dRows)) {
+        for (const dr of entry.dRows) {
+          const [dKey, tsMs, rowCwd, , , missedTokens] = dr;
+          if (tsMs > 0 && tsMs < cutoffMs) continue;
+          if (filterCandidates) {
+            const okByEvent = rowCwd ? matchesCwdFilter(rowCwd, filterCandidates) : dirMatched;
+            if (!okByEvent) continue;
+          }
+          const existingD = dMap.get(dKey);
+          if (!existingD || missedTokens >= existingD[5]) {
+            dMap.set(dKey, dr);
+          }
         }
       }
 
@@ -819,6 +906,50 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
       toolResultCount > 0 ? Number(((toolErrorCount / toolResultCount) * 100).toFixed(1)) : 0,
   };
 
+  const diagReasons = new Map();
+  let diagTotalEvents = 0;
+  let diagTotalMissedTokens = 0;
+  let coldOrNotFoundEvents = 0;
+  let unavailableEvents = 0;
+  for (const dr of dMap.values()) {
+    const [, , , isSide, reasonType, missedTokens] = dr;
+    if (reasonType === "previous_message_not_found") {
+      coldOrNotFoundEvents++;
+      continue;
+    }
+    if (reasonType === "unavailable") {
+      unavailableEvents++;
+      continue;
+    }
+    let rec = diagReasons.get(reasonType);
+    if (!rec) {
+      rec = { count: 0, sidechainCount: 0, missedTokens: 0 };
+      diagReasons.set(reasonType, rec);
+    }
+    rec.count += 1;
+    if (isSide === 1) rec.sidechainCount += 1;
+    rec.missedTokens += missedTokens;
+    diagTotalEvents += 1;
+    diagTotalMissedTokens += missedTokens;
+  }
+  const diagByReason = {};
+  for (const k of Array.from(diagReasons.keys()).sort()) {
+    diagByReason[k] = diagReasons.get(k);
+  }
+  const serverCacheDiagnostics = {
+    byReason: diagByReason,
+    totalEvents: diagTotalEvents,
+    totalMissedTokens: diagTotalMissedTokens,
+    coldOrNotFoundEvents,
+    unavailableEvents,
+  };
+  const authSummary = {
+    hasLoginAuth: loginFilesCount > 0,
+    hasApiKeyAuth: apiKeyFilesCount > 0,
+    loginFilesCount,
+    apiKeyFilesCount,
+  };
+
   return {
     agent: "claude",
     turns: Array.from(turnMap.values()),
@@ -827,7 +958,7 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
     dataStatus: turnMap.size > 0 ? "ok" : "no_data",
     statusMessageKo: null,
     statusMessageEn: null,
-    extra: { behaviorTelemetry },
+    extra: { behaviorTelemetry, authSummary, serverCacheDiagnostics },
   };
 }
 

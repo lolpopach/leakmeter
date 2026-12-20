@@ -15,6 +15,7 @@ import {
 } from "./applyDiet.mjs";
 import {
   estimateTokens,
+  extractImports,
   findVolatileCacheBreakerLines,
   MEMORY_MAX_BYTES,
   MEMORY_MAX_LINES,
@@ -481,6 +482,82 @@ function computePrimaryInstructionPlan(
   };
 }
 
+const GENERATED_ARCHIVE_RELS = new Set([
+  "docs/context-archive.md",
+  "docs/memory-archive.md",
+  "docs/volatile-metadata.md",
+  "docs/INDEX.md",
+]);
+
+function collectSecondaryInstructionFiles(absRoot, primaryRel) {
+  const seenReal = new Set();
+  const candidates = [];
+
+  if (primaryRel) {
+    const primaryAbs = path.join(absRoot, primaryRel);
+    try {
+      const safePrimary = assertInsideRoot(absRoot, primaryAbs);
+      seenReal.add(fs.realpathSync(safePrimary));
+      const primaryContent = fs.readFileSync(safePrimary, "utf8");
+      const primaryDir = path.dirname(safePrimary);
+      for (const imp of extractImports(primaryContent)) {
+        const cleanImp = imp.replace(/^\.\//, "");
+        const tryRel = path.resolve(primaryDir, cleanImp);
+        const tryRoot = path.resolve(absRoot, cleanImp);
+        for (const cand of [tryRel, tryRoot]) {
+          try {
+            const safe = assertInsideRoot(absRoot, cand);
+            if (fs.existsSync(safe) && fs.statSync(safe).isFile()) {
+              candidates.push(path.relative(absRoot, safe).replace(/\\/g, "/"));
+              break;
+            }
+          } catch {
+            // Skip symlinks or imports outside target project root.
+          }
+        }
+      }
+    } catch {
+      // Ignore unreadable primary file.
+    }
+  }
+
+  for (const fallback of [".claude/note.md", "AGENTS.md"]) {
+    candidates.push(fallback);
+  }
+
+  const results = [];
+  for (const rel of candidates) {
+    const normRel = rel.replace(/\\/g, "/");
+    if (
+      GENERATED_ARCHIVE_RELS.has(normRel) ||
+      normRel.startsWith(".leakmeter-backup/") ||
+      normRel.startsWith(".contextdiet-backup/") ||
+      normRel.includes("/skills.disabled/") ||
+      normRel.includes("/.disabled/")
+    ) {
+      continue;
+    }
+    const candAbs = path.join(absRoot, normRel);
+    if (!fs.existsSync(candAbs)) continue;
+    let safeAbs;
+    let real;
+    try {
+      safeAbs = assertInsideRoot(absRoot, candAbs);
+      if (!fs.statSync(safeAbs).isFile()) continue;
+      real = fs.realpathSync(safeAbs);
+    } catch {
+      continue;
+    }
+    if (seenReal.has(real)) continue;
+    seenReal.add(real);
+    const content = fs.readFileSync(safeAbs, "utf8");
+    // Leave >200-line / >25KB memory files to memory_truncation_guard.
+    if (planMemoryTruncationGuard(content, normRel).needed) continue;
+    results.push({ rel: normRel, abs: safeAbs, content });
+  }
+  return results;
+}
+
 export function buildRemediationPlan(targetDir = ".", options = {}) {
   const resolvedInput = path.resolve(targetDir);
   let absRoot = resolvedInput;
@@ -490,13 +567,14 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
     absRoot = resolvedInput;
   }
   const homeDir = options.homeDir ?? os.homedir();
+  const projectOnly = Boolean(options.projectOnly);
   const includeLowImpact = Boolean(options.includeLowImpact);
   const hasGhCli = options.hasGhCli ?? detectGhCli();
 
   const scan =
     options.scan ??
     scanProject(absRoot, {
-      projectOnly: Boolean(options.projectOnly),
+      projectOnly,
       homeDir,
     });
   const telemetry = options.telemetry ?? null;
@@ -584,6 +662,7 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
       projectActions.push({
         id: "slim_instructions",
         kind: "slim_instructions",
+        targetFile: primaryRel,
         scope: "project",
         risk: "safe",
         files:
@@ -601,6 +680,79 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
           info.offloadedSections.length > 0
             ? `Slim ${primaryRel} (archive ${info.offloadedSections.length} section(s) + dedupe)`
             : `Deduplicate repeated prose lines in ${primaryRel}`,
+        detailKo:
+          "핵심 불변 규칙(Never/Always/Must/보안/빌드/테스트)은 100% 보존",
+        detailEn:
+          "Protected core invariants (Never/Always/Must/security/tests) stay intact",
+      });
+    }
+  }
+
+  // 3b. @-imported project instruction files (e.g. .claude/note.md) and secondary AGENTS.md
+  for (const secFile of collectSecondaryInstructionFiles(absRoot, primaryRel)) {
+    const info = computePrimaryInstructionPlan(
+      absRoot,
+      secFile.rel,
+      secFile.content,
+      includeLowImpact,
+    );
+    if (info.promotable.length > 0) {
+      const saved = Math.max(
+        0,
+        info.promotable.reduce((s, p) => s + Math.max(0, p.tokens - 55), 0),
+      );
+      projectActions.push({
+        id: `promote_workflow_to_skill:${secFile.rel}`,
+        kind: "promote_workflow_to_skill",
+        targetFile: secFile.rel,
+        scope: "project",
+        risk: "safe",
+        files: [
+          secFile.rel,
+          ...info.promotable.map((p) => `.claude/skills/${p.slug}/SKILL.md`),
+        ],
+        estimatedSavedTokens: saved,
+        sections: info.promotable.map((p) => ({
+          heading: p.heading,
+          slug: p.slug,
+          tokens: p.tokens,
+        })),
+        titleKo: `${secFile.rel} 절차 섹션 ${info.promotable.length}개 → Progressive Skill 승격`,
+        titleEn: `Promote ${info.promotable.length} workflow section(s) from ${secFile.rel} to .claude/skills/`,
+        detailKo: info.promotable
+          .map((p) => `${p.heading}→.claude/skills/${p.slug}/SKILL.md`)
+          .join(", "),
+        detailEn: info.promotable
+          .map((p) => `${p.heading}→.claude/skills/${p.slug}/SKILL.md`)
+          .join(", "),
+      });
+    }
+    if (info.offloadedSections.length > 0 || info.dedupeReducedTokens > 0) {
+      const offloadSaved = info.offloadedSections.reduce(
+        (s, sec) => s + Math.max(0, sec.tokens - 25),
+        0,
+      );
+      projectActions.push({
+        id: `slim_instructions:${secFile.rel}`,
+        kind: "slim_instructions",
+        targetFile: secFile.rel,
+        scope: "project",
+        risk: "safe",
+        files:
+          info.offloadedSections.length > 0
+            ? [secFile.rel, "docs/context-archive.md", "docs/INDEX.md"]
+            : [secFile.rel],
+        estimatedSavedTokens: offloadSaved + info.dedupeReducedTokens,
+        offloadedCount: info.offloadedSections.length,
+        dedupeReducedTokens: info.dedupeReducedTokens,
+        titleKo:
+          info.offloadedSections.length > 0
+            ? `${secFile.rel} 슬림화 (섹션 ${info.offloadedSections.length}개 아카이브 + 중복 정리)`
+            : `${secFile.rel} 중복 규칙 라인 정리`,
+        titleEn:
+          info.offloadedSections.length > 0
+            ? `Slim ${secFile.rel} (archive ${info.offloadedSections.length} section(s) + dedupe)`
+            : `Deduplicate repeated prose lines in ${secFile.rel}`,
         detailKo:
           "핵심 불변 규칙(Never/Always/Must/보안/빌드/테스트)은 100% 보존",
         detailEn:
@@ -759,7 +911,7 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
         detailEn: `Pass --prune-unused-skills with --apply (reversible via --undo)`,
       });
     }
-    if (unusedGlobalSkills.length > 0) {
+    if (!projectOnly && unusedGlobalSkills.length > 0) {
       globalActions.push({
         id: "prune_unused_skills:global",
         kind: "prune_unused_skills",
@@ -784,7 +936,9 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
   }
 
   // 8. Global GitHub MCP plaintext token -> headersHelper (opt-in)
-  const ghHelperPlan = planGlobalGithubHeadersHelper(homeDir, hasGhCli);
+  const ghHelperPlan = !projectOnly
+    ? planGlobalGithubHeadersHelper(homeDir, hasGhCli)
+    : null;
   if (ghHelperPlan) {
     globalActions.push({
       id: "global_github_headers_helper",
@@ -814,7 +968,7 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
   // 9. Evidence-gated global subagentPromptCacheTtl: "1h" (opt-in)
   const subWarm = telemetry?.subagentWarmTurns ?? 0;
   const over5mShare = telemetry?.subagentGapStats?.over5mSharePct ?? 0;
-  if (subWarm >= 5 && over5mShare >= 50) {
+  if (!projectOnly && subWarm >= 5 && over5mShare >= 50) {
     const settingsPath = path.join(homeDir, ".claude", "settings.json");
     let alreadySet = false;
     try {
@@ -911,11 +1065,16 @@ function applyGlobalFixesInternal({
   plan,
   pruneUnusedSkills,
   hasGhCli,
+  selectedSet = null,
 }) {
   const actionsToRun = plan.globalActions.filter((a) => {
+    if (selectedSet !== null && !selectedSet.has(a.id)) return false;
     if (a.kind === "global_github_headers_helper") return Boolean(hasGhCli);
     if (a.kind === "global_subagent_ttl") return true;
-    if (a.kind === "prune_unused_skills") return Boolean(pruneUnusedSkills);
+    if (a.kind === "prune_unused_skills")
+      return (
+        Boolean(pruneUnusedSkills) || Boolean(selectedSet?.has(a.id))
+      );
     return false;
   });
   if (actionsToRun.length === 0) return null;
@@ -1011,7 +1170,10 @@ function applyGlobalFixesInternal({
         obj.subagentPromptCacheTtl = "1h";
         writeJsonAtomic(settingsPath, obj);
         record.actionsApplied.push("global_subagent_ttl");
-      } else if (act.kind === "prune_unused_skills" && pruneUnusedSkills) {
+      } else if (
+        act.kind === "prune_unused_skills" &&
+        (pruneUnusedSkills || selectedSet?.has(act.id))
+      ) {
         const skillsRoot = path.join(homeDir, ".claude", "skills");
         // Outside skills/ so Claude Code cannot discover them.
         const disabledRoot = path.join(
@@ -1152,8 +1314,12 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
   const homeDir = options.homeDir ?? os.homedir();
   const includeLowImpact = Boolean(options.includeLowImpact);
   const pruneUnusedSkills = Boolean(options.pruneUnusedSkills);
-  const applyGlobal = Boolean(options.global);
+  const applyGlobal = Boolean(options.global) && !options.projectOnly;
   const hasGhCli = options.hasGhCli ?? detectGhCli();
+  const selectedSet =
+    options.selectedActionIds != null
+      ? new Set(options.selectedActionIds)
+      : null;
 
   // Check primary file symlink containment strictly first.
   const primaryCandidates = ["CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"];
@@ -1183,11 +1349,18 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
       includeLowImpact,
     });
 
-  const eligibleProjectActions = plan.projectActions.filter(
-    (a) =>
+  const eligibleProjectActions = plan.projectActions.filter((a) => {
+    if (selectedSet !== null) {
+      return (
+        selectedSet.has(a.id) &&
+        (a.risk === "safe" || a.kind === "prune_unused_skills")
+      );
+    }
+    return (
       a.risk === "safe" ||
-      (a.kind === "prune_unused_skills" && pruneUnusedSkills),
-  );
+      (a.kind === "prune_unused_skills" && pruneUnusedSkills)
+    );
+  });
 
   // Pre-validate symlink safety for every planned project target BEFORE creating backup snapshot.
   for (const act of eligibleProjectActions) {
@@ -1203,6 +1376,7 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
       plan,
       pruneUnusedSkills,
       hasGhCli,
+      selectedSet,
     });
   }
 
@@ -1260,26 +1434,21 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
     return existed;
   };
 
-  // Primary instruction file unified transformation (single read + single write)
-  const hasPrimaryAction = eligibleProjectActions.some((a) =>
-    [
-      "volatile_header",
-      "promote_workflow_to_skill",
-      "slim_instructions",
-    ].includes(a.kind),
-  );
-  if (primaryRel && hasPrimaryAction) {
-    const primaryAbs = assertInsideRoot(
-      absRoot,
-      path.join(absRoot, primaryRel),
-    );
-    const originalContent = fs.readFileSync(primaryAbs, "utf8");
+  // Primary and secondary instruction files unified transformation
+  const allArchivedEntries = [];
+  const applyInstructionFile = (
+    fileRel,
+    { runVolatile, runPromote, runSlim, promoteActionId, slimActionId },
+  ) => {
+    const fileAbs = assertInsideRoot(absRoot, path.join(absRoot, fileRel));
+    if (!fs.existsSync(fileAbs)) return;
+    const originalContent = fs.readFileSync(fileAbs, "utf8");
     const beforeTokens = estimateTokens(originalContent);
     const isClaudeMd =
-      primaryRel === "CLAUDE.md" || primaryRel === ".claude/CLAUDE.md";
+      fileRel === "CLAUDE.md" || fileRel === ".claude/CLAUDE.md";
     const info = computePrimaryInstructionPlan(
       absRoot,
-      primaryRel,
+      fileRel,
       originalContent,
       includeLowImpact,
     );
@@ -1287,10 +1456,10 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
     const newline = originalContent.includes("\r\n") ? "\r\n" : "\n";
     let workingContent = originalContent;
 
-    trackBackup(primaryRel);
+    trackBackup(fileRel);
 
-    // 1. Volatile header move
-    if (isClaudeMd && info.volatileToMove.length > 0) {
+    // 1. Volatile header move (primary CLAUDE.md only)
+    if (runVolatile && isClaudeMd && info.volatileToMove.length > 0) {
       const movedSet = new Set(info.volatileToMove.map((m) => m.line));
       const allLines = originalContent.split(/\r?\n/);
       const keptLines = [];
@@ -1309,7 +1478,7 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
       fs.mkdirSync(path.dirname(archiveAbs), { recursive: true });
       const header = fs.existsSync(archiveAbs)
         ? `${fs.readFileSync(archiveAbs, "utf8").trimEnd()}\n\n`
-        : `# Volatile Metadata (moved from ${primaryRel})\n\n`;
+        : `# Volatile Metadata (moved from ${fileRel})\n\n`;
       fs.writeFileSync(
         archiveAbs,
         `${header}${movedLines.join("\n")}\n`,
@@ -1323,29 +1492,24 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
     }
 
     // 2. Promote workflow sections & slim remaining sections
-    if (
-      info.promotable.length > 0 ||
-      info.offloadedSections.length > 0 ||
-      info.dedupeReducedTokens > 0
-    ) {
-      const promotableByKey = new Map(
-        info.promotable.map((p) => [`${p.heading}::${p.tokens}`, p]),
-      );
-      const offloadedSet = new Set(
-        info.offloadedSections.map((o) => `${o.heading}::${o.tokens}`),
-      );
-      const sections = splitMarkdownSectionsWithText(
+    if (runPromote || runSlim) {
+      const promotableAll = detectPromotableWorkflowSections(
         workingContent,
-        primaryRel,
+        fileRel,
       );
+      const promotableByKey = new Map(
+        promotableAll.map((p) => [`${p.heading}::${p.tokens}`, p]),
+      );
+      const sections = splitMarkdownSectionsWithText(workingContent, fileRel);
       const keptBlocks = [];
       const skillPointers = [];
       const archivePointers = [];
-      const archivedSections = [];
+      let fileArchivedCount = 0;
+      let didDedupe = false;
 
       for (const sec of sections) {
         const key = `${sec.heading}::${sec.tokens}`;
-        if (promotableByKey.has(key)) {
+        if (runPromote && promotableByKey.has(key)) {
           const p = promotableByKey.get(key);
           const skillDirRel = path.join(".claude", "skills", p.slug);
           const skillRel = path.join(skillDirRel, "SKILL.md");
@@ -1360,7 +1524,7 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
           fs.mkdirSync(path.dirname(skillAbs), { recursive: true });
           fs.writeFileSync(
             skillAbs,
-            buildSkillContentFromSection(p, primaryRel),
+            buildSkillContentFromSection(p, fileRel),
             "utf8",
           );
           (existed ? modifiedFiles : createdFiles).add(
@@ -1370,66 +1534,34 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
           skillPointers.push(
             `- **${p.heading}** (${p.tokens.toLocaleString()}t → skill) → \`.claude/skills/${p.slug}/SKILL.md\``,
           );
-        } else if (offloadedSet.has(key) && !sec.isProtectedCore) {
-          archivedSections.push(sec);
+        } else if (!runPromote && promotableByKey.has(key)) {
+          // Declining workflow promotion must not silently archive it under slim_instructions.
+          keptBlocks.push(sec.text.trim());
+        } else if (
+          runSlim &&
+          !sec.isProtectedCore &&
+          (sec.looksLikeChangelog || sec.hasLargeCodeBlock || sec.tokens >= 500)
+        ) {
+          allArchivedEntries.push({ sourceRel: fileRel, sec });
+          fileArchivedCount++;
           archivePointers.push(
             `- **${sec.heading}** (${sec.tokens.toLocaleString()}t archived) → \`@docs/context-archive.md#${toSlug(sec.heading)}\``,
           );
-        } else if (sec.isProtectedCore) {
-          keptBlocks.push(sec.text.trim());
+        } else if (runSlim && !sec.isProtectedCore) {
+          const trimmed = sec.text.trim();
+          const deduped = dedupeProseLinesPreservingCode(trimmed);
+          if (deduped !== trimmed) didDedupe = true;
+          keptBlocks.push(deduped);
         } else {
-          keptBlocks.push(dedupeProseLinesPreservingCode(sec.text.trim()));
+          keptBlocks.push(sec.text.trim());
         }
       }
 
-      if (skillPointers.length > 0) {
-        actionsApplied.push("promote_workflow_to_skill");
+      if (skillPointers.length > 0 && promoteActionId) {
+        actionsApplied.push(promoteActionId);
       }
-
-      if (archivedSections.length > 0) {
-        const docsArchiveRel = "docs/context-archive.md";
-        const docsIndexRel = "docs/INDEX.md";
-        const archiveAbs = assertInsideRoot(
-          absRoot,
-          path.join(absRoot, docsArchiveRel),
-        );
-        const indexAbs = assertInsideRoot(
-          absRoot,
-          path.join(absRoot, docsIndexRel),
-        );
-        const archExisted = trackBackup(docsArchiveRel);
-        const idxExisted = trackBackup(docsIndexRel);
-        fs.mkdirSync(path.dirname(archiveAbs), { recursive: true });
-        fs.writeFileSync(
-          archiveAbs,
-          [
-            `# Context Archive (offloaded from ${primaryRel})`,
-            "",
-            ...archivedSections.map((s) => s.text.trim()),
-            "",
-          ].join("\n\n"),
-          "utf8",
-        );
-        (archExisted ? modifiedFiles : createdFiles).add(docsArchiveRel);
-        fs.writeFileSync(
-          indexAbs,
-          [
-            "# docs/INDEX.md — On-Demand Context Map",
-            "",
-            "| File | Original Section | Tokens |",
-            "|---|---|---:|",
-            ...archivedSections.map(
-              (s) =>
-                `| \`docs/context-archive.md\` | ${s.heading} | ${s.tokens.toLocaleString()} |`,
-            ),
-            "",
-          ].join("\n"),
-          "utf8",
-        );
-        (idxExisted ? modifiedFiles : createdFiles).add(docsIndexRel);
-        actionsApplied.push("slim_instructions");
-      } else if (info.dedupeReducedTokens > 0) {
-        actionsApplied.push("slim_instructions");
+      if ((fileArchivedCount > 0 || didDedupe) && slimActionId) {
+        actionsApplied.push(slimActionId);
       }
 
       const pointerLines = [...skillPointers, ...archivePointers];
@@ -1443,10 +1575,107 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
       workingContent = `${[...keptBlocks, pointerBlock].filter(Boolean).join("\n\n").trim()}\n`;
     }
 
-    fs.writeFileSync(primaryAbs, workingContent, "utf8");
-    modifiedFiles.add(primaryRel);
+    fs.writeFileSync(fileAbs, workingContent, "utf8");
+    modifiedFiles.add(fileRel);
     const afterTokens = estimateTokens(workingContent);
     totalSavedTokens += Math.max(0, beforeTokens - afterTokens);
+  };
+
+  const runVolatile = eligibleProjectActions.some(
+    (a) => a.kind === "volatile_header",
+  );
+  const primaryPromoteAct = eligibleProjectActions.find(
+    (a) =>
+      a.id === "promote_workflow_to_skill" ||
+      (a.kind === "promote_workflow_to_skill" &&
+        a.targetFile === primaryRel),
+  );
+  const primarySlimAct = eligibleProjectActions.find(
+    (a) =>
+      a.id === "slim_instructions" ||
+      (a.kind === "slim_instructions" && a.targetFile === primaryRel),
+  );
+  if (primaryRel && (runVolatile || primaryPromoteAct || primarySlimAct)) {
+    applyInstructionFile(primaryRel, {
+      runVolatile,
+      runPromote: Boolean(primaryPromoteAct),
+      runSlim: Boolean(primarySlimAct),
+      promoteActionId: primaryPromoteAct?.id ?? null,
+      slimActionId: primarySlimAct?.id ?? null,
+    });
+  }
+
+  const secondaryTargets = new Set();
+  for (const act of eligibleProjectActions) {
+    if (
+      (act.kind === "promote_workflow_to_skill" ||
+        act.kind === "slim_instructions") &&
+      act.targetFile &&
+      act.targetFile !== primaryRel
+    ) {
+      secondaryTargets.add(act.targetFile);
+    }
+  }
+  for (const secRel of secondaryTargets) {
+    const promoteAct = eligibleProjectActions.find(
+      (a) =>
+        a.kind === "promote_workflow_to_skill" && a.targetFile === secRel,
+    );
+    const slimAct = eligibleProjectActions.find(
+      (a) => a.kind === "slim_instructions" && a.targetFile === secRel,
+    );
+    applyInstructionFile(secRel, {
+      runVolatile: false,
+      runPromote: Boolean(promoteAct),
+      runSlim: Boolean(slimAct),
+      promoteActionId: promoteAct?.id ?? null,
+      slimActionId: slimAct?.id ?? null,
+    });
+  }
+
+  if (allArchivedEntries.length > 0) {
+    const docsArchiveRel = "docs/context-archive.md";
+    const docsIndexRel = "docs/INDEX.md";
+    const archiveAbs = assertInsideRoot(
+      absRoot,
+      path.join(absRoot, docsArchiveRel),
+    );
+    const indexAbs = assertInsideRoot(
+      absRoot,
+      path.join(absRoot, docsIndexRel),
+    );
+    const archExisted = trackBackup(docsArchiveRel);
+    const idxExisted = trackBackup(docsIndexRel);
+    fs.mkdirSync(path.dirname(archiveAbs), { recursive: true });
+    const existingArchive =
+      archExisted && fs.existsSync(archiveAbs)
+        ? `${fs.readFileSync(archiveAbs, "utf8").trimEnd()}\n\n`
+        : `# Context Archive (offloaded by Leakmeter)\n\n`;
+    const newArchiveChunks = allArchivedEntries.map(
+      ({ sourceRel, sec }) => `<!-- source: ${sourceRel} -->\n\n${sec.text.trim()}`,
+    );
+    fs.writeFileSync(
+      archiveAbs,
+      `${existingArchive}${newArchiveChunks.join("\n\n")}\n`,
+      "utf8",
+    );
+    (archExisted ? modifiedFiles : createdFiles).add(docsArchiveRel);
+    fs.writeFileSync(
+      indexAbs,
+      [
+        "# docs/INDEX.md — On-Demand Context Map",
+        "",
+        "| Source File | Original Section | Tokens |",
+        "|---|---|---:|",
+        ...allArchivedEntries.map(
+          ({ sourceRel, sec }) =>
+            `| \`${sourceRel}\` → \`docs/context-archive.md\` | ${sec.heading} | ${sec.tokens.toLocaleString()} |`,
+        ),
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    (idxExisted ? modifiedFiles : createdFiles).add(docsIndexRel);
   }
 
   // Memory truncation guards
@@ -1477,6 +1706,13 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
 
   // Project .mcp.json secret redactions
   for (const mp of planProjectMcpSecretRedaction(absRoot)) {
+    if (
+      !eligibleProjectActions.some(
+        (a) => a.id === `redact_project_mcp_secrets:${mp.file}`,
+      )
+    ) {
+      continue;
+    }
     // Swapping in ${VAR} before VAR exists would break the MCP server.
     if (mp.missingEnv.length > 0) continue;
     const absFile = assertInsideRoot(absRoot, path.join(absRoot, mp.file));
@@ -1503,7 +1739,7 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
   }
 
   // Opt-in project skill pruning
-  if (pruneUnusedSkills) {
+  if (pruneUnusedSkills || selectedSet?.has("prune_unused_skills:project")) {
     const pruneAct = eligibleProjectActions.find(
       (a) => a.kind === "prune_unused_skills" && a.scope === "project",
     );
@@ -1556,26 +1792,358 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
   };
 }
 
+function sanitizePreviewLine(line) {
+  const raw = String(line ?? "");
+  const hits = scanSecrets(raw, "preview");
+  if (hits.length > 0) {
+    return `[redacted: ${hits.map((h) => `${h.kind} ${h.maskedPreview}`).join(", ")}]`;
+  }
+  return raw.length > 140 ? `${raw.slice(0, 137)}...` : raw;
+}
+
+function findPrimaryInstructionFile(absRoot) {
+  const candidates = ["CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"];
+  for (const rel of candidates) {
+    const absCand = path.join(absRoot, rel);
+    if (fs.existsSync(absCand)) {
+      return assertInsideRoot(absRoot, absCand) && rel;
+    }
+  }
+  return null;
+}
+
+function collectRemovedDuplicateLines(sections, promotableKeys, offloadedKeys) {
+  const removed = [];
+  for (const sec of sections) {
+    const key = `${sec.heading}::${sec.tokens}`;
+    if (sec.isProtectedCore || promotableKeys.has(key) || offloadedKeys.has(key)) {
+      continue;
+    }
+    const seenNorm = new Set();
+    let inFence = false;
+    for (const line of sec.text.trim().split(/\r?\n/)) {
+      if (/^(?:```|~~~)/.test(line.trim())) {
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) continue;
+      const norm = line.trim().replace(/^[-*•]\s+/, "").toLowerCase();
+      if (norm.length >= 24 && seenNorm.has(norm)) {
+        removed.push(line);
+      } else if (norm.length >= 24) {
+        seenNorm.add(norm);
+      }
+    }
+  }
+  return removed;
+}
+
+/**
+ * Generate a 100% read-only, secret-redacted diff preview for a single remediation action.
+ */
+export function previewRemediationAction(targetDir = ".", action, options = {}) {
+  const resolvedInput = path.resolve(targetDir);
+  let absRoot = resolvedInput;
+  try {
+    absRoot = fs.realpathSync(resolvedInput);
+  } catch {
+    absRoot = resolvedInput;
+  }
+  const includeLowImpact = Boolean(options.includeLowImpact);
+
+  if (!action || typeof action !== "object") {
+    return {
+      actionId: "",
+      kind: "unknown",
+      scope: "project",
+      summary: "No action provided",
+      diffLines: [],
+    };
+  }
+
+  // Validate symlink containment for all project-scoped targets before reading anything.
+  if (action.scope === "project") {
+    for (const rel of action.files ?? []) {
+      assertInsideRoot(absRoot, path.join(absRoot, rel));
+    }
+  }
+
+  const diffLines = [];
+  let summary = action.titleEn ?? action.titleKo ?? action.id;
+
+  if (action.kind === "volatile_header") {
+    const primaryRel =
+      action.targetFile ??
+      action.files?.[0] ??
+      findPrimaryInstructionFile(absRoot);
+    if (primaryRel) {
+      const absPrimary = assertInsideRoot(
+        absRoot,
+        path.join(absRoot, primaryRel),
+      );
+      if (fs.existsSync(absPrimary)) {
+        const content = fs.readFileSync(absPrimary, "utf8");
+        const allLines = content.split(/\r?\n/);
+        const info = computePrimaryInstructionPlan(
+          absRoot,
+          primaryRel,
+          content,
+          includeLowImpact,
+        );
+        const linesToShow = info.volatileToMove.length > 0
+          ? info.volatileToMove
+          : (action.lineNumbers ?? []).map((n) => ({ line: n }));
+        diffLines.push(`--- ${primaryRel}`);
+        diffLines.push("+++ docs/volatile-metadata.md (append)");
+        for (const item of linesToShow.slice(0, 15)) {
+          const lineText = allLines[item.line - 1] ?? "";
+          diffLines.push(`- L${item.line}: ${sanitizePreviewLine(lineText)}`);
+        }
+        if (linesToShow.length > 15) {
+          diffLines.push(`  ... (+${linesToShow.length - 15} more line(s))`);
+        }
+        diffLines.push("+ [moved to docs/volatile-metadata.md]");
+        summary = `Move ${linesToShow.length} volatile header line(s) from ${primaryRel} to docs/volatile-metadata.md`;
+      }
+    }
+  } else if (action.kind === "promote_workflow_to_skill") {
+    const primaryRel =
+      action.targetFile ??
+      action.files?.[0] ??
+      findPrimaryInstructionFile(absRoot);
+    if (primaryRel) {
+      const absPrimary = assertInsideRoot(
+        absRoot,
+        path.join(absRoot, primaryRel),
+      );
+      if (fs.existsSync(absPrimary)) {
+        const content = fs.readFileSync(absPrimary, "utf8");
+        const info = computePrimaryInstructionPlan(
+          absRoot,
+          primaryRel,
+          content,
+          includeLowImpact,
+        );
+        const sections =
+          info.promotable.length > 0
+            ? info.promotable
+            : detectPromotableWorkflowSections(content, primaryRel);
+        diffLines.push(`--- ${primaryRel}`);
+        for (const sec of sections) {
+          diffLines.push(
+            `- ## ${sanitizePreviewLine(sec.heading)} (${sec.tokens.toLocaleString()}t, ${sec.lines} lines)`,
+          );
+          diffLines.push(
+            `+ - **${sanitizePreviewLine(sec.heading)}** (${sec.tokens.toLocaleString()}t -> skill) -> \`.claude/skills/${sec.slug}/SKILL.md\``,
+          );
+        }
+        for (const sec of sections) {
+          const skillContent = buildSkillContentFromSection(sec, primaryRel);
+          diffLines.push(`+++ .claude/skills/${sec.slug}/SKILL.md`);
+          for (const fmLine of skillContent.split("\n").slice(0, 4)) {
+            diffLines.push(`+ ${sanitizePreviewLine(fmLine)}`);
+          }
+        }
+        summary = `Promote ${sections.length} workflow section(s) from ${primaryRel} into .claude/skills/`;
+      }
+    }
+  } else if (action.kind === "slim_instructions") {
+    const primaryRel =
+      action.targetFile ??
+      action.files?.[0] ??
+      findPrimaryInstructionFile(absRoot);
+    if (primaryRel) {
+      const absPrimary = assertInsideRoot(
+        absRoot,
+        path.join(absRoot, primaryRel),
+      );
+      if (fs.existsSync(absPrimary)) {
+        const content = fs.readFileSync(absPrimary, "utf8");
+        const info = computePrimaryInstructionPlan(
+          absRoot,
+          primaryRel,
+          content,
+          includeLowImpact,
+        );
+        const afterVolatileLines = (() => {
+          const isClaudeMd =
+            primaryRel === "CLAUDE.md" || primaryRel === ".claude/CLAUDE.md";
+          if (!isClaudeMd || info.volatileToMove.length === 0) return content;
+          const movedSet = new Set(info.volatileToMove.map((m) => m.line));
+          const nl = content.includes("\r\n") ? "\r\n" : "\n";
+          return content
+            .split(/\r?\n/)
+            .filter((_, idx) => !movedSet.has(idx + 1))
+            .join(nl);
+        })();
+        const promotableKeys = new Set(
+          info.promotable.map((p) => `${p.heading}::${p.tokens}`),
+        );
+        const offloadedKeys = new Set(
+          info.offloadedSections.map((o) => `${o.heading}::${o.tokens}`),
+        );
+        const allSections = splitMarkdownSectionsWithText(
+          afterVolatileLines,
+          primaryRel,
+        );
+        const removedDupes = collectRemovedDuplicateLines(
+          allSections,
+          promotableKeys,
+          offloadedKeys,
+        );
+
+        diffLines.push(`--- ${primaryRel}`);
+        if (info.offloadedSections.length > 0) {
+          for (const sec of info.offloadedSections) {
+            diffLines.push(
+              `- ## ${sanitizePreviewLine(sec.heading)} (${sec.tokens.toLocaleString()}t, ${sec.lines} lines)`,
+            );
+            diffLines.push(
+              `+ -> @docs/context-archive.md#${toSlug(sec.heading)}`,
+            );
+          }
+          diffLines.push("+++ docs/context-archive.md");
+          diffLines.push("+++ docs/INDEX.md");
+        }
+        for (const dup of removedDupes.slice(0, 10)) {
+          diffLines.push(`- ${sanitizePreviewLine(dup)}`);
+        }
+        if (removedDupes.length > 10) {
+          diffLines.push(`  ... (+${removedDupes.length - 10} more duplicate line(s))`);
+        }
+        summary = `Slim ${primaryRel}: archive ${info.offloadedSections.length} section(s), remove ${removedDupes.length} duplicate line(s)`;
+      }
+    }
+  } else if (action.kind === "memory_truncation_guard") {
+    const rel = action.files?.[0];
+    if (rel) {
+      const absFile = assertInsideRoot(absRoot, path.join(absRoot, rel));
+      if (fs.existsSync(absFile)) {
+        const content = fs.readFileSync(absFile, "utf8");
+        const memPlan = planMemoryTruncationGuard(content, rel);
+        diffLines.push(`--- ${rel} (${memPlan.beforeLines} lines)`);
+        diffLines.push(`+++ ${rel} (${memPlan.afterLines} lines)`);
+        diffLines.push("+++ docs/memory-archive.md");
+        const archivedLines = (memPlan.archivedText ?? "")
+          .split(/\r?\n/)
+          .filter((l) => l.trim().length > 0);
+        for (const line of archivedLines.slice(0, 6)) {
+          diffLines.push(`- ${sanitizePreviewLine(line)}`);
+        }
+        if (archivedLines.length > 6) {
+          diffLines.push(`  ... (+${archivedLines.length - 6} more archived line(s))`);
+        }
+        diffLines.push("+ > Older entries archived → `@docs/memory-archive.md`");
+        summary = `Archive older entries from ${rel} (${memPlan.beforeLines} -> ${memPlan.afterLines} lines)`;
+      }
+    }
+  } else if (action.kind === "redact_project_mcp_secrets") {
+    const rel = action.files?.[0] ?? ".mcp.json";
+    diffLines.push(`--- ${rel}`);
+    diffLines.push(`+++ ${rel}`);
+    for (const rep of action.replacements ?? []) {
+      diffLines.push(`- ${rep.fieldPath}: "${rep.maskedPreview}"`);
+      diffLines.push(`+ ${rep.fieldPath}: "${rep.placeholder}"`);
+    }
+    if ((action.missingEnv ?? []).length > 0) {
+      diffLines.push(
+        `! Missing env var(s): ${action.missingEnv.join(", ")} (set in shell before applying)`,
+      );
+    }
+    summary = `Replace ${(action.replacements ?? []).length} plaintext secret(s) in ${rel} with env placeholders`;
+  } else if (action.kind === "strict_mcp_profiles") {
+    const profiles = options.scan?.mcpProfiles ?? null;
+    for (const rel of action.files ?? []) {
+      const name = path.basename(rel);
+      const profileObj = profiles?.[name];
+      const serverNames =
+        profileObj?.mcpServers && typeof profileObj.mcpServers === "object"
+          ? Object.keys(profileObj.mcpServers)
+          : [];
+      diffLines.push(
+        serverNames.length > 0
+          ? `+++ ${rel} (${serverNames.join(", ")})`
+          : `+++ ${rel}`,
+      );
+    }
+    summary = `Generate ${(action.files ?? []).length} scoped --strict-mcp-config profile(s)`;
+  } else if (action.kind === "prune_unused_skills") {
+    const base = action.scope === "global" ? "~/.claude" : ".claude";
+    const skills = action.skills ?? [];
+    for (const sk of skills.slice(0, 20)) {
+      diffLines.push(
+        `- ${base}/skills/${sk.dirName}/ (0 calls, ~${sk.l1Tokens ?? 0}t L1)`,
+      );
+      diffLines.push(`+ ${base}/${DISABLED_SKILLS_DIRNAME}/${sk.dirName}/`);
+    }
+    if (skills.length > 20) {
+      diffLines.push(`  ... (+${skills.length - 20} more)`);
+    }
+    summary = `Move ${skills.length} unused ${action.scope} skill(s) to ${base}/${DISABLED_SKILLS_DIRNAME}/`;
+  } else if (action.kind === "global_github_headers_helper") {
+    diffLines.push("--- ~/.claude.json");
+    diffLines.push("+++ ~/.claude.json");
+    for (const srv of action.servers ?? []) {
+      diffLines.push(
+        `- [${srv.scope}] ${srv.name}.headers.Authorization: "Bearer gho_••••"`,
+      );
+      diffLines.push(
+        `+ [${srv.scope}] ${srv.name}.headersHelper: "~/.claude/hooks/leakmeter-gh-headers.sh"`,
+      );
+    }
+    diffLines.push(
+      "+++ ~/.claude/hooks/leakmeter-gh-headers.sh (chmod 700, runs `gh auth token`)",
+    );
+    diffLines.push(
+      "! Backup copy keeps plaintext token; rotate it once verified.",
+    );
+    summary = `Migrate ${(action.servers ?? []).length} GitHub MCP token(s) in ~/.claude.json to headersHelper`;
+  } else if (action.kind === "global_subagent_ttl") {
+    diffLines.push("--- ~/.claude/settings.json");
+    diffLines.push("+++ ~/.claude/settings.json");
+    diffLines.push('+ "subagentPromptCacheTtl": "1h"');
+    diffLines.push(
+      "! Trade-off: 1h writes cost 2.0x vs 1.25x (+60%); pays off only on >5m reuse.",
+    );
+    summary = 'Set subagentPromptCacheTtl to "1h" in ~/.claude/settings.json';
+  } else {
+    for (const rel of action.files ?? []) {
+      diffLines.push(`  ${sanitizePreviewLine(rel)}`);
+    }
+  }
+
+  return {
+    actionId: action.id,
+    kind: action.kind,
+    scope: action.scope,
+    summary,
+    diffLines,
+  };
+}
+
+export const DOCTOR_SKILL_CONTENT = [
+  "---",
+  "name: leakmeter-doctor",
+  'description: "Closed-loop context & prompt-cache doctor using leakmeter CLI. Measure, present plan, get approval, apply fixes, propose prose diffs, and verify."',
+  "---",
+  "",
+  "# Leakmeter Doctor (Closed-Loop Remediation)",
+  "",
+  "Run these 5 steps whenever the user invokes `/leakmeter-doctor`:",
+  "1. **Measure (Read-Only)**: Run `leakmeter report --json` and `leakmeter fix --plan --json` (0 bytes uploaded, 0 files modified).",
+  "2. **Present Plan & Ask Approval**: Summarize detected structural actions, estimated startup token savings, and optional global actions (`~/.claude`). Never modify files without explicit user approval.",
+  "3. **Apply Approved Structural Fixes**: After approval, run `leakmeter fix --apply` (or `leakmeter fix -i` for per-item review; creates `.leakmeter-backup` for `--undo`). Never pass `--global` or `--prune-unused-skills` unless explicitly approved.",
+  "4. **Semantic Diet (Human-Guided)**: Propose concrete diffs to compress remaining bloated prose in `CLAUDE.md` / `MEMORY.md` while keeping 100% of `Never` / `Always` / `Must` / security / build / test invariants intact. Apply only after user confirms the diff.",
+  "5. **Verify & Proof**: Re-run `leakmeter --project-only --json` and report exact Before -> After startup tokens, grade, and `leakmeter fix --undo`.",
+  "",
+].join("\n");
+
 export function installDoctorSkill({
   targetDir = ".",
   homeDir = os.homedir(),
   project = false,
 } = {}) {
-  const skillBody = [
-    "---",
-    "name: leakmeter-doctor",
-    'description: "Closed-loop context & prompt-cache doctor using leakmeter CLI. Measure, apply safe fixes, trim prose safely, and re-measure proof."',
-    "---",
-    "",
-    "# Leakmeter Doctor (Closed-Loop Remediation)",
-    "",
-    "Run these 4 steps whenever the user invokes `/leakmeter-doctor`:",
-    "1. **Measure**: Run `leakmeter report --json` and `leakmeter fix --plan --json` (read-only, zero upload).",
-    "2. **Apply Safe Structural Fixes**: Run `leakmeter fix --apply` for volatile headers, workflow-to-skill promotion, memory truncation guards, and `.mcp.json` secret redaction (creates `.leakmeter-backup`).",
-    "3. **Semantic Trim (Human-Guided)**: Summarize remaining bloated prose sections in `CLAUDE.md` / `MEMORY.md` while keeping all `Never` / `Always` / `Must` / security / build / test invariants intact. Ask before deleting ambiguous rules.",
-    "4. **Verify & Proof**: Re-run `leakmeter --project-only --json` and report exact Before → After startup tokens, grade, and `--undo` rollback command.",
-    "",
-  ].join("\n");
+  const skillBody = DOCTOR_SKILL_CONTENT;
 
   if (project) {
     const absRoot = fs.realpathSync(path.resolve(targetDir));
@@ -1642,15 +2210,15 @@ export function buildDoctorPrompt(plan, options = {}) {
   if (lang === "en") {
     return [
       "Run a closed-loop Leakmeter optimization on this repository:",
-      "1. Run `leakmeter report --json` and `leakmeter fix --plan --json`.",
-      "2. Apply safe project fixes with `leakmeter fix --apply` (creates `.leakmeter-backup`).",
+      "1. Run `leakmeter report --json` and `leakmeter fix --plan --json` (read-only).",
+      "2. Show me the plan and ask for approval BEFORE running `leakmeter fix --apply` (or `leakmeter fix -i` for per-item review; creates `.leakmeter-backup`).",
       projLines.length > 0
         ? "Detected project actions:\n" + projLines.join("\n")
         : "No structural project bloat detected.",
       globLines.length > 0
-        ? "Optional global actions (ask me first):\n" + globLines.join("\n")
+        ? "Optional global actions (never run without explicit approval):\n" + globLines.join("\n")
         : "",
-      "3. Review remaining long prose without dropping any Never/Always/Must/security/build/test invariants.",
+      "3. Propose diffs to compress remaining long prose without dropping any Never/Always/Must/security/build/test invariants; apply only after I approve.",
       "4. Re-run `leakmeter --project-only --json` and report exact Before -> After numbers.",
     ]
       .filter(Boolean)
@@ -1658,15 +2226,15 @@ export function buildDoctorPrompt(plan, options = {}) {
   }
   return [
     "이 저장소에 Leakmeter 폐루프 최적화를 진행해줘:",
-    "1. `leakmeter report --json`과 `leakmeter fix --plan --json`으로 현재 상태를 측정해.",
-    "2. 안전한 프로젝트 보완은 `leakmeter fix --apply`로 적용해(`.leakmeter-backup` 자동 생성).",
+    "1. `leakmeter report --json`과 `leakmeter fix --plan --json`으로 현재 상태를 먼저 측정해(읽기 전용).",
+    "2. `leakmeter fix --apply`(또는 항목별 검토 `leakmeter fix -i`, `.leakmeter-backup` 자동 생성)를 실행하기 전에 계획을 먼저 보여주고 승인을 받아.",
     projLines.length > 0
       ? "감지된 프로젝트 보완 항목:\n" + projLines.join("\n")
       : "구조적 프로젝트 비대화 항목 없음.",
     globLines.length > 0
-      ? "선택적 전역 항목(먼저 물어보고 진행):\n" + globLines.join("\n")
+      ? "선택적 전역 항목(명시적 승인 없이는 절대 실행 금지):\n" + globLines.join("\n")
       : "",
-    "3. 남은 장문 규칙은 Never/Always/Must/보안/빌드/테스트 핵심 규칙을 100% 보존하며 압축해.",
+    "3. 남은 장문 규칙은 Never/Always/Must/보안/빌드/테스트 핵심 규칙을 100% 보존하며 압축 diff를 제안하고, 승인 후에만 적용해.",
     "4. `leakmeter --project-only --json`으로 재측정해 Before -> After 수치를 보고해.",
   ]
     .filter(Boolean)
@@ -1732,8 +2300,8 @@ export function formatRemediationPlan(plan, options = {}) {
     lines.push(
       c.dim(
         lang === "en"
-          ? "\nRun `leakmeter fix --apply` to execute [PROJECT] actions (rollback: `leakmeter fix --undo`)."
-          : "\n적용: `leakmeter fix --apply` ([PROJECT] 항목만 안전 실행 · 원복: `leakmeter fix --undo`).",
+          ? "\nRun `leakmeter fix -i` to review & approve item-by-item, or `leakmeter fix --apply` for safe [PROJECT] fixes (rollback: `leakmeter fix --undo`)."
+          : "\n적용: `leakmeter fix -i` (항목별 diff 확인·승인) 또는 `leakmeter fix --apply` ([PROJECT] 안전 실행 · 원복: `leakmeter fix --undo`).",
       ),
     );
   }

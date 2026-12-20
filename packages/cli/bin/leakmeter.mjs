@@ -13,19 +13,21 @@ function printHelp() {
 100% local AI coding config context-tax, JSONL cache-leak X-Ray & live statusline (0 bytes sent).
 
 Usage:
+  leakmeter init [path] [--yes] [--apply] [--lang en|ko] [--no-statusline] [--no-skill]
   leakmeter statusline [--install] [--lang en|ko] [--transcript <path>]
   leakmeter watch [path] [--days 7] [--interval 3000] [--once]
-  leakmeter fix [path] [--plan] [--apply] [--global] [--prune-unused-skills] [--undo] [--json]
+  leakmeter fix [path] [-i|--interactive] [--plan] [--apply] [--global] [--prune-unused-skills] [--undo] [--json]
   leakmeter skills [path] [--days 14] [--json] [--all] [--prune-dry-run] [--init <tpl>]
   leakmeter doctor [path] [--install-skill] [--project] [--json]
   leakmeter report [--json] [--agent all|claude|codex|opencode] [--cwd <path>] [--days 7]
   leakmeter [path] [options]
 
-Statusline, Watch, Fix, Skills, Doctor & Report Commands:
+Init, Statusline, Watch, Fix, Skills, Doctor & Report Commands:
+  init [path]            Connect statusLine + /leakmeter-doctor skill & run interactive context diet
   statusline             Read Claude Code stdin JSON & print 1-line subagent/cache/limits/TTL status
   statusline --install   Add direct node statusLine hook to ~/.claude/settings.json (backs up; never overwrites)
   watch [path]           Live full-screen terminal dashboard ([f] fix, [s] skills, [u] undo, [r] refresh)
-  fix [path]             Show cache-miss prescriptions & remediation plan (--apply / --global / --undo)
+  fix [path]             Show cache-miss prescriptions & remediation plan (-i / --apply / --global / --undo)
   skills [path]          Behavioral Ghost audit (0-call skills/MCPs) & verified official skill recommendations
   doctor [path]          Generate closed-loop prompt or install /leakmeter-doctor skill (--install-skill)
   report                 Machine-readable per-agent & per-worktree cache report (use --json for Orca/scripts)
@@ -185,6 +187,8 @@ Options:
     rateLimits: stdinData.rateLimits,
     currentUsage: stdinData.currentUsage,
     cacheDir: opts.cacheDir,
+    homeDir: opts.homeDir,
+    useT3Fallback: Boolean(opts.transcriptPath),
     lang: opts.lang === "ko" ? "ko" : "en",
   });
 
@@ -207,6 +211,7 @@ async function runWatchSubcommand(argv) {
     once: false,
     projectOnly: false,
     agent: "all",
+    mode: undefined,
     color: undefined,
     claudeProjectsDir: undefined,
     codexSessionsDir: undefined,
@@ -236,6 +241,9 @@ async function runWatchSubcommand(argv) {
       if (Number.isFinite(n) && n >= 500) opts.intervalMs = n;
     } else if (a === "--agent" && argv[i + 1]) opts.agent = argv[++i];
     else if (a.startsWith("--agent=")) opts.agent = a.split("=")[1];
+    else if (a === "--mode" && argv[i + 1]) opts.mode = argv[++i];
+    else if (a.startsWith("--mode=")) opts.mode = a.split("=")[1];
+    else if (a === "--api") opts.mode = "api";
     else if (a === "--claude-projects-dir" && argv[i + 1]) {
       opts.claudeProjectsDir = argv[++i];
     } else if (a === "--codex-sessions-dir" && argv[i + 1]) {
@@ -258,6 +266,7 @@ Options:
   --once                  Print one dashboard frame and exit
   --project-only          Scan only target project configs
   --agent <id>            claude | codex | opencode | all (default: all)
+  --mode <subscriber|api> Override display mode (default: auto from limits / JSONL login auth)
   --opencode-dir <dir>    Override OpenCode data directory
   --lang <en|ko>          Output language (default: en)
   --no-color              Disable ANSI colors
@@ -347,12 +356,121 @@ function parseScanArgs(argv) {
   return opts;
 }
 
+async function runInitSubcommand(argv) {
+  const opts = {
+    targetDir: ".",
+    days: 7,
+    lang: "en",
+    yes: false,
+    apply: false,
+    global: false,
+    pruneUnusedSkills: false,
+    includeLowImpact: false,
+    noStatusline: false,
+    noSkill: false,
+    projectSkill: false,
+    projectOnly: false,
+    agent: "all",
+    json: false,
+    color: undefined,
+    cacheDir: undefined,
+    claudeProjectsDir: undefined,
+    codexSessionsDir: undefined,
+    opencodeDir: undefined,
+    homeDir: undefined,
+    help: false,
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "-h" || a === "--help") opts.help = true;
+    else if (a === "-y" || a === "--yes") opts.yes = true;
+    else if (a === "--apply") opts.apply = true;
+    else if (a === "--global") opts.global = true;
+    else if (a === "--prune-unused-skills") opts.pruneUnusedSkills = true;
+    else if (a === "--include-low-impact") opts.includeLowImpact = true;
+    else if (a === "--no-statusline") opts.noStatusline = true;
+    else if (a === "--no-skill") opts.noSkill = true;
+    else if (a === "--project-skill") opts.projectSkill = true;
+    else if (a === "--project-only") opts.projectOnly = true;
+    else if (a === "--json") opts.json = true;
+    else if (a === "--color") opts.color = true;
+    else if (a === "--no-color") opts.color = false;
+    else if (a === "--lang" && argv[i + 1]) opts.lang = argv[++i];
+    else if (a.startsWith("--lang=")) opts.lang = a.split("=")[1];
+    else if (a === "--days" && argv[i + 1]) opts.days = parseDaysArg(argv[++i]);
+    else if (a.startsWith("--days=")) opts.days = parseDaysArg(a.split("=")[1]);
+    else if (a === "--agent" && argv[i + 1]) opts.agent = argv[++i];
+    else if (a.startsWith("--agent=")) opts.agent = a.split("=")[1];
+    else if (a === "--mode" && argv[i + 1]) opts.mode = argv[++i];
+    else if (a.startsWith("--mode=")) opts.mode = a.split("=")[1];
+    else if (a === "--api") opts.mode = "api";
+    else if (a === "--cache-dir" && argv[i + 1]) opts.cacheDir = argv[++i];
+    else if (a === "--claude-projects-dir" && argv[i + 1]) {
+      opts.claudeProjectsDir = argv[++i];
+    } else if (a === "--codex-sessions-dir" && argv[i + 1]) {
+      opts.codexSessionsDir = argv[++i];
+    } else if (a === "--opencode-dir" && argv[i + 1]) {
+      opts.opencodeDir = argv[++i];
+    } else if (a === "--home-dir" && argv[i + 1]) opts.homeDir = argv[++i];
+    else if (!a.startsWith("-")) opts.targetDir = a;
+  }
+
+  if (opts.help) {
+    console.log(`Usage: leakmeter init [path] [options]
+
+Options:
+  -y, --yes                Connect statusLine + /leakmeter-doctor without prompting (preview diet unless --apply)
+  --apply                  With --yes, also apply safe [PROJECT] fixes (.leakmeter-backup snapshot)
+  --global                 With --yes --apply, opt in to global fixes (~/.claude)
+  --prune-unused-skills    With --yes --apply, opt in to move 0-call skills into skills.disabled/
+  --include-low-impact     Also include date-only (low-impact) header lines
+  --no-statusline          Skip Claude Code statusLine installation
+  --no-skill               Skip /leakmeter-doctor skill installation
+  --project-skill          Install /leakmeter-doctor in project .claude/skills/ instead of ~/.claude/skills/
+  --project-only           Scan only target project configs (implies --project-skill & skips statusLine)
+  --agent <id>             claude | codex | opencode | all (default: all)
+  --days <N>               Observation & JSONL window in days (default: 7)
+  --lang <en|ko>           Output language (default: en)
+  --json                   Output sanitized JSON summary
+  --color / --no-color     Force or disable ANSI color codes
+  -h, --help               Show help
+`);
+    process.exit(0);
+  }
+
+  opts.lang = opts.lang === "ko" ? "ko" : "en";
+  const { runInitWizard, sanitizeScanSummary } = await import("../src/init.mjs");
+  const result = await runInitWizard(opts);
+
+  if (opts.json) {
+    console.log(
+      JSON.stringify(
+        {
+          status: result.status,
+          integrations: result.integrations,
+          beforeScan: sanitizeScanSummary(result.beforeScan),
+          afterScan: sanitizeScanSummary(result.afterScan),
+          plan: result.plan,
+          applied: result.applied,
+          selectedProjectIds: result.selectedProjectIds,
+          selectedGlobalIds: result.selectedGlobalIds,
+        },
+        null,
+        2,
+      ),
+    );
+  }
+  process.exit(0);
+}
+
 async function runFixSubcommand(argv) {
   const opts = {
     targetDir: ".",
     days: 7,
     lang: "en",
     plan: false,
+    interactive: false,
     apply: false,
     global: false,
     pruneUnusedSkills: false,
@@ -361,6 +479,7 @@ async function runFixSubcommand(argv) {
     json: false,
     projectOnly: false,
     agent: "all",
+    mode: undefined,
     color: undefined,
     cacheDir: undefined,
     claudeProjectsDir: undefined,
@@ -374,6 +493,7 @@ async function runFixSubcommand(argv) {
     const a = argv[i];
     if (a === "-h" || a === "--help") opts.help = true;
     else if (a === "--plan" || a === "--dry-run") opts.plan = true;
+    else if (a === "-i" || a === "--interactive") opts.interactive = true;
     else if (a === "--apply") opts.apply = true;
     else if (a === "--global") opts.global = true;
     else if (a === "--prune-unused-skills") opts.pruneUnusedSkills = true;
@@ -389,6 +509,9 @@ async function runFixSubcommand(argv) {
     else if (a.startsWith("--days=")) opts.days = parseDaysArg(a.split("=")[1]);
     else if (a === "--agent" && argv[i + 1]) opts.agent = argv[++i];
     else if (a.startsWith("--agent=")) opts.agent = a.split("=")[1];
+    else if (a === "--mode" && argv[i + 1]) opts.mode = argv[++i];
+    else if (a.startsWith("--mode=")) opts.mode = a.split("=")[1];
+    else if (a === "--api") opts.mode = "api";
     else if (a === "--cache-dir" && argv[i + 1]) opts.cacheDir = argv[++i];
     else if (a === "--claude-projects-dir" && argv[i + 1]) {
       opts.claudeProjectsDir = argv[++i];
@@ -404,13 +527,15 @@ async function runFixSubcommand(argv) {
     console.log(`Usage: leakmeter fix [path] [options]
 
 Options:
+  -i, --interactive        Review each action with diff preview and approve item-by-item
   --plan / --dry-run       Show remediation plan only without modifying files
   --apply                  Execute safe [PROJECT] fixes atomically (.leakmeter-backup snapshot)
   --global                 Opt in to global fixes (~/.claude.json headersHelper, settings TTL)
-  --prune-unused-skills    Opt in to move 0-call skills into .disabled/ (reversible via --undo)
+  --prune-unused-skills    Opt in to move 0-call skills into skills.disabled/ (reversible via --undo)
   --include-low-impact     Also move date-only (low-impact) header lines with --apply
   --undo                   Restore latest .leakmeter-backup (add --global for global backups)
   --agent <id>             claude | codex | opencode | all (default: all)
+  --mode <subscriber|api>  Override display mode (default: auto from limits / JSONL login auth)
   --opencode-dir           Override OpenCode data directory
   --days <N>               Observation & JSONL window in days (default: 7)
   --lang <en|ko>           Output language (default: en)
@@ -455,6 +580,7 @@ Options:
     lang: opts.lang === "ko" ? "ko" : "en",
     projectOnly: opts.projectOnly,
     agent: opts.agent,
+    mode: opts.mode === "api" || opts.mode === "subscriber" ? opts.mode : undefined,
     includeLowImpact: opts.includeLowImpact,
     cacheDir: opts.cacheDir,
     claudeProjectsDir: opts.claudeProjectsDir,
@@ -473,6 +599,34 @@ Options:
           lang: opts.lang === "ko" ? "ko" : "en",
           color: opts.color ?? Boolean(process.stdout.isTTY && !process.env.NO_COLOR),
         }),
+      );
+    }
+    process.exit(0);
+  }
+
+  if (opts.interactive) {
+    const { runInteractiveFix, sanitizeScanSummary } = await import("../src/init.mjs");
+    const interactiveResult = await runInteractiveFix({
+      ...opts,
+      lang: opts.lang === "ko" ? "ko" : "en",
+      silent: opts.json,
+      plan: report.remediationPlan,
+    });
+    if (opts.json) {
+      console.log(
+        JSON.stringify(
+          {
+            status: interactiveResult.status,
+            beforeScan: sanitizeScanSummary(interactiveResult.beforeScan),
+            afterScan: sanitizeScanSummary(interactiveResult.afterScan),
+            plan: interactiveResult.plan,
+            applied: interactiveResult.applied,
+            selectedProjectIds: interactiveResult.selectedProjectIds,
+            selectedGlobalIds: interactiveResult.selectedGlobalIds,
+          },
+          null,
+          2,
+        ),
       );
     }
     process.exit(0);
@@ -682,8 +836,10 @@ async function runDoctorSubcommand(argv) {
     project: false,
     json: false,
     lang: "en",
+    days: 14,
     projectOnly: false,
     homeDir: undefined,
+    claudeProjectsDir: undefined,
     help: false,
   };
 
@@ -694,10 +850,14 @@ async function runDoctorSubcommand(argv) {
     else if (a === "--project") opts.project = true;
     else if (a === "--json") opts.json = true;
     else if (a === "--project-only") opts.projectOnly = true;
+    else if (a === "--days" && argv[i + 1]) opts.days = parseDaysArg(argv[++i]);
+    else if (a.startsWith("--days=")) opts.days = parseDaysArg(a.split("=")[1]);
     else if (a === "--lang" && argv[i + 1]) opts.lang = argv[++i];
     else if (a.startsWith("--lang=")) opts.lang = a.split("=")[1];
     else if (a === "--home-dir" && argv[i + 1]) opts.homeDir = argv[++i];
-    else if (!a.startsWith("-")) opts.targetDir = a;
+    else if (a === "--claude-projects-dir" && argv[i + 1]) {
+      opts.claudeProjectsDir = argv[++i];
+    } else if (!a.startsWith("-")) opts.targetDir = a;
   }
 
   if (opts.help) {
@@ -706,6 +866,7 @@ async function runDoctorSubcommand(argv) {
 Options:
   --install-skill   Install /leakmeter-doctor closed-loop skill into ~/.claude/skills/
   --project         With --install-skill, install into project .claude/skills/ instead
+  --days <N>        Behavior log window in days for unused-skill detection (default: 14)
   --project-only    Scan only target project configs
   --lang <en|ko>    Output language (default: en)
   --json            Output sanitized JSON
@@ -714,8 +875,11 @@ Options:
     process.exit(0);
   }
 
-  const { buildDoctorPrompt, buildRemediationPlan, installDoctorSkill } =
-    await import("../src/remediate.mjs");
+  const [{ buildDoctorPrompt, buildRemediationPlan, installDoctorSkill }, { auditSessionsByAgent }] =
+    await Promise.all([
+      import("../src/remediate.mjs"),
+      import("../src/sessionAudit.mjs"),
+    ]);
 
   if (opts.installSkill) {
     const res = installDoctorSkill({
@@ -734,9 +898,19 @@ Options:
     process.exit(0);
   }
 
+  const telemetry =
+    auditSessionsByAgent({
+      agent: "claude",
+      days: opts.days,
+      homeDir: opts.homeDir,
+      claudeProjectsDir: opts.claudeProjectsDir,
+    }).byAgent.claude ?? null;
+
   const plan = buildRemediationPlan(opts.targetDir, {
     homeDir: opts.homeDir,
     projectOnly: opts.projectOnly,
+    telemetry,
+    days: opts.days,
   });
   const prompt = buildDoctorPrompt(plan, { lang: opts.lang === "ko" ? "ko" : "en" });
   if (opts.json) {
@@ -752,6 +926,7 @@ async function runReportSubcommand(argv) {
     agent: "all",
     cwd: undefined,
     days: 7,
+    lang: "en",
     json: false,
     mode: undefined,
     claudeProjectsDir: undefined,
@@ -766,6 +941,8 @@ async function runReportSubcommand(argv) {
     const a = argv[i];
     if (a === "-h" || a === "--help") opts.help = true;
     else if (a === "--json") opts.json = true;
+    else if (a === "--lang" && argv[i + 1]) opts.lang = argv[++i];
+    else if (a.startsWith("--lang=")) opts.lang = a.split("=")[1];
     else if (a === "--agent" && argv[i + 1]) opts.agent = argv[++i];
     else if (a.startsWith("--agent=")) opts.agent = a.split("=")[1];
     else if (a === "--cwd" && argv[i + 1]) opts.cwd = argv[++i];
@@ -794,6 +971,7 @@ Options:
   --days <N>             Rolling window in days (default: 7)
   --mode <subscriber|api> Override display mode (default: auto from observed rate_limits)
   --opencode-dir <dir>   Override OpenCode data directory
+  --lang <en|ko>         Output language (default: en)
   -h, --help             Show help
 `);
     process.exit(0);
@@ -816,7 +994,9 @@ Options:
   if (opts.json) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   } else {
-    process.stdout.write(formatLeakmeterReportText(report));
+    process.stdout.write(
+      formatLeakmeterReportText(report, { lang: opts.lang === "ko" ? "ko" : "en" }),
+    );
   }
   process.exit(0);
 }
@@ -824,7 +1004,9 @@ Options:
 const rawArgs = process.argv.slice(2);
 const subcmd = rawArgs[0];
 
-if (subcmd === "statusline") {
+if (subcmd === "init") {
+  await runInitSubcommand(rawArgs.slice(1));
+} else if (subcmd === "statusline") {
   await runStatuslineSubcommand(rawArgs.slice(1));
 } else if (subcmd === "watch") {
   await runWatchSubcommand(rawArgs.slice(1));
@@ -942,9 +1124,30 @@ console.log(
 );
 
 if (result.savedTokens > 0) {
-  console.log(
-    `\n${c.green(`Potential Diet:`)} ${result.startupTokens.toLocaleString()}t (${result.grade}) -> ${c.bold(result.afterTokens.toLocaleString())}t (${result.afterGrade})  ${c.green(`[-${result.savedPct}%]`)}`,
-  );
+  const autoSave = result.autoFixableSavedTokens ?? 0;
+  const mcpSave = result.manualMcpSavedTokens ?? 0;
+  const globalDocSave = result.globalInstructionSavedTokens ?? 0;
+  if (autoSave > 0 && mcpSave > 0) {
+    console.log(
+      `\n${c.green(`Potential Diet:`)} ${result.startupTokens.toLocaleString()}t (${result.grade}) -> ${c.bold(result.afterTokens.toLocaleString())}t (${result.afterGrade})  ${c.green(`[-${result.savedPct}%]`)} ${c.dim(`(auto via \`leakmeter fix -i\`: -${autoSave.toLocaleString()}t · manual MCP disable: -${mcpSave.toLocaleString()}t)`)}`,
+    );
+  } else if (autoSave > 0) {
+    console.log(
+      `\n${c.green(`Potential Diet:`)} ${result.startupTokens.toLocaleString()}t (${result.grade}) -> ${c.bold(result.afterTokens.toLocaleString())}t (${result.afterGrade})  ${c.green(`[-${result.savedPct}%]`)} ${c.dim(`(auto via \`leakmeter fix -i\`: -${autoSave.toLocaleString()}t)`)}`,
+    );
+  } else if (mcpSave > 0) {
+    console.log(
+      `\n${c.yellow(`Manual Diet (MCP):`)} ${result.startupTokens.toLocaleString()}t (${result.grade}) -> ${c.bold(result.afterTokens.toLocaleString())}t (${result.afterGrade})  ${c.yellow(`[-${result.savedPct}%]`)} ${c.dim(`(disable unused MCPs via /mcp; 0t auto project fix)`)}`,
+    );
+  } else if (globalDocSave > 0) {
+    console.log(
+      `\n${c.yellow(`Manual Diet (global CLAUDE.md):`)} ${result.startupTokens.toLocaleString()}t (${result.grade}) -> ${c.bold(result.afterTokens.toLocaleString())}t (${result.afterGrade})  ${c.yellow(`[-${result.savedPct}%]`)} ${c.dim(`(0t auto project fix)`)}`,
+    );
+  } else {
+    console.log(
+      `\n${c.green(`Potential Diet:`)} ${result.startupTokens.toLocaleString()}t (${result.grade}) -> ${c.bold(result.afterTokens.toLocaleString())}t (${result.afterGrade})  ${c.green(`[-${result.savedPct}%]`)}`,
+    );
+  }
 }
 
 if (appliedResult) {
@@ -1037,8 +1240,8 @@ if (result.sessionAuditByAgent) {
     for (const id of active) {
       const a = result.sessionAuditByAgent.byAgent[id];
       if (!a) continue;
-      if (a.turnsCount === 0 && a.statusMessageKo) {
-        console.log(`  • ${names[id] ?? id}: ${a.statusMessageKo}`);
+      if (a.turnsCount === 0 && (a.statusMessageEn || a.statusMessageKo)) {
+        console.log(`  • ${names[id] ?? id}: ${a.statusMessageEn ?? a.statusMessageKo}`);
         continue;
       }
       if (a.turnsCount === 0) continue;
@@ -1046,10 +1249,10 @@ if (result.sessionAuditByAgent) {
       const sStr = a.subagentCacheHitRatePct !== null ? `${a.subagentCacheHitRatePct}%` : "--";
       const missedStr =
         a.missedSavingsUsd !== null
-          ? `$${a.missedSavingsUsd.toFixed(2)}${a.unverifiedMissedTokens > 0 ? ` (+${a.unverifiedMissedTokens.toLocaleString()}t 미확인)` : ""}`
-          : `${(a.missedSavingsTokens ?? 0).toLocaleString()}t (미확인)`;
+          ? `$${a.missedSavingsUsd.toFixed(2)}${a.unverifiedMissedTokens > 0 ? ` (+${a.unverifiedMissedTokens.toLocaleString()}t unverified)` : ""}`
+          : `${(a.missedSavingsTokens ?? 0).toLocaleString()}t (unverified)`;
       console.log(
-        `  • ${names[id] ?? id}: Main ${mStr} (n=${a.mainWarmTurns ?? 0}) | Sub ${sStr} (n=${a.subagentWarmTurns ?? 0}) | Missed Savings ${missedStr} | Write Surcharge ${a.writeSurchargeLabelKo}`,
+        `  • ${names[id] ?? id}: Main ${mStr} (n=${a.mainWarmTurns ?? 0}) | Sub ${sStr} (n=${a.subagentWarmTurns ?? 0}) | Missed Savings ${missedStr} | Write Surcharge ${a.writeSurchargeLabelEn ?? a.writeSurchargeLabelKo}`,
       );
     }
   }

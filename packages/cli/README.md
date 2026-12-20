@@ -14,14 +14,18 @@ Official `prompt_cache` and `/usage` track the **main conversation only** (and `
 ## Quick Start
 
 ```bash
-# Install globally & register direct node path (avoids npx startup latency; backs up ~/.claude/settings.json)
-npm i -g leakmeter && leakmeter statusline --install
+# Recommended: global install + unified setup (connects statusLine + /leakmeter-doctor + interactive diet with diff & approval)
+npm i -g leakmeter && leakmeter init
+
+# Or connect only the direct-path Claude Code statusLine hook (avoids npx startup latency; backs up ~/.claude/settings.json)
+leakmeter statusline --install
 
 # Live terminal dashboard (limits, observed deltas, 7-day trend, Main vs Sub, fix summary; hides $ in subscriber mode)
 leakmeter watch
 
-# Cause-by-cause cache-miss prescriptions (subagent >5m expiry ratio + safe --apply for high-impact lines)
+# Cause-by-cause cache-miss prescriptions & remediation (backup + --undo)
 leakmeter fix
+leakmeter fix -i                             # review diff & approve item-by-item
 leakmeter fix --apply
 leakmeter fix --apply --include-low-impact   # opt-in for date-only header lines
 
@@ -34,14 +38,18 @@ leakmeter --sessions 7d --base-url https://your-viewer.example
 
 ## Commands
 
-- `leakmeter statusline [--install] [--lang ko|en] [--transcript <path>]`
+- `leakmeter init [path] [--yes] [--apply] [--lang en|ko] [--no-statusline] [--no-skill]`
+  - One-command onboarding: connects `statusLine` and the approval-first `/leakmeter-doctor` skill, then walks through the project context diet item-by-item with diff preview and `.leakmeter-backup` rollback.
+  - Non-interactive mode without `--yes` is read-only; `--yes` connects integrations and previews the diet unless `--apply` is also passed.
+- `leakmeter statusline [--install] [--lang en|ko] [--transcript <path>]`
   - Reads Claude Code hook stdin JSON (`rate_limits` & `prompt_cache` prioritized when present; falls back to incremental byte-offset JSONL tail reads for older versions/API and always for subagents).
   - Formats TTL >60 minutes as `1h12m`.
   - Deduplicates consecutive identical rate-limit observations `(sid, h5Pct, d7Pct, misses, missRecacheTokens, missCauses)` before appending to the 7-day temp cache log.
   - `--install` writes `node "<abs>/bin/leakmeter.mjs" statusline` to `~/.claude/settings.json` (warns if running from an ephemeral `_npx` cache path). Prints `Already installed` without creating a backup when Leakmeter is already configured. Foreign and legacy `contextdiet` entries are backed up and preserved.
 - `leakmeter watch [path] [--days 7] [--interval 3000] [--once]`
   - Live terminal dashboard with 5h/7d limits, observed post-miss deltas ("observational, not causal"), miss cause distribution, prescription summary, 7-day trend, Main vs Subagent split, and config diagnostics. Hides `$` figures in subscriber mode.
-- `leakmeter fix [path] [--days 7] [--apply] [--include-low-impact] [--undo] [--json]`
+- `leakmeter fix [path] [-i|--interactive] [--days 7] [--apply] [--include-low-impact] [--undo] [--json]`
+  - `-i` / `--interactive` reviews each action with a read-only, secret-redacted diff preview (`[y]es / [n]o / [d]iff / [a]ll safe / [q]uit`); global and skill-prune actions stay opt-in and default to `N`.
   - Prints cause-by-cause prescriptions (`system_prompt_changed`, `tools_changed`, `ttl_expired_5m`, `subagent_low_hit`, `likely_server_side`) with evidence numbers, line numbers/rule names only (no raw text), and official doc links.
   - For `subagent_low_hit`: measures how often subagent gaps/busts exceeded 5 minutes. Suggests `subagentPromptCacheTtl: "1h"` (v2.1.242+) or per-agent `experimental.cacheTtl: "1h"` (v2.1.248+) **only** when >5m expiry share is high, with the `2.0x` vs `1.25x` (+60%) write cost trade-off and official subscription/API scope. When gaps are short, honestly points to possible prefix changes instead.
   - `--apply` safely moves **high-impact** volatile header lines from `CLAUDE.md` top 35 lines to `docs/volatile-metadata.md` with `.leakmeter-backup` rollback (`--undo`). Date-only (low-impact) lines require `--include-low-impact`.
