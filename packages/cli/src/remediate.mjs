@@ -803,10 +803,10 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
         ? `Migrate ~/.claude.json GitHub token to headersHelper (gh auth token)`
         : `GitHub token found in ~/.claude.json (install gh CLI for headersHelper)`,
       detailKo: ghHelperPlan.hasGhCli
-        ? `대상: ${ghHelperPlan.servers.map((s) => s.name).join(", ")} · \`--apply --global\`로 백업 후 전환`
+        ? `대상: ${ghHelperPlan.servers.map((s) => s.name).join(", ")} · \`--apply --global\`로 백업 후 전환 · 백업 파일엔 토큰이 평문으로 남으니 확인 뒤 토큰 재발급`
         : `\`gh auth login\` 후 \`leakmeter fix --apply --global\` 실행`,
       detailEn: ghHelperPlan.hasGhCli
-        ? `Servers: ${ghHelperPlan.servers.map((s) => s.name).join(", ")} · apply with --apply --global`
+        ? `Servers: ${ghHelperPlan.servers.map((s) => s.name).join(", ")} · apply with --apply --global · the backup still holds the token in plain text: rotate it once you're happy`
         : `Install & authenticate gh CLI before running --apply --global`,
     });
   }
