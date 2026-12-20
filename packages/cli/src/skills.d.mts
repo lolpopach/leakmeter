@@ -106,5 +106,5 @@ export function formatSkillsReport(
 ): string;
 export function renderWatchSkillsOverlay(
   report: Record<string, unknown>,
-  options?: { width?: number; height?: number; color?: boolean },
+  options?: { width?: number; height?: number; color?: boolean; lang?: "ko" | "en" },
 ): string;

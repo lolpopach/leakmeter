@@ -1072,6 +1072,7 @@ export function formatSkillsReport(report, options = {}) {
 }
 
 export function renderWatchSkillsOverlay(report, options = {}) {
+  const L = (ko, en) => (options.lang === "en" ? en : ko);
   const width = Math.max(40, Math.min(120, Number(options.width ?? 80) || 80));
   const color = Boolean(options.color);
   const c = {
@@ -1094,18 +1095,18 @@ export function renderWatchSkillsOverlay(report, options = {}) {
 
   const g = report.ghostAudit;
   if (g.status === "insufficient_logs") {
-    lines.push(fitOverlayLine(c.dim("Ghost 점검: tool_use 로그 부족으로 보류"), width));
+    lines.push(fitOverlayLine(c.dim(L("Ghost 점검: tool_use 로그 부족으로 보류", "Unused check: not enough tool_use logs yet")), width));
   } else {
     lines.push(
       fitOverlayLine(
-        `${c.bold("Ghost(호출 0회):")} 스킬 ${g.unusedSkills.length}개(L1 ~${g.unusedSkillL1Tokens}t) · MCP ${g.ghostMcps.length}개 · 플러그인 ${g.unusedPlugins.length}개`,
+        L(`${c.bold("Ghost(호출 0회):")} 스킬 ${g.unusedSkills.length}개(L1 ~${g.unusedSkillL1Tokens}t) · MCP ${g.ghostMcps.length}개 · 플러그인 ${g.unusedPlugins.length}개`, `${c.bold("Unused (0 calls):")} ${g.unusedSkills.length} skills (L1 ~${g.unusedSkillL1Tokens}t) · ${g.ghostMcps.length} MCP · ${g.unusedPlugins.length} plugins`),
         width,
       ),
     );
     if (g.unusedSkills.length > 0) {
       lines.push(
         fitOverlayLine(
-          c.yellow(`  스킬: ${g.unusedSkills.slice(0, 5).map((s) => s.dirName).join(", ")}${g.unusedSkills.length > 5 ? ` 외 ${g.unusedSkills.length - 5}` : ""}`),
+          c.yellow(`  ${L("스킬", "Skills")}: ${g.unusedSkills.slice(0, 5).map((s) => s.dirName).join(", ")}${g.unusedSkills.length > 5 ? L(` 외 ${g.unusedSkills.length - 5}`, ` +${g.unusedSkills.length - 5}`) : ""}`),
           width,
         ),
       );
@@ -1121,7 +1122,7 @@ export function renderWatchSkillsOverlay(report, options = {}) {
     if (g.passivePlugins.length > 0) {
       lines.push(
         fitOverlayLine(
-          c.dim(`  상시·훅·LSP(제외): ${g.passivePlugins.map((p) => p.slug).join(", ")}`),
+          c.dim(`  ${L("상시·훅·LSP(제외)", "Always-on/hook/LSP (excluded)")}: ${g.passivePlugins.map((p) => p.slug).join(", ")}`),
           width,
         ),
       );
@@ -1129,15 +1130,15 @@ export function renderWatchSkillsOverlay(report, options = {}) {
   }
 
   lines.push(fitOverlayLine(div, width));
-  lines.push(fitOverlayLine(c.bold(c.cyan(`맞춤 추천 공식 스킬 (Top ${report.recommendations.length})`)), width));
+  lines.push(fitOverlayLine(c.bold(c.cyan(L(`맞춤 추천 공식 스킬 (Top ${report.recommendations.length})`, `Recommended official skills (top ${report.recommendations.length})`))), width));
   if (report.recommendations.length === 0) {
-    lines.push(fitOverlayLine(c.green("  현재 추가 권장 공식 스킬 없음"), width));
+    lines.push(fitOverlayLine(c.green(L("  현재 추가 권장 공식 스킬 없음", "  No extra official skills recommended")), width));
   } else {
     report.recommendations.slice(0, 5).forEach((r, idx) => {
-      const impact = r.addsMcp ? c.yellow("MCP포함") : r.tokenImpact === "lsp" ? c.green("LSP") : c.green("경량");
+      const impact = r.addsMcp ? c.yellow(L("MCP포함", "has MCP")) : r.tokenImpact === "lsp" ? c.green("LSP") : c.green(L("경량", "light"));
       lines.push(
         fitOverlayLine(
-          `  ${idx + 1}. ${c.bold(r.slug)} [${r.reviewedBy === "anthropic" ? "공식" : "Partner"}·${impact}] ${r.reasonsKo[0] ?? ""}`,
+          `  ${idx + 1}. ${c.bold(r.slug)} [${r.reviewedBy === "anthropic" ? L("공식", "official") : "Partner"}·${impact}] ${L(r.reasonsKo[0], r.reasonsEn?.[0]) ?? ""}`,
           width,
         ),
       );
@@ -1146,6 +1147,6 @@ export function renderWatchSkillsOverlay(report, options = {}) {
   }
 
   lines.push(fitOverlayLine(div, width));
-  lines.push(fitOverlayLine(c.dim("[s/Esc/b] 돌아가기  [r] 갱신  [q] 종료"), width));
+  lines.push(fitOverlayLine(c.dim(L("[s/Esc/b] 돌아가기  [r] 갱신  [q] 종료", "[s/Esc/b] back  [r] refresh  [q] quit")), width));
   return `${lines.join("\n")}\n`;
 }

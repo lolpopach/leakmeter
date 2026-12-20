@@ -11,6 +11,7 @@ Leakmeter by ERA — Claude Code·Codex·OpenCode의 프롬프트 캐시 누수(
 - 이름: npm `contextdiet` 선점 → `leakmeter`. 하위호환으로 `.contextdiet-backup`만 유지
 - 수치는 "모두가 인정하는 값"만: 공식 `rate_limits`/`prompt_cache` 우선, 첫 턴 제외 적중률 + 표본 n 표시, 한도 변화는 "관찰값, 인과 아님". 미확인 단가는 `미확인`
 - 지표 2층: 놓친 할인(공통) + 쓰기 할증(할증 모델만, 아니면 N/A)
+- 출력 기본 언어는 영어(사용자 결정, 2026-12-20), 한국어는 `--lang ko`
 - 구독자면 `$` 숨김, 공유 카드 기본 `subscriber` 모드. 랜딩 본문에 필드명 노출 금지(푸터 "측정 방법"에만)
 - 날짜만 있는 frontmatter는 INFO(낮은 영향), `fix --apply` 기본 제외
 - `DEFAULT_WEB_VIEWER_URL = ""`(개인 도메인 없음). 홈 디렉터리는 프로젝트로 걸지 않음

@@ -254,6 +254,14 @@ describe("leakmeter watch terminal dashboard", () => {
     expect(bucketLine).not.toContain("…");
     expect(displayWidth(bucketLine)).toBeLessThanOrEqual(80);
 
+    const en = stripAnsi(
+      renderWatchFrame(mockSnapshot as unknown as Parameters<typeof renderWatchFrame>[0], { width: 80, color: false, lang: "en" }),
+    );
+    expect(en).toContain("[WARN·local]");
+    expect(en).toContain("[q] quit");
+    expect(en).not.toMatch(/[가-힣]/);
+    expect(en.split("\n").find((l) => l.startsWith("Write extra")) ?? "").not.toContain("…");
+
     for (const width of [80, 100, 120]) {
       const fixOverlay = renderWatchFixOverlay(
         {

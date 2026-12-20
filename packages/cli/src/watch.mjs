@@ -21,35 +21,38 @@ const ANSI_RE = /\x1b\[[0-9;]*m/g;
 
 // Plain-language "what it is / what to do" per scanner rule; `a` = first affected item.
 const FINDING_GUIDE = {
-  CLAUDE_MD_BLOAT: (a) => [`매 세션 읽는 지침 파일이 큼 — ${a}`, "이력·기록은 다른 파일로 옮기고 '필요할 때 읽기' 링크만 남기기"],
-  APPEND_ONLY_LOG_DRIFT: (a) => [`계속 덧붙는 기록 섹션 — ${a}`, "지난 기록은 지우거나 별도 파일로, 지금 상태만 남기기"],
-  MCP_HEAVY_OUTLIER: (a) => [`도구 설명이 큰 MCP — ${a}`, "이 프로젝트에서 안 쓰면 끄기 (/mcp 에서 disable)"],
-  MCP_SERVER_COUNT: () => ["MCP 서버가 많음", "안 쓰는 서버 끄기 (/mcp)"],
-  MCP_TOKEN_OVERLOAD: () => ["MCP 도구 설명이 시작 토큰 대부분", "안 쓰는 서버 끄기 (/mcp)"],
-  SECRET_EXPOSURE_RISK: (a, f) =>
+  CLAUDE_MD_BLOAT: (a, f, L) => [L(`매 세션 읽는 지침 파일이 큼 — ${a}`, `Instruction file read every session is large — ${a}`), L("이력·기록은 다른 파일로 옮기고 '필요할 때 읽기' 링크만 남기기", "Move history/logs to another file; keep only a 'read when needed' link")],
+  APPEND_ONLY_LOG_DRIFT: (a, f, L) => [L(`계속 덧붙는 기록 섹션 — ${a}`, `Ever-growing log section — ${a}`), L("지난 기록은 지우거나 별도 파일로, 지금 상태만 남기기", "Delete or move old entries; keep only the current state")],
+  MCP_HEAVY_OUTLIER: (a, f, L) => [L(`도구 설명이 큰 MCP — ${a}`, `MCP with large tool descriptions — ${a}`), L("이 프로젝트에서 안 쓰면 끄기 (/mcp 에서 disable)", "Disable it here if unused (/mcp → disable)")],
+  MCP_SERVER_COUNT: (a, f, L) => [L("MCP 서버가 많음", "Many MCP servers"), L("안 쓰는 서버 끄기 (/mcp)", "Disable unused servers (/mcp)")],
+  MCP_TOKEN_OVERLOAD: (a, f, L) => [L("MCP 도구 설명이 시작 토큰 대부분", "MCP tool descriptions dominate startup tokens"), L("안 쓰는 서버 끄기 (/mcp)", "Disable unused servers (/mcp)")],
+  SECRET_EXPOSURE_RISK: (a, f, L) =>
     f?.scope === "global"
       ? [
-          `PC 전역 설정에 평문 토큰 — ${a}`,
-          "로컬 전용(Git 미포함) · 전환 시 `leakmeter fix --apply --global`",
+          L(`PC 전역 설정에 평문 토큰 — ${a}`, `Plaintext token in global config — ${a}`),
+          L("로컬 전용(Git 미포함) · 전환 시 `leakmeter fix --apply --global`", "Local only (not in git) · to switch: `leakmeter fix --apply --global`"),
         ]
       : [
-          `설정 파일에 토큰 평문 — ${a}`,
-          "토큰 재발급 후, MCP 헤더면 headersHelper(예: gh auth token)로 바꾸기",
+          L(`설정 파일에 토큰 평문 — ${a}`, `Plaintext token in config file — ${a}`),
+          L("토큰 재발급 후, MCP 헤더면 headersHelper(예: gh auth token)로 바꾸기", "Rotate the token; for MCP headers use headersHelper (e.g. gh auth token)"),
         ],
-  PROMPT_CACHE_BREAKER: (a) => [`캐시를 깨는 시각/날짜 값 — ${a}`, "날짜만이면 무시해도 됨, 시각이면 `leakmeter fix --apply`"],
-  SKILL_ALWAYS_LOADED: (a) => [`항상 로드되는 스킬 — ${a}`, "필요할 때만 불러오도록 설명을 짧게"],
-  VERBOSE_EXAMPLES_INLINE: (a) => [`지침에 긴 코드 예시 — ${a}`, "예시는 별도 파일로 옮기기 (`leakmeter fix --apply`)"],
-  DUPLICATE_RULES: (a) => [`중복 규칙 — ${a}`, "한 곳에만 남기기 (`leakmeter fix --apply`)"],
-  MEMORY_TRUNCATION_RISK: (a) => [`메모리 파일이 잘릴 수 있음 — ${a}`, "200줄 아래로 줄이기 (`leakmeter fix --apply`)"],
-  MISSING_MODULAR_POINTERS: () => ["지침이 한 파일에 몰려 있음", "주제별 파일로 나누고 링크하기 (`leakmeter fix --apply`)"],
+  PROMPT_CACHE_BREAKER: (a, f, L) => [L(`캐시를 깨는 시각/날짜 값 — ${a}`, `Time/date value that breaks the cache — ${a}`), L("날짜만이면 무시해도 됨, 시각이면 `leakmeter fix --apply`", "Date only: ignore · time of day: `leakmeter fix --apply`")],
+  SKILL_ALWAYS_LOADED: (a, f, L) => [L(`항상 로드되는 스킬 — ${a}`, `Always-loaded skill — ${a}`), L("필요할 때만 불러오도록 설명을 짧게", "Shorten its description so it loads only when needed")],
+  VERBOSE_EXAMPLES_INLINE: (a, f, L) => [L(`지침에 긴 코드 예시 — ${a}`, `Long code examples in instructions — ${a}`), L("예시는 별도 파일로 옮기기 (`leakmeter fix --apply`)", "Move examples to a separate file (`leakmeter fix --apply`)")],
+  DUPLICATE_RULES: (a, f, L) => [L(`중복 규칙 — ${a}`, `Duplicate rules — ${a}`), L("한 곳에만 남기기 (`leakmeter fix --apply`)", "Keep them in one place (`leakmeter fix --apply`)")],
+  MEMORY_TRUNCATION_RISK: (a, f, L) => [L(`메모리 파일이 잘릴 수 있음 — ${a}`, `Memory file may get truncated — ${a}`), L("200줄 아래로 줄이기 (`leakmeter fix --apply`)", "Trim below 200 lines (`leakmeter fix --apply`)")],
+  MISSING_MODULAR_POINTERS: (a, f, L) => [L("지침이 한 파일에 몰려 있음", "All instructions in one file"), L("주제별 파일로 나누고 링크하기 (`leakmeter fix --apply`)", "Split by topic and link (`leakmeter fix --apply`)")],
 };
 
-export function describeFinding(f) {
+const langPicker = (lang) => (ko, en) => (lang === "en" ? en : ko);
+
+export function describeFinding(f, lang = "ko") {
+  const L = langPicker(lang);
   const guide = FINDING_GUIDE[f.ruleId];
   const first = Array.isArray(f.affected) && f.affected.length > 0
-    ? f.affected.slice(0, 2).join(", ") + (f.affected.length > 2 ? ` 외 ${f.affected.length - 2}` : "")
+    ? f.affected.slice(0, 2).join(", ") + (f.affected.length > 2 ? L(` 외 ${f.affected.length - 2}`, ` +${f.affected.length - 2}`) : "")
     : "";
-  return guide ? guide(first, f) : [f.ruleId, "leakmeter fix 참고"];
+  return guide ? guide(first, f, L) : [f.ruleId, L("leakmeter fix 참고", "see leakmeter fix")];
 }
 
 export function stripAnsi(str) {
@@ -170,7 +173,12 @@ function padRightCols(str, targetCols) {
  * Render full-screen ANSI dashboard frame strictly bounded to `width` columns.
  * Displays ONLY anonymized metrics and numeric telemetry — zero prompt text or raw session IDs.
  */
+
 export function renderWatchFrame(snapshot, options = {}) {
+  const lang = options.lang === "en" ? "en" : "ko";
+  const L = langPicker(lang);
+  const surchargeLabel = (ko) =>
+    L(ko, ko === "미확인" ? "unverified" : ko === "N/A (할증 없음)" ? "N/A (no surcharge)" : ko);
   const width = Math.max(40, Math.min(120, Number(options.width ?? 80) || 80));
   const color = Boolean(options.color);
   const days = snapshot.days ?? 7;
@@ -223,23 +231,23 @@ export function renderWatchFrame(snapshot, options = {}) {
       const raw = `7d ${pct}%${rst ? ` (↺${rst})` : ""}`;
       winParts.push(pct >= 80 ? c.red(raw) : pct >= 50 ? c.yellow(raw) : raw);
     }
-    lines.push(fitLine(`${c.bold("한도")} ${winParts.join(" · ")}`, width));
+    lines.push(fitLine(`${c.bold(L("한도", "Limits"))} ${winParts.join(" · ")}`, width));
   }
 
   if (limitSummary) {
     if (limitSummary.missIntervals > 0) {
       lines.push(
         fitLine(
-          `${c.bold("미스 직후 한도 변화(관찰, 인과 아님):")} ` +
+          `${c.bold(L("미스 직후 한도 변화(관찰, 인과 아님):", "Limit change after misses (observed, not causal):"))} ` +
             c.yellow(`+${limitSummary.missWindowDeltaPct}%p`) +
-            ` (${limitSummary.missEvents}회 미스)`,
+            L(` (${limitSummary.missEvents}회 미스)`, ` (${limitSummary.missEvents} misses)`),
           width,
         ),
       );
     } else if (limitSummary.totalEntries > 0) {
       lines.push(
         fitLine(
-          c.dim("미스 직후 한도 변화(관찰, 인과 아님): 구간 집계 대기"),
+          c.dim(L("미스 직후 한도 변화(관찰, 인과 아님): 구간 집계 대기", "Limit change after misses (observed, not causal): collecting")),
           width,
         ),
       );
@@ -251,9 +259,9 @@ export function renderWatchFrame(snapshot, options = {}) {
     if (causeEntries.length > 0) {
       const dist = causeEntries
         .slice(0, 4)
-        .map(([k, v]) => `${formatMissCauseLabel(k, "ko")} ${v}`)
+        .map(([k, v]) => `${formatMissCauseLabel(k, lang)} ${v}`)
         .join(" · ");
-      lines.push(fitLine(`${c.bold("미스 원인:")} ${dist}`, width));
+      lines.push(fitLine(`${c.bold(L("미스 원인:", "Miss causes:"))} ${dist}`, width));
     }
   }
 
@@ -261,19 +269,19 @@ export function renderWatchFrame(snapshot, options = {}) {
     const count = fixReport.prescriptions.length;
     if (count > 0) {
       const fixCauseLabel = (cause) =>
-        cause === "subagent_low_hit" ? "서브저적중" : formatMissCauseLabel(cause, "ko");
+        cause === "subagent_low_hit" ? L("서브저적중", "low subagent hit") : formatMissCauseLabel(cause, lang);
       const topLabels = fixReport.prescriptions
         .slice(0, 2)
         .map((p) => fixCauseLabel(p.cause))
         .join(", ");
       lines.push(
         fitLine(
-          `${c.bold("처방:")} ${topLabels} 등 ${count}건 ${c.cyan("→ leakmeter fix")}`,
+          `${c.bold(L("처방:", "Fixes:"))} ${L(`${topLabels} 등 ${count}건`, `${count} (${topLabels})`)} ${c.cyan("→ leakmeter fix")}`,
           width,
         ),
       );
     } else {
-      lines.push(fitLine(`${c.bold("처방:")} ${c.green("특이사항 없음")}`, width));
+      lines.push(fitLine(`${c.bold(L("처방:", "Fixes:"))} ${c.green(L("특이사항 없음", "nothing to fix"))}`, width));
     }
   }
 
@@ -291,12 +299,13 @@ export function renderWatchFrame(snapshot, options = {}) {
   );
   if (activeAgentIds.length > 0) {
     const labelMap = { claude: "Claude", codex: "Codex", opencode: "OpenCode" };
-    lines.push(fitLine(c.bold(c.cyan("에이전트별 캐시 (첫 턴 제외)")), width));
+    lines.push(fitLine(c.bold(c.cyan(L("에이전트별 캐시 (첫 턴 제외)", "Cache by agent (first turn excluded)"))), width));
     for (const id of activeAgentIds) {
       const a = sessionAudit.byAgent[id];
       const name = padRightCols(labelMap[id] ?? id, 8);
       if (a.turnsCount === 0 && a.statusMessageKo) {
-        lines.push(fitLine(`  ${name} ${c.dim(a.statusMessageKo.split(" — ")[0])}`, width));
+        const msg = L(a.statusMessageKo, a.statusMessageEn ?? a.statusMessageKo);
+        lines.push(fitLine(`  ${name} ${c.dim(msg.split(" — ")[0])}`, width));
         continue;
       }
       if (a.turnsCount === 0) continue;
@@ -306,15 +315,15 @@ export function renderWatchFrame(snapshot, options = {}) {
         ? `${(a.missedSavingsTokens ?? 0).toLocaleString()}t`
         : a.missedSavingsUsd !== null
           ? `$${a.missedSavingsUsd.toFixed(2)}${a.unverifiedMissedTokens > 0 ? `+${a.unverifiedMissedTokens.toLocaleString()}t` : ""}`
-          : `${(a.missedSavingsTokens ?? 0).toLocaleString()}t(미확인)`;
+          : `${(a.missedSavingsTokens ?? 0).toLocaleString()}t${L("(미확인)", " (unverified)")}`;
       const writeStr = isSubscriber
         ? a.writeSurchargeStatus === "surcharge"
-          ? `${(a.cacheCreationTokens ?? 0).toLocaleString()}t쓰기`
-          : a.writeSurchargeLabelKo
-        : a.writeSurchargeLabelKo;
+          ? `${(a.cacheCreationTokens ?? 0).toLocaleString()}t${L("쓰기", " written")}`
+          : surchargeLabel(a.writeSurchargeLabelKo)
+        : surchargeLabel(a.writeSurchargeLabelKo);
       lines.push(
         fitLine(
-          `  ${c.bold(name)} 메인 ${mStr}(n=${a.mainWarmTurns ?? 0}) 서브 ${sStr}(n=${a.subagentWarmTurns ?? 0}) · 놓친 ${missedStr} · 쓰기 ${writeStr}`,
+          `  ${c.bold(name)} ${L("메인", "main")} ${mStr}(n=${a.mainWarmTurns ?? 0}) ${L("서브", "sub")} ${sStr}(n=${a.subagentWarmTurns ?? 0}) · ${L("놓친", "missed")} ${missedStr} · ${L("쓰기", "writes")} ${writeStr}`,
           width,
         ),
       );
@@ -342,19 +351,19 @@ export function renderWatchFrame(snapshot, options = {}) {
   const subWarn = subShowWarn ? c.yellow(" ⚠") : "";
 
   const hitLine =
-    `${c.bold("적중률")} ${c.bold(overallPct)}  ` +
-    `메인 ${c.green(mainStr)} ${c.green(makeBar(mainPct, 8))}  ` +
-    `서브 ${subShowWarn ? c.yellow(subStr) : c.cyan(subStr)} ${makeBar(subWarmN === 0 ? null : subPct, 8)}${subWarn}`;
+    `${c.bold(L("적중률", "Hit rate"))} ${c.bold(overallPct)}  ` +
+    `${L("메인", "main")} ${c.green(mainStr)} ${c.green(makeBar(mainPct, 8))}  ` +
+    `${L("서브", "sub")} ${subShowWarn ? c.yellow(subStr) : c.cyan(subStr)} ${makeBar(subWarmN === 0 ? null : subPct, 8)}${subWarn}`;
   lines.push(fitLine(hitLine, width));
 
   if (st) {
     const sampleParts = [
-      `첫 턴 제외: 메인 n=${mainWarmN}`,
-      `서브 n=${subWarmN}${subChainsN > 0 ? `/${subChainsN}체인` : ""}${subWarmN > 0 && subWarmN < 5 ? "·소표본" : ""}`,
+      L(`첫 턴 제외: 메인 n=${mainWarmN}`, `excl. 1st turn: main n=${mainWarmN}`),
+      `${L("서브", "sub")} n=${subWarmN}${subChainsN > 0 ? `/${subChainsN}${L("체인", " chains")}` : ""}${subWarmN > 0 && subWarmN < 5 ? L("·소표본", " · small sample") : ""}`,
     ];
-    if (singleTurnSubN > 0) sampleParts.push(`1턴제외 ${singleTurnSubN}`);
-    if (subInclPct !== null) sampleParts.push(`포함 ${subInclPct}%`);
-    if (subColdTok > 0) sampleParts.push(`콜드 ${subColdTok.toLocaleString()}t`);
+    if (singleTurnSubN > 0) sampleParts.push(L(`1턴제외 ${singleTurnSubN}`, `1-turn excluded ${singleTurnSubN}`));
+    if (subInclPct !== null) sampleParts.push(L(`포함 ${subInclPct}%`, `incl. ${subInclPct}%`));
+    if (subColdTok > 0) sampleParts.push(L(`콜드 ${subColdTok.toLocaleString()}t`, `cold ${subColdTok.toLocaleString()}t`));
     lines.push(fitLine(c.dim(`  ${sampleParts.join(" · ")}`), width));
   }
 
@@ -365,14 +374,14 @@ export function renderWatchFrame(snapshot, options = {}) {
     if (isSubscriber) {
       lines.push(
         fitLine(
-          `${c.bold("중도붕괴")} ${st.cacheBustEvents > 0 ? c.yellow(`${st.cacheBustEvents}회`) : c.green("0회")} ` +
-            `(TTL ${ttlC} · Prefix ${preC} · Model ${modC})  |  재작성 ${st.cacheBustWriteTokens.toLocaleString()}t`,
+          `${c.bold(L("중도붕괴", "Mid-session busts"))} ${st.cacheBustEvents > 0 ? c.yellow(L(`${st.cacheBustEvents}회`, `${st.cacheBustEvents}x`)) : c.green(L("0회", "0x"))} ` +
+            `(TTL ${ttlC} · Prefix ${preC} · Model ${modC})  |  ${L("재작성", "rewritten")} ${st.cacheBustWriteTokens.toLocaleString()}t`,
           width,
         ),
       );
       lines.push(
         fitLine(
-          `${c.dim("캐시 쓰기 내역:")} 콜드 ${formatCompactTokens(st.coldStartWriteTokens)} · 정상 ${formatCompactTokens(st.incrementalWriteTokens)} · 붕괴 ${formatCompactTokens(st.cacheBustWriteTokens)} (${st.sessionsCount}세션)`,
+          `${c.dim(L("캐시 쓰기 내역:", "Cache writes:"))} ${L("콜드", "cold")} ${formatCompactTokens(st.coldStartWriteTokens)} · ${L("정상", "normal")} ${formatCompactTokens(st.incrementalWriteTokens)} · ${L("붕괴", "bust")} ${formatCompactTokens(st.cacheBustWriteTokens)} (${st.sessionsCount}${L("세션", " sessions")})`,
           width,
         ),
       );
@@ -381,20 +390,20 @@ export function renderWatchFrame(snapshot, options = {}) {
       const spendUsd = `$${st.estimatedActualCostUsd.toFixed(2)}`;
       lines.push(
         fitLine(
-          `${c.bold("누수(중도붕괴)")} ${st.avoidableBustExtraUsd > 0 ? c.yellow(bustUsd) : c.green(bustUsd)} ` +
-            `(${st.cacheBustEvents}회: TTL ${ttlC} · Prefix ${preC} · Model ${modC})  |  지출 ${spendUsd}`,
+          `${c.bold(L("누수(중도붕괴)", "Leak (busts)"))} ${st.avoidableBustExtraUsd > 0 ? c.yellow(bustUsd) : c.green(bustUsd)} ` +
+            `(${st.cacheBustEvents}${L("회", "x")}: TTL ${ttlC} · Prefix ${preC} · Model ${modC})  |  ${L("지출", "spend")} ${spendUsd}`,
           width,
         ),
       );
       lines.push(
         fitLine(
-          `${c.dim("쓰기 추가비용(지출 일부):")} 콜드 $${st.coldStartExtraUsd.toFixed(2)} · 정상 $${st.incrementalExtraUsd.toFixed(2)} · 붕괴 $${st.avoidableBustExtraUsd.toFixed(2)} (${st.sessionsCount}세션)`,
+          `${c.dim(L("쓰기 추가비용(지출 일부):", "Write extra (in spend):"))} ${L("콜드", "cold")} $${st.coldStartExtraUsd.toFixed(2)} · ${L("정상", "normal")} $${st.incrementalExtraUsd.toFixed(2)} · ${L("붕괴", "bust")} $${st.avoidableBustExtraUsd.toFixed(2)} (${st.sessionsCount}${L("세션", " sessions")})`,
           width,
         ),
       );
     }
   } else {
-    lines.push(fitLine(c.dim("최근 세션 JSONL 로그 없음"), width));
+    lines.push(fitLine(c.dim(L("최근 세션 JSONL 로그 없음", "No recent session JSONL logs")), width));
   }
 
   lines.push(fitLine(divider, width));
@@ -419,19 +428,19 @@ export function renderWatchFrame(snapshot, options = {}) {
       c.bold(
         c.cyan(
           useZoomScale
-            ? `7일 추세 (${days}d Trend · ${scaleMin}–${scaleMax}% 확대)`
-            : `7일 추세 (${days}d Trend)`,
+            ? L(`7일 추세 (${days}d Trend · ${scaleMin}–${scaleMax}% 확대)`, `${days}d trend (zoomed ${scaleMin}–${scaleMax}%)`)
+            : L(`7일 추세 (${days}d Trend)`, `${days}d trend`),
         ),
       ),
       width,
     ),
   );
   if (trendPts.length === 0) {
-    lines.push(fitLine(c.dim("  표시할 일별 추세 데이터가 없습니다."), width));
+    lines.push(fitLine(c.dim(L("  표시할 일별 추세 데이터가 없습니다.", "  No daily trend data yet.")), width));
   } else {
     for (const pt of trendPts) {
       const mmdd = pt.date.slice(5);
-      const turns = `${String(pt.turns).padStart(4)}턴`;
+      const turns = `${String(pt.turns).padStart(4)}${L("턴", " turns")}`;
       const bar = useZoomScale
         ? makeScaledBar(pt.cacheHitRatePct, scaleMin, scaleMax, 10)
         : makeBar(pt.cacheHitRatePct, 10);
@@ -456,8 +465,8 @@ export function renderWatchFrame(snapshot, options = {}) {
       c.bold(
         c.cyan(
           isSubscriber
-            ? "최악 세션 Top 5 (익명 ID · 턴수 · 붕괴)"
-            : "최악 세션 Top 5 (익명 ID · 턴수 · 누수액)",
+            ? L("최악 세션 Top 5 (익명 ID · 턴수 · 붕괴)", "Worst 5 sessions (anon ID · turns · busts)")
+            : L("최악 세션 Top 5 (익명 ID · 턴수 · 누수액)", "Worst 5 sessions (anon ID · turns · leak)"),
         ),
       ),
       width,
@@ -465,11 +474,11 @@ export function renderWatchFrame(snapshot, options = {}) {
   );
   const worst = (st?.worstSessions ?? []).slice(0, 5);
   if (worst.length === 0) {
-    lines.push(fitLine(c.dim("  중도 캐시 붕괴 또는 누수 세션이 없습니다."), width));
+    lines.push(fitLine(c.dim(L("  중도 캐시 붕괴 또는 누수 세션이 없습니다.", "  No sessions with cache busts or leaks.")), width));
   } else {
     for (const w of worst) {
       const label = padRightCols(w.label, 22);
-      const turns = `${String(w.turns).padStart(4)}턴`;
+      const turns = `${String(w.turns).padStart(4)}${L("턴", " turns")}`;
       const hit = `hit ${w.cacheHitRatePct.toFixed(1).padStart(5)}%`;
       const bust = `bust ${String(w.bustEvents).padStart(2)}x`;
       if (isSubscriber) {
@@ -487,7 +496,7 @@ export function renderWatchFrame(snapshot, options = {}) {
   lines.push(fitLine(divider, width));
 
   // 5. Config Diagnostics Summary
-  lines.push(fitLine(c.bold(c.cyan("설정 진단 요약 (Config Diagnostics)")), width));
+  lines.push(fitLine(c.bold(c.cyan(L("설정 진단 요약 (Config Diagnostics)", "Config diagnostics"))), width));
   if (scan) {
     const winLabel = scan.contextWindowTokens >= 1_000_000 ? "1M" : "200K";
     const gradeColor =
@@ -501,12 +510,12 @@ export function renderWatchFrame(snapshot, options = {}) {
       scan.secrets.length === 0
         ? ""
         : hasProjectSecret
-          ? ` · ${c.red(`시크릿 경고 ${scan.secrets.length}건`)}`
-          : ` · ${c.yellow(`로컬 토큰 ${scan.secrets.length}건`)}`;
+          ? ` · ${c.red(L(`시크릿 경고 ${scan.secrets.length}건`, `${scan.secrets.length} secret warning(s)`))}`
+          : ` · ${c.yellow(L(`로컬 토큰 ${scan.secrets.length}건`, `${scan.secrets.length} local token(s)`))}`;
     const summaryLine =
-      `  등급 ${gradeColor(c.bold(scan.grade))} (${scan.healthScore}/100) · ` +
-      `시작 ${scan.startupTokens.toLocaleString()}t (${scan.contextWindowPct}% of ${winLabel}) · ` +
-      `MCP ${scan.mcpServers.length}개` +
+      `  ${L("등급", "Grade")} ${gradeColor(c.bold(scan.grade))} (${scan.healthScore}/100) · ` +
+      `${L("시작", "startup")} ${scan.startupTokens.toLocaleString()}t (${scan.contextWindowPct}% of ${winLabel}) · ` +
+      `MCP ${scan.mcpServers.length}${L("개", "")}` +
       secretLabel;
     lines.push(fitLine(summaryLine, width));
 
@@ -515,22 +524,22 @@ export function renderWatchFrame(snapshot, options = {}) {
       .sort((a, b) => (rank[a.severity] ?? 3) - (rank[b.severity] ?? 3))
       .slice(0, 4);
     if (findings.length === 0) {
-      lines.push(fitLine(c.green("  • 비대화/캐시 브레이커 규칙 위반 없음"), width));
+      lines.push(fitLine(c.green(L("  • 비대화/캐시 브레이커 규칙 위반 없음", "  • No bloat or cache-breaker issues")), width));
     } else {
       for (const f of findings) {
         const tag =
           f.ruleId === "SECRET_EXPOSURE_RISK" && f.scope === "global"
-            ? c.yellow("[주의·로컬]")
+            ? c.yellow(L("[주의·로컬]", "[WARN·local]"))
             : f.severity === "critical"
-              ? c.red("[긴급]")
+              ? c.red(L("[긴급]", "[URGENT]"))
               : f.severity === "warning"
-                ? c.yellow("[주의]")
-                : c.dim("[참고]");
+                ? c.yellow(L("[주의]", "[WARN]"))
+                : c.dim(L("[참고]", "[INFO]"));
         const save =
           f.saveableTokens > 0
-            ? c.green(` (줄이면 -${f.saveableTokens.toLocaleString()}t/세션)`)
+            ? c.green(L(` (줄이면 -${f.saveableTokens.toLocaleString()}t/세션)`, ` (save -${f.saveableTokens.toLocaleString()}t/session)`))
             : "";
-        const [what, todo] = describeFinding(f);
+        const [what, todo] = describeFinding(f, lang);
         lines.push(fitLine(`  ${tag} ${what}${save}`, width));
         lines.push(fitLine(`         ${c.cyan("→")} ${todo}`, width));
       }
@@ -543,7 +552,7 @@ export function renderWatchFrame(snapshot, options = {}) {
   }
   lines.push(
     fitLine(
-      c.dim("[f] 보완 미리보기  [s] 스킬 추천·정리  [u] 되돌리기  [r] 갱신  [q] 종료"),
+      c.dim(L("[f] 보완 미리보기  [s] 스킬 추천·정리  [u] 되돌리기  [r] 갱신  [q] 종료", "[f] fix preview  [s] skills  [u] undo  [r] refresh  [q] quit")),
       width,
     ),
   );
@@ -552,6 +561,7 @@ export function renderWatchFrame(snapshot, options = {}) {
 }
 
 export function renderWatchFixOverlay(plan, options = {}) {
+  const L = langPicker(options.lang);
   const width = Math.max(40, Math.min(120, Number(options.width ?? 80) || 80));
   const color = Boolean(options.color);
   const c = {
@@ -567,7 +577,7 @@ export function renderWatchFixOverlay(plan, options = {}) {
   const saved = plan?.estimatedSavedTokens ?? 0;
   lines.push(
     fitLine(
-      `${c.bold(c.cyan("Leakmeter 자동 보완 미리보기"))} ${c.dim(`· 안전 예상 -${saved.toLocaleString()}t`)}`,
+      `${c.bold(c.cyan(L("Leakmeter 자동 보완 미리보기", "Leakmeter fix preview")))} ${c.dim(L(`· 안전 예상 -${saved.toLocaleString()}t`, `· safe est. -${saved.toLocaleString()}t`))}`,
       width,
     ),
   );
@@ -576,17 +586,17 @@ export function renderWatchFixOverlay(plan, options = {}) {
   const proj = plan?.projectActions ?? [];
   const glob = plan?.globalActions ?? [];
   if (proj.length === 0 && glob.length === 0) {
-    lines.push(fitLine(c.green("  자동 보완할 항목이 없습니다."), width));
+    lines.push(fitLine(c.green(L("  자동 보완할 항목이 없습니다.", "  Nothing to fix automatically.")), width));
   } else {
     for (const a of proj) {
       const tag = a.risk === "safe" ? c.green("[PROJECT]") : c.yellow("[OPT-IN]");
       const sv = a.estimatedSavedTokens > 0 ? c.green(` -${a.estimatedSavedTokens}t`) : "";
-      lines.push(fitLine(`  ${tag} ${c.bold(a.titleKo)}${sv}`, width));
-      lines.push(fitLine(`         ${c.dim(a.detailKo)}`, width));
+      lines.push(fitLine(`  ${tag} ${c.bold(L(a.titleKo, a.titleEn ?? a.titleKo))}${sv}`, width));
+      lines.push(fitLine(`         ${c.dim(L(a.detailKo, a.detailEn ?? a.detailKo))}`, width));
     }
     for (const a of glob) {
-      lines.push(fitLine(`  ${c.yellow("[GLOBAL]")} ${c.bold(a.titleKo)}`, width));
-      lines.push(fitLine(`         ${c.dim(a.detailKo)}`, width));
+      lines.push(fitLine(`  ${c.yellow("[GLOBAL]")} ${c.bold(L(a.titleKo, a.titleEn ?? a.titleKo))}`, width));
+      lines.push(fitLine(`         ${c.dim(L(a.detailKo, a.detailEn ?? a.detailKo))}`, width));
     }
   }
 
@@ -594,13 +604,13 @@ export function renderWatchFixOverlay(plan, options = {}) {
   if (plan?.hasProjectFixes) {
     lines.push(
       fitLine(
-        `${c.green("[y]")} 안전 프로젝트 보완 적용  ${c.dim("[u] 되돌리기  [f/Esc/b] 돌아가기  [q] 종료")}`,
+        `${c.green("[y]")} ${L("안전 프로젝트 보완 적용", "apply safe project fixes")}  ${c.dim(L("[u] 되돌리기  [f/Esc/b] 돌아가기  [q] 종료", "[u] undo  [f/Esc/b] back  [q] quit"))}`,
         width,
       ),
     );
   } else {
     lines.push(
-      fitLine(c.dim("[u] 되돌리기  [f/Esc/b] 돌아가기  [r] 갱신  [q] 종료"), width),
+      fitLine(c.dim(L("[u] 되돌리기  [f/Esc/b] 돌아가기  [r] 갱신  [q] 종료", "[u] undo  [f/Esc/b] back  [r] refresh  [q] quit")), width),
     );
   }
   return `${lines.join("\n")}\n`;
@@ -720,6 +730,8 @@ export async function runWatchDashboard(options = {}) {
   const intervalMs = Math.max(500, Number(options.intervalMs ?? 3000) || 3000);
   const isTty = Boolean(stdout.isTTY);
   const useColor = options.color ?? isTty;
+  const lang = options.lang === "en" ? "en" : "ko";
+  const L = langPicker(lang);
 
   let mode = "main"; // "main" | "fix" | "skills"
   let toast = null;
@@ -747,11 +759,11 @@ export async function runWatchDashboard(options = {}) {
     const width = stdout.columns || 80;
     const height = stdout.rows || 24;
     if (mode === "fix" && cachedPlan) {
-      writeFrame(renderWatchFixOverlay(cachedPlan, { width, height, color: useColor }));
+      writeFrame(renderWatchFixOverlay(cachedPlan, { width, height, color: useColor, lang }));
       return;
     }
     if (mode === "skills" && cachedSkills) {
-      writeFrame(cachedSkills.__render(cachedSkills.report, { width, height, color: useColor }));
+      writeFrame(cachedSkills.__render(cachedSkills.report, { width, height, color: useColor, lang }));
       return;
     }
     lastSnapshot = collectWatchSnapshot(options);
@@ -759,6 +771,7 @@ export async function runWatchDashboard(options = {}) {
       width,
       height,
       color: useColor,
+      lang,
       toast,
     });
     writeFrame(frame);
@@ -864,7 +877,7 @@ export async function runWatchDashboard(options = {}) {
           toast = null;
           draw();
         } catch (err) {
-          toast = `보완 미리보기 오류: ${err?.message ?? err}`;
+          toast = `${L("보완 미리보기 오류", "Fix preview error")}: ${err?.message ?? err}`;
           mode = "main";
           draw();
         }
@@ -883,12 +896,12 @@ export async function runWatchDashboard(options = {}) {
           mode = "main";
           toast =
             applied.status === "applied"
-              ? `적용 완료 (${applied.actionsApplied.length}건, 예상 -${applied.totalSavedTokens}t) · [u]로 되돌리기`
-              : "적용할 안전 프로젝트 보완 항목 없음";
+              ? L(`적용 완료 (${applied.actionsApplied.length}건, 예상 -${applied.totalSavedTokens}t) · [u]로 되돌리기`, `Applied ${applied.actionsApplied.length} fix(es), est. -${applied.totalSavedTokens}t · [u] to undo`)
+              : L("적용할 안전 프로젝트 보완 항목 없음", "No safe project fixes to apply");
           draw();
         } catch (err) {
           mode = "main";
-          toast = `적용 오류: ${err?.message ?? err}`;
+          toast = `${L("적용 오류", "Apply error")}: ${err?.message ?? err}`;
           draw();
         }
         return;
@@ -899,11 +912,11 @@ export async function runWatchDashboard(options = {}) {
           const undone = undoLastDiet(options.targetDir ?? ".");
           cachedPlan = null;
           mode = "main";
-          toast = `원복 완료: ${undone.snapshot}`;
+          toast = `${L("원복 완료", "Undone")}: ${undone.snapshot}`;
           draw();
         } catch {
           mode = "main";
-          toast = "복원할 .leakmeter-backup 스냅샷 없음";
+          toast = L("복원할 .leakmeter-backup 스냅샷 없음", "No .leakmeter-backup snapshot to restore");
           draw();
         }
         return;
@@ -931,7 +944,7 @@ export async function runWatchDashboard(options = {}) {
           toast = null;
           draw();
         } catch (err) {
-          toast = `스킬 분석 오류: ${err?.message ?? err}`;
+          toast = `${L("스킬 분석 오류", "Skills error")}: ${err?.message ?? err}`;
           mode = "main";
           draw();
         }
@@ -948,10 +961,10 @@ export async function runWatchDashboard(options = {}) {
         stdin.resume();
         stdin.on("data", onData);
       } catch {
-        toast = "키 입력을 받을 수 없는 터미널 — Ctrl+C로 종료";
+        toast = L("키 입력을 받을 수 없는 터미널 — Ctrl+C로 종료", "This terminal cannot take key input — Ctrl+C to quit");
       }
     } else {
-      toast = "키 입력을 받을 수 없는 터미널 — Ctrl+C로 종료";
+      toast = L("키 입력을 받을 수 없는 터미널 — Ctrl+C로 종료", "This terminal cannot take key input — Ctrl+C to quit");
     }
 
     for (const dir of collectWatchTargets(claudeProjectsDir, options.targetDir ?? ".")) {

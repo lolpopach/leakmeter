@@ -13,7 +13,7 @@ function printHelp() {
 100% local AI coding config context-tax, JSONL cache-leak X-Ray & live statusline (0 bytes sent).
 
 Usage:
-  leakmeter statusline [--install] [--lang ko|en] [--transcript <path>]
+  leakmeter statusline [--install] [--lang en|ko] [--transcript <path>]
   leakmeter watch [path] [--days 7] [--interval 3000] [--once]
   leakmeter fix [path] [--plan] [--apply] [--global] [--prune-unused-skills] [--undo] [--json]
   leakmeter skills [path] [--days 14] [--json] [--all] [--prune-dry-run] [--init <tpl>]
@@ -67,7 +67,7 @@ async function readStdinSafe() {
 async function runStatuslineSubcommand(argv) {
   const opts = {
     install: false,
-    lang: "ko",
+    lang: "en",
     transcriptPath: null,
     sessionId: null,
     command: undefined,
@@ -99,7 +99,7 @@ async function runStatuslineSubcommand(argv) {
 Options:
   --install              Safely configure statusLine in ~/.claude/settings.json
   --transcript <path>    Read a specific session .jsonl instead of stdin transcript_path
-  --lang <ko|en>         Output language (default: ko)
+  --lang <en|ko>         Output language (default: en)
   --color / --no-color   Force or disable ANSI color codes
   -h, --help             Show help
 `);
@@ -185,12 +185,12 @@ Options:
     rateLimits: stdinData.rateLimits,
     currentUsage: stdinData.currentUsage,
     cacheDir: opts.cacheDir,
-    lang: opts.lang === "en" ? "en" : "ko",
+    lang: opts.lang === "ko" ? "ko" : "en",
   });
 
   const envCols = Number.parseInt(process.env.COLUMNS ?? "", 10);
   const line = formatStatusline(metrics, {
-    lang: opts.lang === "en" ? "en" : "ko",
+    lang: opts.lang === "ko" ? "ko" : "en",
     color: opts.color ?? Boolean(process.stdout.isTTY && !process.env.NO_COLOR),
     columns: Number.isFinite(envCols) ? envCols : undefined,
   });
@@ -213,12 +213,15 @@ async function runWatchSubcommand(argv) {
     opencodeDir: undefined,
     homeDir: undefined,
     cacheDir: undefined,
+    lang: "en",
     help: false,
   };
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "-h" || a === "--help") opts.help = true;
+    else if (a === "--lang" && argv[i + 1]) opts.lang = argv[++i];
+    else if (a.startsWith("--lang=")) opts.lang = a.split("=")[1];
     else if (a === "--once") opts.once = true;
     else if (a === "--project-only") opts.projectOnly = true;
     else if (a === "--color") opts.color = true;
@@ -256,12 +259,14 @@ Options:
   --project-only          Scan only target project configs
   --agent <id>            claude | codex | opencode | all (default: all)
   --opencode-dir <dir>    Override OpenCode data directory
+  --lang <en|ko>          Output language (default: en)
   --no-color              Disable ANSI colors
   -h, --help              Show help
 `);
     process.exit(0);
   }
 
+  opts.lang = opts.lang === "ko" ? "ko" : "en";
   const { runWatchDashboard } = await import("../src/watch.mjs");
   await runWatchDashboard(opts);
   process.exit(0);
@@ -346,7 +351,7 @@ async function runFixSubcommand(argv) {
   const opts = {
     targetDir: ".",
     days: 7,
-    lang: "ko",
+    lang: "en",
     plan: false,
     apply: false,
     global: false,
@@ -408,7 +413,7 @@ Options:
   --agent <id>             claude | codex | opencode | all (default: all)
   --opencode-dir           Override OpenCode data directory
   --days <N>               Observation & JSONL window in days (default: 7)
-  --lang <ko|en>           Output language (default: ko)
+  --lang <en|ko>           Output language (default: en)
   --json                   Output sanitized JSON report
   --project-only           Scan only target project configs
   -h, --help               Show help
@@ -447,7 +452,7 @@ Options:
   const report = buildFixReport({
     targetDir: opts.targetDir,
     days: opts.days,
-    lang: opts.lang === "en" ? "en" : "ko",
+    lang: opts.lang === "ko" ? "ko" : "en",
     projectOnly: opts.projectOnly,
     agent: opts.agent,
     includeLowImpact: opts.includeLowImpact,
@@ -465,7 +470,7 @@ Options:
     } else {
       process.stdout.write(
         formatRemediationPlan(report.remediationPlan, {
-          lang: opts.lang === "en" ? "en" : "ko",
+          lang: opts.lang === "ko" ? "ko" : "en",
           color: opts.color ?? Boolean(process.stdout.isTTY && !process.env.NO_COLOR),
         }),
       );
@@ -493,7 +498,7 @@ Options:
 
   process.stdout.write(
     formatFixReport(report, {
-      lang: opts.lang === "en" ? "en" : "ko",
+      lang: opts.lang === "ko" ? "ko" : "en",
       color: opts.color ?? Boolean(process.stdout.isTTY && !process.env.NO_COLOR),
     }),
   );
@@ -546,7 +551,7 @@ async function runSkillsSubcommand(argv) {
   const opts = {
     targetDir: ".",
     days: 14,
-    lang: "ko",
+    lang: "en",
     json: false,
     showAll: false,
     includeDirectoryCache: false,
@@ -591,7 +596,7 @@ Options:
   --prune-dry-run             Show what --prune-unused-skills would move to .disabled/
   --init <template>           Scaffold local skill (context-hygiene | release-check | session-handoff)
   --project-only              Scan only target project configs
-  --lang <ko|en>              Output language (default: ko)
+  --lang <en|ko>              Output language (default: en)
   --json                      Output sanitized JSON report
   -h, --help                  Show help
 `);
@@ -618,7 +623,7 @@ Options:
     targetDir: opts.targetDir,
     homeDir: opts.homeDir,
     days: opts.days,
-    lang: opts.lang === "en" ? "en" : "ko",
+    lang: opts.lang === "ko" ? "ko" : "en",
     projectOnly: opts.projectOnly,
     claudeProjectsDir: opts.claudeProjectsDir,
     includeDirectoryCache: opts.includeDirectoryCache,
@@ -661,7 +666,7 @@ Options:
   } else {
     process.stdout.write(
       formatSkillsReport(report, {
-        lang: opts.lang === "en" ? "en" : "ko",
+        lang: opts.lang === "ko" ? "ko" : "en",
         showAll: opts.showAll,
         color: opts.color ?? Boolean(process.stdout.isTTY && !process.env.NO_COLOR),
       }),
@@ -676,7 +681,7 @@ async function runDoctorSubcommand(argv) {
     installSkill: false,
     project: false,
     json: false,
-    lang: "ko",
+    lang: "en",
     projectOnly: false,
     homeDir: undefined,
     help: false,
@@ -702,7 +707,7 @@ Options:
   --install-skill   Install /leakmeter-doctor closed-loop skill into ~/.claude/skills/
   --project         With --install-skill, install into project .claude/skills/ instead
   --project-only    Scan only target project configs
-  --lang <ko|en>    Output language (default: ko)
+  --lang <en|ko>    Output language (default: en)
   --json            Output sanitized JSON
   -h, --help        Show help
 `);
@@ -733,7 +738,7 @@ Options:
     homeDir: opts.homeDir,
     projectOnly: opts.projectOnly,
   });
-  const prompt = buildDoctorPrompt(plan, { lang: opts.lang === "en" ? "en" : "ko" });
+  const prompt = buildDoctorPrompt(plan, { lang: opts.lang === "ko" ? "ko" : "en" });
   if (opts.json) {
     console.log(JSON.stringify({ plan, prompt }, null, 2));
   } else {

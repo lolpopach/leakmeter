@@ -275,7 +275,7 @@ describe("rate-limit observation log & leakmeter fix", () => {
       const cliBin = path.resolve(process.cwd(), "packages/cli/bin/leakmeter.mjs");
       const out = execFileSync(
         "node",
-        [cliBin, "fix", tmpDir, "--project-only", "--no-color", "--home-dir", tmpDir, "--cache-dir", path.join(tmpDir, "c"), "--claude-projects-dir", path.join(tmpDir, "l")],
+        [cliBin, "fix", tmpDir, "--project-only", "--no-color", "--lang", "ko", "--home-dir", tmpDir, "--cache-dir", path.join(tmpDir, "c"), "--claude-projects-dir", path.join(tmpDir, "l")],
         { encoding: "utf8" },
       );
       expect(out).toContain("system_prompt_changed");
@@ -287,7 +287,7 @@ describe("rate-limit observation log & leakmeter fix", () => {
       // CLI --apply skips date-only lines unless --include-low-impact is supplied
       const cliSkip = execFileSync(
         "node",
-        [cliBin, "fix", tmpDir, "--project-only", "--apply", "--no-color", "--home-dir", tmpDir, "--cache-dir", path.join(tmpDir, "c"), "--claude-projects-dir", path.join(tmpDir, "l")],
+        [cliBin, "fix", tmpDir, "--project-only", "--apply", "--no-color", "--lang", "ko", "--home-dir", tmpDir, "--cache-dir", path.join(tmpDir, "c"), "--claude-projects-dir", path.join(tmpDir, "l")],
         { encoding: "utf8" },
       );
       expect(cliSkip).toContain("--include-low-impact");
