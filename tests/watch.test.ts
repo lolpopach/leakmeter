@@ -2,14 +2,17 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 import {
   collectWatchSnapshot,
   displayWidth,
   fitLine,
+  normalizeWatchKey,
   renderWatchFixOverlay,
   renderWatchFrame,
   renderWatchSkillsOverlay,
+  runWatchDashboard,
   stripAnsi,
 } from "../packages/cli/src/watch.mjs";
 
@@ -181,7 +184,7 @@ describe("leakmeter watch terminal dashboard", () => {
     }
   });
 
-  it("applies relative 7d trend zoom, keeps 3-Bucket untruncated at 80 cols, softens global secret label, and clamps overlays", () => {
+  it("applies relative 7d trend zoom, keeps the cache-write breakdown untruncated at 80 cols, softens global secret label, and clamps overlays", () => {
     const mockSnapshot = {
       days: 7,
       updatedAtMs: Date.UTC(2026, 11, 19, 12, 0, 0),
@@ -246,8 +249,8 @@ describe("leakmeter watch terminal dashboard", () => {
     expect(plain).toContain("[주의·로컬]");
     expect(plain).not.toContain("[긴급]");
 
-    const bucketLine = plain.split("\n").find((l) => l.includes("3-Bucket:")) ?? "";
-    expect(bucketLine).toContain("3-Bucket:");
+    const bucketLine = plain.split("\n").find((l) => l.includes("캐시 쓰기")) ?? "";
+    expect(bucketLine).toContain("캐시 쓰기");
     expect(bucketLine).not.toContain("…");
     expect(displayWidth(bucketLine)).toBeLessThanOrEqual(80);
 
@@ -297,6 +300,64 @@ describe("leakmeter watch terminal dashboard", () => {
       for (const line of skillsOverlay.trimEnd().split("\n")) {
         expect(displayWidth(line)).toBeLessThanOrEqual(width);
       }
+    }
+  });
+});
+
+describe("leakmeter watch keyboard + redraw", () => {
+  it("maps Korean-layout keys and ignores escape sequences", () => {
+    expect(normalizeWatchKey("ㄹ")).toBe("f");
+    expect(normalizeWatchKey("ㄴ")).toBe("s");
+    expect(normalizeWatchKey("ㅂ")).toBe("q");
+    expect(normalizeWatchKey("F")).toBe("f");
+    expect(normalizeWatchKey("\u001b[A")).toBe("");
+    expect(normalizeWatchKey("\u001b")).toBe("\u001b");
+  });
+
+  it("opens the fix overlay on a Hangul key, quits on ㅂ, and never clears the whole screen", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lm-watch-tty-"));
+    const home = path.join(tmp, "home");
+    const repo = path.join(tmp, "repo");
+    fs.mkdirSync(path.join(home, ".claude", "projects"), { recursive: true });
+    fs.mkdirSync(repo, { recursive: true });
+    fs.writeFileSync(path.join(repo, "CLAUDE.md"), "# repo\n");
+    const out: string[] = [];
+    const stdout = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      columns: 80,
+      rows: 40,
+      write: (chunk: string) => (out.push(chunk), true),
+    });
+    const stdin = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      setRawMode: () => stdin,
+      resume: () => stdin,
+      pause: () => stdin,
+    });
+    try {
+      const done = runWatchDashboard({
+        homeDir: home,
+        targetDir: repo,
+        cacheDir: path.join(tmp, "cache"),
+        claudeProjectsDir: path.join(home, ".claude", "projects"),
+        codexSessionsDir: path.join(tmp, "codex"),
+        opencodeDir: path.join(tmp, "opencode"),
+        projectOnly: true,
+        intervalMs: 60_000,
+        color: false,
+        stdout: stdout as unknown as NodeJS.WriteStream,
+        stdin: stdin as unknown as NodeJS.ReadStream,
+      });
+      stdin.emit("data", Buffer.from("ㄹ"));
+      await new Promise((r) => setTimeout(r, 300));
+      expect(out.join("")).toContain("자동 보완 미리보기 ·");
+      stdin.emit("data", Buffer.from("ㅂ"));
+      await done;
+      const frames = out.join("");
+      expect(frames).not.toContain("\x1b[H\x1b[J");
+      expect(frames).toContain("\x1b[?2026h");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 });

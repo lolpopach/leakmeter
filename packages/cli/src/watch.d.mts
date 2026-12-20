@@ -77,3 +77,4 @@ export function runWatchDashboard(options?: {
   stdout?: NodeJS.WriteStream;
   stdin?: NodeJS.ReadStream;
 }): Promise<void>;
+export function normalizeWatchKey(raw: string): string;

@@ -296,7 +296,7 @@ export function renderWatchFrame(snapshot, options = {}) {
       const a = sessionAudit.byAgent[id];
       const name = padRightCols(labelMap[id] ?? id, 8);
       if (a.turnsCount === 0 && a.statusMessageKo) {
-        lines.push(fitLine(`  ${name} ${c.dim(a.statusMessageKo)}`, width));
+        lines.push(fitLine(`  ${name} ${c.dim(a.statusMessageKo.split(" — ")[0])}`, width));
         continue;
       }
       if (a.turnsCount === 0) continue;
@@ -372,7 +372,7 @@ export function renderWatchFrame(snapshot, options = {}) {
       );
       lines.push(
         fitLine(
-          `${c.dim("3-Bucket:")} 콜드 ${formatCompactTokens(st.coldStartWriteTokens)} · 정상 ${formatCompactTokens(st.incrementalWriteTokens)} · 붕괴 ${formatCompactTokens(st.cacheBustWriteTokens)} (${st.sessionsCount}세션·${st.turnsCount.toLocaleString()}턴)`,
+          `${c.dim("캐시 쓰기 내역:")} 콜드 ${formatCompactTokens(st.coldStartWriteTokens)} · 정상 ${formatCompactTokens(st.incrementalWriteTokens)} · 붕괴 ${formatCompactTokens(st.cacheBustWriteTokens)} (${st.sessionsCount}세션·${st.turnsCount.toLocaleString()}턴)`,
           width,
         ),
       );
@@ -388,7 +388,7 @@ export function renderWatchFrame(snapshot, options = {}) {
       );
       lines.push(
         fitLine(
-          `${c.dim("3-Bucket:")} 콜드 $${st.coldStartExtraUsd.toFixed(2)} · 정상 $${st.incrementalExtraUsd.toFixed(2)} · 붕괴 $${st.avoidableBustExtraUsd.toFixed(2)} (${st.sessionsCount}세션·${st.turnsCount.toLocaleString()}턴)`,
+          `${c.dim("캐시 쓰기 추가비용(지출의 일부):")} 콜드 $${st.coldStartExtraUsd.toFixed(2)} · 정상 $${st.incrementalExtraUsd.toFixed(2)} · 붕괴 $${st.avoidableBustExtraUsd.toFixed(2)} (${st.sessionsCount}세션·${st.turnsCount.toLocaleString()}턴)`,
           width,
         ),
       );
@@ -431,7 +431,7 @@ export function renderWatchFrame(snapshot, options = {}) {
   } else {
     for (const pt of trendPts) {
       const mmdd = pt.date.slice(5);
-      const turns = `${String(pt.turns).padStart(4)}t`;
+      const turns = `${String(pt.turns).padStart(4)}턴`;
       const bar = useZoomScale
         ? makeScaledBar(pt.cacheHitRatePct, scaleMin, scaleMax, 10)
         : makeBar(pt.cacheHitRatePct, 10);
@@ -469,7 +469,7 @@ export function renderWatchFrame(snapshot, options = {}) {
   } else {
     for (const w of worst) {
       const label = padRightCols(w.label, 22);
-      const turns = `${String(w.turns).padStart(4)}t`;
+      const turns = `${String(w.turns).padStart(4)}턴`;
       const hit = `hit ${w.cacheHitRatePct.toFixed(1).padStart(5)}%`;
       const bust = `bust ${String(w.bustEvents).padStart(2)}x`;
       if (isSubscriber) {
@@ -700,6 +700,16 @@ function collectWatchTargets(claudeProjectsDir, targetDir) {
   return dirs;
 }
 
+// Korean 2-set layout sends jamo for the same physical keys (f → ㄹ), so map them back.
+const HANGUL_KEYS = { ㄹ: "f", ㄴ: "s", ㅂ: "q", ㅃ: "q", ㅕ: "u", ㄱ: "r", ㄲ: "r", ㅛ: "y", ㅠ: "b" };
+
+export function normalizeWatchKey(raw) {
+  if (raw === "\u0003" || raw === "\u001b") return raw;
+  if (raw.startsWith("\u001b")) return ""; // arrow keys and other escape sequences
+  const ch = [...raw.trim()].pop() ?? "";
+  return (HANGUL_KEYS[ch] ?? ch).toLowerCase();
+}
+
 /**
  * Run interactive full-screen `leakmeter watch` dashboard with fs.watch + polling fallback.
  */
@@ -717,13 +727,17 @@ export async function runWatchDashboard(options = {}) {
   let cachedPlan = null;
   let cachedSkills = null;
 
+  let lastFrame = null;
   const writeFrame = (frame) => {
     if (once) {
       stdout.write(frame);
       return;
     }
+    if (frame === lastFrame) return;
+    lastFrame = frame;
     if (isTty) {
-      stdout.write(`\x1b[H\x1b[J${frame}`);
+      // Overwrite in place (no full clear = no flash); 2026 = synchronized update where supported.
+      stdout.write(`\x1b[?2026h\x1b[H${frame.replace(/\n/g, "\x1b[K\n")}\x1b[K\x1b[J\x1b[?2026l`);
     } else {
       stdout.write(`\n${frame}`);
     }
@@ -803,16 +817,17 @@ export async function runWatchDashboard(options = {}) {
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         if (!closed && mode === "main") draw();
-      }, 350);
+      }, 1500);
     };
 
     const onSig = () => cleanup();
     const onResize = () => {
+      lastFrame = null;
       if (!closed) draw();
     };
     const onData = async (buf) => {
       if (closed) return;
-      const s = buf.toString("utf8");
+      const s = normalizeWatchKey(buf.toString("utf8"));
       if (s === "\u0003" || s === "q" || s === "Q") {
         cleanup();
         return;
@@ -933,8 +948,10 @@ export async function runWatchDashboard(options = {}) {
         stdin.resume();
         stdin.on("data", onData);
       } catch {
-        // ignore if raw mode unavailable
+        toast = "키 입력을 받을 수 없는 터미널 — Ctrl+C로 종료";
       }
+    } else {
+      toast = "키 입력을 받을 수 없는 터미널 — Ctrl+C로 종료";
     }
 
     for (const dir of collectWatchTargets(claudeProjectsDir, options.targetDir ?? ".")) {
