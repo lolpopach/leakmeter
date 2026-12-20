@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { writeFileAtomic } from "./applyDiet.mjs";
 import { fileURLToPath } from "node:url";
 import {
   defaultStatuslineCacheDir,
@@ -1342,10 +1343,7 @@ export function installStatusline(options = {}) {
     ...parsed,
     statusLine: statusLineConfig,
   };
-  // tmp + rename: a running Claude Code must never read a half-written settings.json.
-  const tmpPath = `${settingsPath}.leakmeter-tmp-${process.pid}`;
-  fs.writeFileSync(tmpPath, `${JSON.stringify(nextSettings, null, 2)}\n`, "utf8");
-  fs.renameSync(tmpPath, settingsPath);
+  writeFileAtomic(settingsPath, `${JSON.stringify(nextSettings, null, 2)}\n`);
   return {
     status: "installed",
     settingsPath,

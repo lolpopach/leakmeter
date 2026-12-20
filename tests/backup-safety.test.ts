@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { applyVolatileHeaderFix, undoLastDiet } from "../packages/cli/src/applyDiet.mjs";
+import { applyVolatileHeaderFix, undoLastDiet, writeFileAtomic } from "../packages/cli/src/applyDiet.mjs";
 import { applyRemediationPlan, buildRemediationPlan } from "../packages/cli/src/remediate.mjs";
 
 const tmpDirs: string[] = [];
@@ -79,5 +79,22 @@ describe("project .mcp.json secret swap", () => {
     const after = fs.readFileSync(path.join(repo, ".mcp.json"), "utf8");
     expect(after).not.toContain(token);
     expect(after).toContain("${ANTHROPIC_API_KEY}");
+  });
+});
+
+describe("writeFileAtomic", () => {
+  it("writes through a symlinked dotfile and keeps its mode", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lm-atomic-"));
+    tmpDirs.push(tmp);
+    const real = path.join(tmp, "dotfiles-settings.json");
+    const link = path.join(tmp, "settings.json");
+    fs.writeFileSync(real, "{}\n", { mode: 0o640 });
+    fs.chmodSync(real, 0o640);
+    fs.symlinkSync(real, link);
+    writeFileAtomic(link, '{"a":1}\n');
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(fs.readFileSync(real, "utf8")).toBe('{"a":1}\n');
+    expect(fs.statSync(real).mode & 0o777).toBe(0o640);
+    expect(fs.readdirSync(tmp).filter((f) => f.includes("leakmeter-tmp"))).toEqual([]);
   });
 });

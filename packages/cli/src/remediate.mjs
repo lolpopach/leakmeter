@@ -10,6 +10,7 @@ import {
   dedupeProseLinesPreservingCode,
   splitMarkdownSectionsWithText,
   toSlug,
+  writeFileAtomic,
   writeSnapshotManifest,
 } from "./applyDiet.mjs";
 import {
@@ -27,7 +28,7 @@ const WORKFLOW_HEADING_RE =
 const GH_TOKEN_RE =
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{22,}\b/;
 const GLOBAL_BACKUP_DIRNAME = ".leakmeter-global-backups";
-export const DISABLED_SKILLS_DIRNAME = "skills.disabled";
+const DISABLED_SKILLS_DIRNAME = "skills.disabled";
 const MEMORY_SAFE_LINES = 175;
 const MEMORY_SAFE_BYTES = 20_000;
 
@@ -861,15 +862,8 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
   };
 }
 
-// tmp + rename: Claude Code reads these files while running; never leave a half-written one.
 function writeJsonAtomic(file, obj, mode) {
-  const tmp = `${file}.leakmeter-tmp-${process.pid}`;
-  fs.writeFileSync(
-    tmp,
-    `${JSON.stringify(obj, null, 2)}\n`,
-    mode ? { mode } : "utf8",
-  );
-  fs.renameSync(tmp, file);
+  writeFileAtomic(file, `${JSON.stringify(obj, null, 2)}\n`, mode);
 }
 
 function forEachMcpMap(obj, fn) {

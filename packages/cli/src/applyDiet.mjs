@@ -458,6 +458,17 @@ export function createBackupSnapshotDir(absRoot) {
   return { backupRelDir, backupAbsDir, backupFilesDir };
 }
 
+// tmp + rename so a running Claude Code never reads a half-written file. Writes through
+// symlinks (dotfiles repos) and keeps the existing mode unless one is given.
+export function writeFileAtomic(file, text, mode) {
+  const real = fs.existsSync(file) ? fs.realpathSync(file) : file;
+  const finalMode = mode ?? (fs.existsSync(real) ? fs.statSync(real).mode & 0o777 : undefined);
+  const tmp = `${real}.leakmeter-tmp-${process.pid}`;
+  fs.writeFileSync(tmp, text, "utf8");
+  if (finalMode) fs.chmodSync(tmp, finalMode);
+  fs.renameSync(tmp, real);
+}
+
 export function fileHash(absPath) {
   try {
     return crypto.createHash("sha256").update(fs.readFileSync(absPath)).digest("hex");
