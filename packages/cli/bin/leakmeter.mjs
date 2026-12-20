@@ -15,15 +15,19 @@ function printHelp() {
 Usage:
   leakmeter statusline [--install] [--lang ko|en] [--transcript <path>]
   leakmeter watch [path] [--days 7] [--interval 3000] [--once]
-  leakmeter fix [path] [--days 7] [--apply] [--include-low-impact] [--undo] [--json]
+  leakmeter fix [path] [--plan] [--apply] [--global] [--prune-unused-skills] [--undo] [--json]
+  leakmeter skills [path] [--days 14] [--json] [--all] [--prune-dry-run] [--init <tpl>]
+  leakmeter doctor [path] [--install-skill] [--project] [--json]
   leakmeter report [--json] [--agent all|claude|codex|opencode] [--cwd <path>] [--days 7]
   leakmeter [path] [options]
 
-Statusline, Watch, Fix & Report Commands:
+Statusline, Watch, Fix, Skills, Doctor & Report Commands:
   statusline             Read Claude Code stdin JSON & print 1-line subagent/cache/limits/TTL status
   statusline --install   Add direct node statusLine hook to ~/.claude/settings.json (backs up; never overwrites)
-  watch [path]           Live full-screen terminal dashboard (limits, 7d trend, Main vs Sub, fix summary)
-  fix [path]             Show cause-by-cause cache-miss prescriptions (--apply moves high-impact volatile lines)
+  watch [path]           Live full-screen terminal dashboard ([f] fix, [s] skills, [u] undo, [r] refresh)
+  fix [path]             Show cache-miss prescriptions & remediation plan (--apply / --global / --undo)
+  skills [path]          Behavioral Ghost audit (0-call skills/MCPs) & verified official skill recommendations
+  doctor [path]          Generate closed-loop prompt or install /leakmeter-doctor skill (--install-skill)
   report                 Machine-readable per-agent & per-worktree cache report (use --json for Orca/scripts)
 
 Scan Options:
@@ -343,7 +347,10 @@ async function runFixSubcommand(argv) {
     targetDir: ".",
     days: 7,
     lang: "ko",
+    plan: false,
     apply: false,
+    global: false,
+    pruneUnusedSkills: false,
     includeLowImpact: false,
     undo: false,
     json: false,
@@ -361,7 +368,10 @@ async function runFixSubcommand(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "-h" || a === "--help") opts.help = true;
+    else if (a === "--plan" || a === "--dry-run") opts.plan = true;
     else if (a === "--apply") opts.apply = true;
+    else if (a === "--global") opts.global = true;
+    else if (a === "--prune-unused-skills") opts.pruneUnusedSkills = true;
     else if (a === "--include-low-impact") opts.includeLowImpact = true;
     else if (a === "--undo") opts.undo = true;
     else if (a === "--json") opts.json = true;
@@ -389,21 +399,36 @@ async function runFixSubcommand(argv) {
     console.log(`Usage: leakmeter fix [path] [options]
 
 Options:
-  --agent <id>      claude | codex | opencode | all (default: all)
-  --opencode-dir    Override OpenCode data directory
-  --days <N>        Observation & JSONL window in days (default: 7)
-  --apply                Safely move high-impact volatile CLAUDE.md header lines (creates .leakmeter-backup)
-  --include-low-impact   Also move date-only (low-impact) header lines with --apply
-  --undo                 Restore the latest .leakmeter-backup snapshot byte-for-byte
-  --lang <ko|en>    Output language (default: ko)
-  --json            Output sanitized JSON report
-  --project-only    Scan only target project configs
-  -h, --help        Show help
+  --plan / --dry-run       Show remediation plan only without modifying files
+  --apply                  Execute safe [PROJECT] fixes atomically (.leakmeter-backup snapshot)
+  --global                 Opt in to global fixes (~/.claude.json headersHelper, settings TTL)
+  --prune-unused-skills    Opt in to move 0-call skills into .disabled/ (reversible via --undo)
+  --include-low-impact     Also move date-only (low-impact) header lines with --apply
+  --undo                   Restore latest .leakmeter-backup (add --global for global backups)
+  --agent <id>             claude | codex | opencode | all (default: all)
+  --opencode-dir           Override OpenCode data directory
+  --days <N>               Observation & JSONL window in days (default: 7)
+  --lang <ko|en>           Output language (default: ko)
+  --json                   Output sanitized JSON report
+  --project-only           Scan only target project configs
+  -h, --help               Show help
 `);
     process.exit(0);
   }
 
   if (opts.undo) {
+    if (opts.global) {
+      const { undoGlobalFixes } = await import("../src/remediate.mjs");
+      const undone = undoGlobalFixes(opts.homeDir);
+      if (opts.json) {
+        console.log(JSON.stringify(undone, null, 2));
+      } else {
+        console.log(`\nRestored global snapshot ${undone.snapshot}`);
+        console.log(`  Restored files: ${undone.restoredFiles.join(", ") || "none"}`);
+        console.log(`  Removed created files: ${undone.removedFiles.join(", ") || "none"}\n`);
+      }
+      process.exit(0);
+    }
     const { undoLastDiet } = await import("../src/applyDiet.mjs");
     const undone = undoLastDiet(opts.targetDir);
     if (opts.json) {
@@ -425,6 +450,7 @@ Options:
     lang: opts.lang === "en" ? "en" : "ko",
     projectOnly: opts.projectOnly,
     agent: opts.agent,
+    includeLowImpact: opts.includeLowImpact,
     cacheDir: opts.cacheDir,
     claudeProjectsDir: opts.claudeProjectsDir,
     codexSessionsDir: opts.codexSessionsDir,
@@ -432,8 +458,32 @@ Options:
     homeDir: opts.homeDir,
   });
 
+  if (opts.plan) {
+    const { formatRemediationPlan } = await import("../src/remediate.mjs");
+    if (opts.json) {
+      console.log(JSON.stringify(report.remediationPlan, null, 2));
+    } else {
+      process.stdout.write(
+        formatRemediationPlan(report.remediationPlan, {
+          lang: opts.lang === "en" ? "en" : "ko",
+          color: opts.color ?? Boolean(process.stdout.isTTY && !process.env.NO_COLOR),
+        }),
+      );
+    }
+    process.exit(0);
+  }
+
   const applied = opts.apply
-    ? applyFixToProject(opts.targetDir, { includeLowImpact: opts.includeLowImpact })
+    ? applyFixToProject(opts.targetDir, {
+        includeLowImpact: opts.includeLowImpact,
+        global: opts.global,
+        pruneUnusedSkills: opts.pruneUnusedSkills,
+        homeDir: opts.homeDir,
+        projectOnly: opts.projectOnly,
+        days: opts.days,
+        claudeProjectsDir: opts.claudeProjectsDir,
+        plan: report.remediationPlan,
+      })
     : null;
 
   if (opts.json) {
@@ -451,11 +501,30 @@ Options:
   if (applied) {
     if (applied.status === "applied") {
       console.log(
-        `\nApplied safe header fix: ${applied.primaryFile} lines [${applied.movedLineNumbers.join(", ")}] -> ${applied.archiveFile}`,
+        `\nApplied remediation actions: ${applied.actionsApplied?.join(", ") || "done"}` +
+          (applied.totalSavedTokens > 0 ? ` (est. -${applied.totalSavedTokens.toLocaleString()}t)` : ""),
       );
-      console.log(
-        `  Backup snapshot: ${applied.backupDir} (rollback anytime with \`leakmeter fix --undo\`)`,
-      );
+      if (applied.movedCount > 0) {
+        console.log(
+          `  Volatile header fix: ${applied.primaryFile} lines [${applied.movedLineNumbers.join(", ")}] -> ${applied.archiveFile}`,
+        );
+      }
+      if (applied.promotedSkills?.length > 0) {
+        console.log(`  Promoted skills: ${applied.promotedSkills.join(", ")}`);
+      }
+      if (applied.prunedSkills?.length > 0) {
+        console.log(`  Pruned skills (.disabled/): ${applied.prunedSkills.join(", ")}`);
+      }
+      if (applied.backupDir) {
+        console.log(
+          `  Backup snapshot: ${applied.backupDir} (rollback anytime with \`leakmeter fix --undo\`)`,
+        );
+      }
+      if (applied.globalResult) {
+        console.log(
+          `  Global snapshot: ${applied.globalResult.backupRecord} (rollback with \`leakmeter fix --undo --global\`)`,
+        );
+      }
     } else if (applied.status === "noop") {
       if (applied.skippedLowImpactCount > 0) {
         console.log(
@@ -463,12 +532,212 @@ Options:
         );
       } else {
         console.log(
-          `\nNo volatile header lines found in ${applied.primaryFile} top 35 lines (nothing modified).`,
+          `\nNo safe automated fixes pending for ${applied.primaryFile} (nothing modified).`,
         );
       }
     } else {
       console.log("\nNo CLAUDE.md found to modify (nothing modified).");
     }
+  }
+  process.exit(0);
+}
+
+async function runSkillsSubcommand(argv) {
+  const opts = {
+    targetDir: ".",
+    days: 14,
+    lang: "ko",
+    json: false,
+    showAll: false,
+    includeDirectoryCache: false,
+    pruneDryRun: false,
+    initTemplate: null,
+    projectOnly: false,
+    color: undefined,
+    homeDir: undefined,
+    claudeProjectsDir: undefined,
+    help: false,
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "-h" || a === "--help") opts.help = true;
+    else if (a === "--json") opts.json = true;
+    else if (a === "--all") opts.showAll = true;
+    else if (a === "--include-directory-cache") opts.includeDirectoryCache = true;
+    else if (a === "--prune-dry-run") opts.pruneDryRun = true;
+    else if (a === "--project-only") opts.projectOnly = true;
+    else if (a === "--color") opts.color = true;
+    else if (a === "--no-color") opts.color = false;
+    else if (a === "--init" && argv[i + 1]) opts.initTemplate = argv[++i];
+    else if (a.startsWith("--init=")) opts.initTemplate = a.split("=")[1];
+    else if (a === "--lang" && argv[i + 1]) opts.lang = argv[++i];
+    else if (a.startsWith("--lang=")) opts.lang = a.split("=")[1];
+    else if (a === "--days" && argv[i + 1]) opts.days = parseDaysArg(argv[++i]);
+    else if (a.startsWith("--days=")) opts.days = parseDaysArg(a.split("=")[1]);
+    else if (a === "--home-dir" && argv[i + 1]) opts.homeDir = argv[++i];
+    else if (a === "--claude-projects-dir" && argv[i + 1]) {
+      opts.claudeProjectsDir = argv[++i];
+    } else if (!a.startsWith("-")) opts.targetDir = a;
+  }
+
+  if (opts.help) {
+    console.log(`Usage: leakmeter skills [path] [options]
+
+Options:
+  --days <N>                  Behavior log window in days (default: 14)
+  --all                       Show all unused assets & matching recommendations
+  --include-directory-cache   Also verify against local plugin-directory-cache-v2.json
+  --prune-dry-run             Show what --prune-unused-skills would move to .disabled/
+  --init <template>           Scaffold local skill (context-hygiene | release-check | session-handoff)
+  --project-only              Scan only target project configs
+  --lang <ko|en>              Output language (default: ko)
+  --json                      Output sanitized JSON report
+  -h, --help                  Show help
+`);
+    process.exit(0);
+  }
+
+  const { analyzeSkills, formatSkillsReport, scaffoldLocalSkill } =
+    await import("../src/skills.mjs");
+
+  if (opts.initTemplate) {
+    const res = scaffoldLocalSkill(opts.targetDir, opts.initTemplate);
+    if (opts.json) {
+      console.log(JSON.stringify(res, null, 2));
+    } else {
+      console.log(
+        `\nScaffolded local skill (${res.status}): ${res.file} (L1 ~${res.l1Tokens}t)`,
+      );
+      console.log(`  Backup snapshot: ${res.backupDir} (rollback with \`leakmeter fix --undo\`)\n`);
+    }
+    process.exit(0);
+  }
+
+  const report = analyzeSkills({
+    targetDir: opts.targetDir,
+    homeDir: opts.homeDir,
+    days: opts.days,
+    lang: opts.lang === "en" ? "en" : "ko",
+    projectOnly: opts.projectOnly,
+    claudeProjectsDir: opts.claudeProjectsDir,
+    includeDirectoryCache: opts.includeDirectoryCache,
+  });
+
+  if (opts.pruneDryRun) {
+    const targets = report.ghostAudit?.unusedSkills ?? [];
+    if (opts.json) {
+      console.log(
+        JSON.stringify(
+          {
+            dryRun: true,
+            status: report.ghostAudit?.status,
+            wouldDisable: targets.map((s) => ({
+              dirName: s.dirName,
+              scope: s.scope,
+              relPath: s.relPath,
+              l1Tokens: s.l1Tokens,
+            })),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.log(`Prune dry-run (${report.days}d, 0 files modified):`);
+      if (targets.length === 0) {
+        console.log("  No 0-call skills found to disable.");
+      } else {
+        for (const s of targets) {
+          console.log(`  [would move] ${s.relPath} (${s.l1Tokens}t L1) -> .disabled/${s.dirName}`);
+        }
+      }
+    }
+    process.exit(0);
+  }
+
+  if (opts.json) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    process.stdout.write(
+      formatSkillsReport(report, {
+        lang: opts.lang === "en" ? "en" : "ko",
+        showAll: opts.showAll,
+        color: opts.color ?? Boolean(process.stdout.isTTY && !process.env.NO_COLOR),
+      }),
+    );
+  }
+  process.exit(0);
+}
+
+async function runDoctorSubcommand(argv) {
+  const opts = {
+    targetDir: ".",
+    installSkill: false,
+    project: false,
+    json: false,
+    lang: "ko",
+    projectOnly: false,
+    homeDir: undefined,
+    help: false,
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "-h" || a === "--help") opts.help = true;
+    else if (a === "--install-skill") opts.installSkill = true;
+    else if (a === "--project") opts.project = true;
+    else if (a === "--json") opts.json = true;
+    else if (a === "--project-only") opts.projectOnly = true;
+    else if (a === "--lang" && argv[i + 1]) opts.lang = argv[++i];
+    else if (a.startsWith("--lang=")) opts.lang = a.split("=")[1];
+    else if (a === "--home-dir" && argv[i + 1]) opts.homeDir = argv[++i];
+    else if (!a.startsWith("-")) opts.targetDir = a;
+  }
+
+  if (opts.help) {
+    console.log(`Usage: leakmeter doctor [path] [options]
+
+Options:
+  --install-skill   Install /leakmeter-doctor closed-loop skill into ~/.claude/skills/
+  --project         With --install-skill, install into project .claude/skills/ instead
+  --project-only    Scan only target project configs
+  --lang <ko|en>    Output language (default: ko)
+  --json            Output sanitized JSON
+  -h, --help        Show help
+`);
+    process.exit(0);
+  }
+
+  const { buildDoctorPrompt, buildRemediationPlan, installDoctorSkill } =
+    await import("../src/remediate.mjs");
+
+  if (opts.installSkill) {
+    const res = installDoctorSkill({
+      targetDir: opts.targetDir,
+      homeDir: opts.homeDir,
+      project: opts.project,
+    });
+    if (opts.json) {
+      console.log(JSON.stringify(res, null, 2));
+    } else {
+      console.log(`\nLeakmeter doctor skill ${res.status} (${res.scope}): ${res.file}`);
+      if (res.backupDir) console.log(`  Backup snapshot: ${res.backupDir}`);
+      if (res.backupPath) console.log(`  Backup: ${res.backupPath}`);
+      console.log("  Invoke `/leakmeter-doctor` inside Claude Code to run the closed-loop optimization.\n");
+    }
+    process.exit(0);
+  }
+
+  const plan = buildRemediationPlan(opts.targetDir, {
+    homeDir: opts.homeDir,
+    projectOnly: opts.projectOnly,
+  });
+  const prompt = buildDoctorPrompt(plan, { lang: opts.lang === "en" ? "en" : "ko" });
+  if (opts.json) {
+    console.log(JSON.stringify({ plan, prompt }, null, 2));
+  } else {
+    console.log(`\n${prompt}\n`);
   }
   process.exit(0);
 }
@@ -556,6 +825,10 @@ if (subcmd === "statusline") {
   await runWatchSubcommand(rawArgs.slice(1));
 } else if (subcmd === "fix") {
   await runFixSubcommand(rawArgs.slice(1));
+} else if (subcmd === "skills") {
+  await runSkillsSubcommand(rawArgs.slice(1));
+} else if (subcmd === "doctor") {
+  await runDoctorSubcommand(rawArgs.slice(1));
 } else if (subcmd === "report") {
   await runReportSubcommand(rawArgs.slice(1));
 }

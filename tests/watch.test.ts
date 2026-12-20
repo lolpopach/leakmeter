@@ -7,7 +7,9 @@ import {
   collectWatchSnapshot,
   displayWidth,
   fitLine,
+  renderWatchFixOverlay,
   renderWatchFrame,
+  renderWatchSkillsOverlay,
   stripAnsi,
 } from "../packages/cli/src/watch.mjs";
 
@@ -176,6 +178,125 @@ describe("leakmeter watch terminal dashboard", () => {
       expect(out).toContain("Session #1");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("applies relative 7d trend zoom, keeps 3-Bucket untruncated at 80 cols, softens global secret label, and clamps overlays", () => {
+    const mockSnapshot = {
+      days: 7,
+      updatedAtMs: Date.UTC(2026, 11, 19, 12, 0, 0),
+      telemetry: {
+        cacheHitRatePct: 95.1,
+        mainCacheHitRatePct: 96,
+        subagentCacheHitRatePct: 42,
+        mainWarmTurns: 40,
+        subagentWarmTurns: 8,
+        subagentChainsCount: 2,
+        singleTurnSubagentChains: 0,
+        cacheBustEvents: 48,
+        bustByReason: {
+          ttlExpiry: { events: 43, tokens: 0, extraUsd: 0 },
+          prefixMutation: { events: 5, tokens: 0, extraUsd: 0 },
+          modelSwitch: { events: 0, tokens: 0, extraUsd: 0 },
+        },
+        coldStartWriteTokens: 1_200_000,
+        incrementalWriteTokens: 4_500_000,
+        cacheBustWriteTokens: 6_100_000,
+        sessionsCount: 18,
+        turnsCount: 940,
+        dailyTrend: [
+          { date: "2026-12-17", turns: 120, cacheHitRatePct: 92.6, bustEvents: 5, bustExtraUsd: 0 },
+          { date: "2026-12-18", turns: 140, cacheHitRatePct: 97.7, bustEvents: 2, bustExtraUsd: 0 },
+        ],
+        worstSessions: [],
+      },
+      limitSummary: {
+        latestFiveHour: { usedPct: 30, resetsAt: null },
+        latestSevenDay: null,
+        totalEntries: 1,
+        missIntervals: 0,
+        missCauses: {},
+      },
+      scan: {
+        grade: "B",
+        healthScore: 80,
+        startupTokens: 8700,
+        contextWindowPct: 0.9,
+        contextWindowTokens: 1_000_000,
+        mcpServers: [],
+        secrets: [{ fileName: "~/.claude.json", line: 4, kind: "GitHub Token", maskedPreview: "gho_ab••••••1234", scope: "global" }],
+        findings: [
+          {
+            ruleId: "SECRET_EXPOSURE_RISK",
+            severity: "warning",
+            scope: "global",
+            saveableTokens: 0,
+            affected: ["~/.claude.json:4 (gho_ab••••••1234)"],
+          },
+        ],
+      },
+      fixReport: { prescriptions: [] },
+      sessionAudit: null,
+    };
+
+    const frame = renderWatchFrame(mockSnapshot as unknown as Parameters<typeof renderWatchFrame>[0], { width: 80, color: true });
+    const plain = stripAnsi(frame);
+    expect(plain).toContain("확대");
+    expect(plain).toContain("로컬 토큰 1건");
+    expect(plain).toContain("[주의·로컬]");
+    expect(plain).not.toContain("[긴급]");
+
+    const bucketLine = plain.split("\n").find((l) => l.includes("3-Bucket:")) ?? "";
+    expect(bucketLine).toContain("3-Bucket:");
+    expect(bucketLine).not.toContain("…");
+    expect(displayWidth(bucketLine)).toBeLessThanOrEqual(80);
+
+    for (const width of [80, 100, 120]) {
+      const fixOverlay = renderWatchFixOverlay(
+        {
+          estimatedSavedTokens: 1200,
+          hasProjectFixes: true,
+          projectActions: [
+            { risk: "safe", titleKo: "상단 변동 메타데이터 2줄 분리", detailKo: "docs/volatile-metadata.md로 이동", estimatedSavedTokens: 16 },
+          ],
+          globalActions: [
+            { titleKo: "~/.claude.json GitHub 토큰 전환", detailKo: "`--apply --global`" },
+          ],
+        },
+        { width, color: true },
+      );
+      for (const line of fixOverlay.trimEnd().split("\n")) {
+        expect(displayWidth(line)).toBeLessThanOrEqual(width);
+      }
+
+      const skillsOverlay = renderWatchSkillsOverlay(
+        {
+          days: 14,
+          catalogSource: "local-marketplace",
+          ghostAudit: {
+            status: "ok",
+            unusedSkills: [{ dirName: "old-skill-name", l1Tokens: 45 }],
+            ghostMcps: [{ cleanKey: "figma" }],
+            unusedPlugins: [],
+            passivePlugins: [{ slug: "ponytail" }],
+            unusedSkillL1Tokens: 45,
+          },
+          recommendations: [
+            {
+              slug: "typescript-lsp",
+              reviewedBy: "anthropic",
+              addsMcp: false,
+              tokenImpact: "lsp",
+              reasonsKo: ["최근 14일간 .ts 편집 20회"],
+              installCommand: "/plugin install typescript-lsp@claude-plugins-official",
+            },
+          ],
+        },
+        { width, color: true },
+      );
+      for (const line of skillsOverlay.trimEnd().split("\n")) {
+        expect(displayWidth(line)).toBeLessThanOrEqual(width);
+      }
     }
   });
 });

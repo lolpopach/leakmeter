@@ -794,10 +794,21 @@ function computeScoreAndGrade(userTokens, findings) {
 
   const criticals = findings.filter((f) => f.severity === "critical").length;
   const warnings = findings.filter((f) => f.severity === "warning").length;
-  const hasSecret = findings.some((f) => f.ruleId === "SECRET_EXPOSURE_RISK");
+  const hasProjectSecret = findings.some(
+    (f) => f.ruleId === "SECRET_EXPOSURE_RISK" && f.severity === "critical",
+  );
+  const hasLocalOnlySecret = findings.some(
+    (f) => f.ruleId === "SECRET_EXPOSURE_RISK" && f.severity !== "critical",
+  );
   const healthScore = Math.max(
     0,
-    Math.min(100, base - (criticals * 6 + warnings * 2 + (hasSecret ? 12 : 0))),
+    Math.min(
+      100,
+      base -
+        (criticals * 6 +
+          warnings * 2 +
+          (hasProjectSecret ? 12 : hasLocalOnlySecret ? 4 : 0)),
+    ),
   );
 
   let grade;
@@ -810,7 +821,7 @@ function computeScoreAndGrade(userTokens, findings) {
 
   const order = ["S", "A", "B", "C", "D", "F"];
   if (criticals >= 3 && order.indexOf(grade) < order.indexOf("D")) grade = "D";
-  if (hasSecret && order.indexOf(grade) < order.indexOf("C")) grade = "C";
+  if (hasProjectSecret && order.indexOf(grade) < order.indexOf("C")) grade = "C";
   return { healthScore, grade };
 }
 
@@ -848,7 +859,12 @@ export function scanProject(targetDir = ".", options = {}) {
 
   for (const rf of rawFiles) {
     const kind = classifyFile(rf.label, rf.content);
-    secrets.push(...scanSecrets(rf.content, rf.label));
+    secrets.push(
+      ...scanSecrets(rf.content, rf.label).map((s) => ({
+        ...s,
+        scope: rf.scope ?? "project",
+      })),
+    );
 
     if (kind === "mcp_config") {
       const srvs = parseMcpServers(rf.content, rf.label, homeDir);
@@ -1122,9 +1138,19 @@ export function scanProject(targetDir = ".", options = {}) {
   }
 
   if (secrets.length > 0) {
+    const projectSecrets = secrets.filter((s) => s.scope !== "global");
+    const globalSecrets = secrets.filter((s) => s.scope === "global");
+    const scope =
+      projectSecrets.length > 0 && globalSecrets.length > 0
+        ? "mixed"
+        : projectSecrets.length > 0
+          ? "project"
+          : "global";
+    const severity = projectSecrets.length > 0 ? "critical" : "warning";
     findings.push({
       ruleId: "SECRET_EXPOSURE_RISK",
-      severity: "critical",
+      severity,
+      scope,
       saveableTokens: 0,
       affected: secrets
         .slice(0, 6)

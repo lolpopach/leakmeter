@@ -74,6 +74,17 @@ function serializeAgentMetrics(agentId, a, { isSubscriber }) {
     cacheBustEvents: a.cacheBustEvents ?? 0,
     cacheBustWriteTokens: a.cacheBustWriteTokens ?? 0,
     missCauses: summarizeMissCauses(a),
+    ...(a.behaviorTelemetry
+      ? {
+          behaviorSummary: {
+            toolCallCount: a.behaviorTelemetry.toolCallCount ?? 0,
+            toolErrorCount: a.behaviorTelemetry.toolErrorCount ?? 0,
+            toolErrorRatePct: a.behaviorTelemetry.toolErrorRatePct ?? 0,
+            activeSkillsCount: Object.keys(a.behaviorTelemetry.skillCounts ?? {}).length,
+            activeMcpsCount: Object.keys(a.behaviorTelemetry.mcpServerCounts ?? {}).length,
+          },
+        }
+      : {}),
   };
 }
 

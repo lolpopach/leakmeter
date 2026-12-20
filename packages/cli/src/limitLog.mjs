@@ -111,7 +111,7 @@ function pruneAndWrite(logFile, entries, maxBytes, maxEntries) {
     serialized = `${kept.map((e) => JSON.stringify(e)).join("\n")}\n`;
   }
 
-  fs.mkdirSync(path.dirname(logFile), { recursive: true });
+  fs.mkdirSync(path.dirname(logFile), { recursive: true, mode: 0o700 });
   fs.writeFileSync(logFile, serialized, { mode: 0o600 });
 }
 
@@ -218,7 +218,7 @@ export function recordLimitObservation({
         existing.push(entry);
         pruneAndWrite(logFile, existing, maxBytes, maxEntries);
       } else {
-        fs.mkdirSync(path.dirname(logFile), { recursive: true });
+        fs.mkdirSync(path.dirname(logFile), { recursive: true, mode: 0o700 });
         fs.appendFileSync(logFile, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
       }
     } catch {
@@ -226,7 +226,7 @@ export function recordLimitObservation({
     }
   } else {
     try {
-      fs.mkdirSync(path.dirname(logFile), { recursive: true });
+      fs.mkdirSync(path.dirname(logFile), { recursive: true, mode: 0o700 });
       fs.writeFileSync(logFile, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
     } catch {
       return { recorded: false, newMiss: false, prevMisses };

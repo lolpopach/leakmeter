@@ -18,42 +18,6 @@ function createMockEnv(): Env {
 }
 
 describe("Cloudflare Worker API", () => {
-  it("handles GET/POST /api/stats and rejects invalid input", async () => {
-    const env = createMockEnv();
-
-    const r1 = await worker.fetch(new Request("https://example.com/api/stats"), env);
-    expect(r1.status).toBe(200);
-    expect(await r1.json()).toEqual({
-      auditsCount: 0,
-      tokensSavedTotal: 0,
-      waitlistCount: 0,
-    });
-
-    const r2 = await worker.fetch(
-      new Request("https://example.com/api/stats", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tokensSaved: 18500 }),
-      }),
-      env,
-    );
-    expect(r2.status).toBe(200);
-    expect(await r2.json()).toEqual({
-      auditsCount: 1,
-      tokensSavedTotal: 18500,
-      waitlistCount: 0,
-    });
-
-    const rBad = await worker.fetch(
-      new Request("https://example.com/api/stats", {
-        method: "POST",
-        body: "not-json",
-      }),
-      env,
-    );
-    expect(rBad.status).toBe(400);
-  });
-
   it("handles /api/waitlist creation, deduplication, and validation", async () => {
     const env = createMockEnv();
 
@@ -111,12 +75,11 @@ describe("Cloudflare Worker API", () => {
   it("rejects unsupported HTTP methods with Allow headers and returns 404 for unknown API routes", async () => {
     const env = createMockEnv();
 
-    const badStatsMethod = await worker.fetch(
-      new Request("https://example.com/api/stats", { method: "DELETE" }),
-      env,
-    );
-    expect(badStatsMethod.status).toBe(405);
-    expect(badStatsMethod.headers.get("Allow")).toBe("GET, POST");
+    // The public stats counter was removed: anyone could inflate it, and audits stay 0-upload.
+    for (const method of ["GET", "POST"]) {
+      const stats = await worker.fetch(new Request("https://example.com/api/stats", { method }), env);
+      expect(stats.status).toBe(404);
+    }
 
     const badWaitlistMethod = await worker.fetch(
       new Request("https://example.com/api/waitlist", { method: "GET" }),
@@ -130,20 +93,5 @@ describe("Cloudflare Worker API", () => {
       env,
     );
     expect(missingApi.status).toBe(404);
-  });
-
-  it("clamps oversized tokensSaved stats updates cleanly", async () => {
-    const env = createMockEnv();
-    const res = await worker.fetch(
-      new Request("https://example.com/api/stats", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tokensSaved: 99_999_999 }),
-      }),
-      env,
-    );
-    expect(res.status).toBe(200);
-    const data = (await res.json()) as { tokensSavedTotal: number };
-    expect(data.tokensSavedTotal).toBe(500_000);
   });
 });

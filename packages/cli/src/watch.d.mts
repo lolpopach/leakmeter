@@ -32,8 +32,20 @@ export function fitLine(str: string, maxCols: number): string;
 
 export function renderWatchFrame(
   snapshot: WatchSnapshot,
+  options?: { width?: number; height?: number; color?: boolean; toast?: string | null },
+): string;
+
+export function renderWatchFixOverlay(
+  plan: Record<string, unknown>,
   options?: { width?: number; height?: number; color?: boolean },
 ): string;
+
+export function renderWatchSkillsOverlay(
+  report: Record<string, unknown>,
+  options?: { width?: number; height?: number; color?: boolean },
+): string;
+
+export function formatCompactTokens(n: number): string;
 
 export function collectWatchSnapshot(options?: {
   days?: number;

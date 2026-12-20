@@ -37,7 +37,7 @@ Drop `~/.claude/projects` `.jsonl` session logs directly in your browser (via OO
   - CLI `--apply` writes slimmed configs + `docs/INDEX.md` + `docs/context-archive.md` after snapshotting `.leakmeter-backup/<timestamp>/`, and `--undo` restores originals byte-for-byte (also reads legacy `.contextdiet-backup`).
 - **2-Mode PNG Share Card Studio (`1080×1080` & `1200×630`, Light & Dark)**:
   - **Cache X-Ray Card** (Main vs Subagent split, 3-bucket bar, avoidable bust cost, 7d daily bust trend) + **Before/After Diet Card** with zero-hype Reddit/Threads captions.
-- **Zero-Cost Edge API (`worker/index.ts`)**: Cloudflare Workers Static Assets + optional `ERA_KV` (`GET/POST /api/stats`, `POST /api/waitlist` SHA-256 dedup).
+- **Zero-Cost Edge API (`worker/index.ts`)**: Cloudflare Workers Static Assets + optional `ERA_KV` (`POST /api/waitlist` SHA-256 dedup; no usage stats are collected).
 
 ---
 

@@ -23,6 +23,19 @@ export interface NormalizedTurn {
   weight: number;
 }
 
+export interface BehaviorTelemetry {
+  toolCounts: Record<string, number>;
+  skillCounts: Record<string, number>;
+  mcpServerCounts: Record<string, number>;
+  editedExtensions: Record<string, number>;
+  bashVerbs: Record<string, number>;
+  subagentTypeCounts?: Record<string, number>;
+  toolCallCount: number;
+  toolResultCount: number;
+  toolErrorCount: number;
+  toolErrorRatePct: number;
+}
+
 export interface AgentSessionTelemetry extends SessionCacheTelemetry {
   agent: SessionAgentId;
   dataStatus: "ok" | "no_data" | "no_cache_telemetry" | "sqlite_unavailable";
@@ -38,6 +51,7 @@ export interface AgentSessionTelemetry extends SessionCacheTelemetry {
   writeSurchargeLabelEn: string;
   ttlMode: "guaranteed" | "best-effort" | "mixed" | "unknown";
   evictionPossibleEvents: number;
+  behaviorTelemetry?: BehaviorTelemetry;
   filesWithTokenCount?: number;
   filesWithoutTokenCount?: number;
   recentFilesWithoutTokenCount?: number;
@@ -81,6 +95,8 @@ export interface SessionAuditOptions {
   parseCacheDir?: string;
   /** Set false to bypass the parse cache. */
   parseCache?: boolean;
+  /** Set false to skip aggregating behavior telemetry (faster watch frames). */
+  includeBehavior?: boolean;
 }
 
 export const SUPPORTED_SESSION_AGENTS: readonly SessionAgentId[];
@@ -103,6 +119,7 @@ export function auditClaudeSessions(options?: {
   cwd?: string;
   parseCacheDir?: string;
   parseCache?: boolean;
+  includeBehavior?: boolean;
 }): AgentSessionTelemetry;
 
 export function auditCodexSessions(options?: {

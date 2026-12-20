@@ -580,7 +580,7 @@ function loadCachedState(cachePath) {
 
 function saveCachedState(cachePath, state) {
   try {
-    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true, mode: 0o700 });
     fs.writeFileSync(cachePath, JSON.stringify(state), { mode: 0o600 });
   } catch {
     // ignore cache write failure

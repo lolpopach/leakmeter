@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { applyVolatileHeaderFix } from "./applyDiet.mjs";
+import {
+  applyRemediationPlan,
+  buildRemediationPlan,
+  formatRemediationPlan,
+} from "./remediate.mjs";
 import {
   defaultStatuslineCacheDir,
   readLimitObservations,
@@ -607,6 +611,16 @@ export function buildFixReport(options = {}) {
     }
   }
 
+  const remediationPlan = buildRemediationPlan(absRoot, {
+    homeDir,
+    scan,
+    telemetry,
+    projectOnly: Boolean(options.projectOnly),
+    includeLowImpact: Boolean(options.includeLowImpact),
+    days,
+    hasGhCli: options.hasGhCli,
+  });
+
   return {
     targetDir: absRoot,
     days,
@@ -622,6 +636,7 @@ export function buildFixReport(options = {}) {
     volatileHits,
     sessionAudit: multiAudit,
     prescriptions,
+    remediationPlan,
   };
 }
 
@@ -741,9 +756,14 @@ export function formatFixReport(report, options = {}) {
     );
   }
 
+  if (report.remediationPlan?.allActions?.length > 0) {
+    lines.push("");
+    lines.push(formatRemediationPlan(report.remediationPlan, { lang, color }).trimEnd());
+  }
+
   return `${lines.join("\n")}\n`;
 }
 
 export function applyFixToProject(targetDir = ".", options = {}) {
-  return applyVolatileHeaderFix(targetDir, options);
+  return applyRemediationPlan(targetDir, options);
 }

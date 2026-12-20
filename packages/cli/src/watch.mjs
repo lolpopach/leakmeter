@@ -15,6 +15,8 @@ import {
 } from "./sessionAudit.mjs";
 import { formatMissCauseLabel, formatResetCountdown } from "./statusline.mjs";
 
+export { renderWatchSkillsOverlay } from "./skills.mjs";
+
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 
 // Plain-language "what it is / what to do" per scanner rule; `a` = first affected item.
@@ -24,13 +26,22 @@ const FINDING_GUIDE = {
   MCP_HEAVY_OUTLIER: (a) => [`도구 설명이 큰 MCP — ${a}`, "이 프로젝트에서 안 쓰면 끄기 (/mcp 에서 disable)"],
   MCP_SERVER_COUNT: () => ["MCP 서버가 많음", "안 쓰는 서버 끄기 (/mcp)"],
   MCP_TOKEN_OVERLOAD: () => ["MCP 도구 설명이 시작 토큰 대부분", "안 쓰는 서버 끄기 (/mcp)"],
-  SECRET_EXPOSURE_RISK: (a) => [`설정 파일에 토큰 평문 — ${a}`, "토큰 재발급 후, MCP 헤더면 headersHelper(예: gh auth token)로 바꾸기"],
+  SECRET_EXPOSURE_RISK: (a, f) =>
+    f?.scope === "global"
+      ? [
+          `PC 전역 설정에 평문 토큰 — ${a}`,
+          "로컬 전용(Git 미포함) · 전환 시 `leakmeter fix --apply --global`",
+        ]
+      : [
+          `설정 파일에 토큰 평문 — ${a}`,
+          "토큰 재발급 후, MCP 헤더면 headersHelper(예: gh auth token)로 바꾸기",
+        ],
   PROMPT_CACHE_BREAKER: (a) => [`캐시를 깨는 시각/날짜 값 — ${a}`, "날짜만이면 무시해도 됨, 시각이면 `leakmeter fix --apply`"],
   SKILL_ALWAYS_LOADED: (a) => [`항상 로드되는 스킬 — ${a}`, "필요할 때만 불러오도록 설명을 짧게"],
-  VERBOSE_EXAMPLES_INLINE: (a) => [`지침에 긴 코드 예시 — ${a}`, "예시는 별도 파일로 옮기기 (`leakmeter --apply`)"],
-  DUPLICATE_RULES: (a) => [`중복 규칙 — ${a}`, "한 곳에만 남기기"],
-  MEMORY_TRUNCATION_RISK: (a) => [`메모리 파일이 잘릴 수 있음 — ${a}`, "200줄 아래로 줄이기"],
-  MISSING_MODULAR_POINTERS: () => ["지침이 한 파일에 몰려 있음", "주제별 파일로 나누고 링크하기 (`leakmeter --apply`)"],
+  VERBOSE_EXAMPLES_INLINE: (a) => [`지침에 긴 코드 예시 — ${a}`, "예시는 별도 파일로 옮기기 (`leakmeter fix --apply`)"],
+  DUPLICATE_RULES: (a) => [`중복 규칙 — ${a}`, "한 곳에만 남기기 (`leakmeter fix --apply`)"],
+  MEMORY_TRUNCATION_RISK: (a) => [`메모리 파일이 잘릴 수 있음 — ${a}`, "200줄 아래로 줄이기 (`leakmeter fix --apply`)"],
+  MISSING_MODULAR_POINTERS: () => ["지침이 한 파일에 몰려 있음", "주제별 파일로 나누고 링크하기 (`leakmeter fix --apply`)"],
 };
 
 export function describeFinding(f) {
@@ -38,7 +49,7 @@ export function describeFinding(f) {
   const first = Array.isArray(f.affected) && f.affected.length > 0
     ? f.affected.slice(0, 2).join(", ") + (f.affected.length > 2 ? ` 외 ${f.affected.length - 2}` : "")
     : "";
-  return guide ? guide(first) : [f.ruleId, "leakmeter fix 참고"];
+  return guide ? guide(first, f) : [f.ruleId, "leakmeter fix 참고"];
 }
 
 export function stripAnsi(str) {
@@ -123,6 +134,25 @@ function makeBar(pct, len = 10) {
   return `[${"█".repeat(filled)}${"░".repeat(Math.max(0, len - filled))}]`;
 }
 
+function makeScaledBar(value, min, max, len = 10) {
+  if (value === null || value === undefined || !Number.isFinite(value) || max <= min) {
+    return makeBar(value, len);
+  }
+  const ratio = Math.max(0, Math.min(1, (value - min) / (max - min)));
+  const filled = Math.round(ratio * len);
+  return `[${"█".repeat(filled)}${"░".repeat(Math.max(0, len - filled))}]`;
+}
+
+export function formatCompactTokens(n) {
+  const v = Math.max(0, Number(n) || 0);
+  if (v < 1000) return `${Math.round(v)}t`;
+  if (v < 1_000_000) {
+    const k = v / 1000;
+    return `${k >= 10 ? Math.round(k) : k.toFixed(1)}Kt`;
+  }
+  return `${(v / 1_000_000).toFixed(1)}Mt`;
+}
+
 function formatClock(ms) {
   const d = new Date(ms);
   const hh = String(d.getHours()).padStart(2, "0");
@@ -161,7 +191,7 @@ export function renderWatchFrame(snapshot, options = {}) {
 
   // 1. Header
   const leftHead = `${c.bold(c.cyan(`Leakmeter Watch (${days}d)`))} ${c.dim("· 0-Upload Local")}`;
-  const rightHead = `${c.dim(formatClock(snapshot.updatedAtMs ?? Date.now()))} ${c.dim("[r:갱신 q/Ctrl+C:종료]")}`;
+  const rightHead = `${c.dim(formatClock(snapshot.updatedAtMs ?? Date.now()))}`;
   const gapCols = Math.max(
     1,
     width - displayWidth(leftHead) - displayWidth(rightHead),
@@ -342,7 +372,7 @@ export function renderWatchFrame(snapshot, options = {}) {
       );
       lines.push(
         fitLine(
-          `${c.dim("3-Bucket:")} 콜드 ${st.coldStartWriteTokens.toLocaleString()}t | 정상증가 ${st.incrementalWriteTokens.toLocaleString()}t | 중도붕괴 ${st.cacheBustWriteTokens.toLocaleString()}t (${st.sessionsCount}세션 · ${st.turnsCount.toLocaleString()}턴)`,
+          `${c.dim("3-Bucket:")} 콜드 ${formatCompactTokens(st.coldStartWriteTokens)} · 정상 ${formatCompactTokens(st.incrementalWriteTokens)} · 붕괴 ${formatCompactTokens(st.cacheBustWriteTokens)} (${st.sessionsCount}세션·${st.turnsCount.toLocaleString()}턴)`,
           width,
         ),
       );
@@ -358,7 +388,7 @@ export function renderWatchFrame(snapshot, options = {}) {
       );
       lines.push(
         fitLine(
-          `${c.dim("3-Bucket:")} 콜드 $${st.coldStartExtraUsd.toFixed(2)} | 정상증가 $${st.incrementalExtraUsd.toFixed(2)} | 중도붕괴 $${st.avoidableBustExtraUsd.toFixed(2)} (${st.sessionsCount}세션 · ${st.turnsCount.toLocaleString()}턴)`,
+          `${c.dim("3-Bucket:")} 콜드 $${st.coldStartExtraUsd.toFixed(2)} · 정상 $${st.incrementalExtraUsd.toFixed(2)} · 붕괴 $${st.avoidableBustExtraUsd.toFixed(2)} (${st.sessionsCount}세션·${st.turnsCount.toLocaleString()}턴)`,
           width,
         ),
       );
@@ -369,16 +399,42 @@ export function renderWatchFrame(snapshot, options = {}) {
 
   lines.push(fitLine(divider, width));
 
-  // 3. 7-Day Trend
-  lines.push(fitLine(c.bold(c.cyan(`7일 추세 (${days}d Trend)`)), width));
+  // 3. 7-Day Trend (relative zoom when hit rates cluster tightly)
   const trendPts = (st?.dailyTrend ?? []).slice(-7);
+  let scaleMin = 0;
+  let scaleMax = 100;
+  let useZoomScale = false;
+  if (trendPts.length >= 2) {
+    const rates = trendPts.map((pt) => pt.cacheHitRatePct);
+    const minRate = Math.min(...rates);
+    const maxRate = Math.max(...rates);
+    if (minRate >= 70 && maxRate - minRate >= 0.5 && maxRate - minRate < 30) {
+      scaleMin = Math.max(0, Math.floor((minRate - 2) / 5) * 5);
+      scaleMax = Math.min(100, Math.ceil((maxRate + 1) / 5) * 5);
+      if (scaleMax > scaleMin) useZoomScale = true;
+    }
+  }
+  lines.push(
+    fitLine(
+      c.bold(
+        c.cyan(
+          useZoomScale
+            ? `7일 추세 (${days}d Trend · ${scaleMin}–${scaleMax}% 확대)`
+            : `7일 추세 (${days}d Trend)`,
+        ),
+      ),
+      width,
+    ),
+  );
   if (trendPts.length === 0) {
     lines.push(fitLine(c.dim("  표시할 일별 추세 데이터가 없습니다."), width));
   } else {
     for (const pt of trendPts) {
       const mmdd = pt.date.slice(5);
       const turns = `${String(pt.turns).padStart(4)}t`;
-      const bar = makeBar(pt.cacheHitRatePct, 10);
+      const bar = useZoomScale
+        ? makeScaledBar(pt.cacheHitRatePct, scaleMin, scaleMax, 10)
+        : makeBar(pt.cacheHitRatePct, 10);
       const rate = `${pt.cacheHitRatePct.toFixed(1).padStart(5)}%`;
       const bustCnt = `bust ${String(pt.bustEvents).padStart(2)}x`;
       if (isSubscriber) {
@@ -440,13 +496,18 @@ export function renderWatchFrame(snapshot, options = {}) {
         : scan.grade === "B" || scan.grade === "C"
           ? c.yellow
           : c.red;
+    const hasProjectSecret = (scan.secrets ?? []).some((s) => s.scope !== "global");
+    const secretLabel =
+      scan.secrets.length === 0
+        ? ""
+        : hasProjectSecret
+          ? ` · ${c.red(`시크릿 경고 ${scan.secrets.length}건`)}`
+          : ` · ${c.yellow(`로컬 토큰 ${scan.secrets.length}건`)}`;
     const summaryLine =
       `  등급 ${gradeColor(c.bold(scan.grade))} (${scan.healthScore}/100) · ` +
       `시작 ${scan.startupTokens.toLocaleString()}t (${scan.contextWindowPct}% of ${winLabel}) · ` +
       `MCP ${scan.mcpServers.length}개` +
-      (scan.secrets.length > 0
-        ? ` · ${c.red(`시크릿 경고 ${scan.secrets.length}건`)}`
-        : "");
+      secretLabel;
     lines.push(fitLine(summaryLine, width));
 
     const rank = { critical: 0, warning: 1, info: 2 };
@@ -458,11 +519,13 @@ export function renderWatchFrame(snapshot, options = {}) {
     } else {
       for (const f of findings) {
         const tag =
-          f.severity === "critical"
-            ? c.red("[긴급]")
-            : f.severity === "warning"
-              ? c.yellow("[주의]")
-              : c.dim("[참고]");
+          f.ruleId === "SECRET_EXPOSURE_RISK" && f.scope === "global"
+            ? c.yellow("[주의·로컬]")
+            : f.severity === "critical"
+              ? c.red("[긴급]")
+              : f.severity === "warning"
+                ? c.yellow("[주의]")
+                : c.dim("[참고]");
         const save =
           f.saveableTokens > 0
             ? c.green(` (줄이면 -${f.saveableTokens.toLocaleString()}t/세션)`)
@@ -474,6 +537,72 @@ export function renderWatchFrame(snapshot, options = {}) {
     }
   }
 
+  lines.push(fitLine(divider, width));
+  if (options.toast) {
+    lines.push(fitLine(`  ${c.green(options.toast)}`, width));
+  }
+  lines.push(
+    fitLine(
+      c.dim("[f] 보완 미리보기  [s] 스킬 추천·정리  [u] 되돌리기  [r] 갱신  [q] 종료"),
+      width,
+    ),
+  );
+
+  return `${lines.join("\n")}\n`;
+}
+
+export function renderWatchFixOverlay(plan, options = {}) {
+  const width = Math.max(40, Math.min(120, Number(options.width ?? 80) || 80));
+  const color = Boolean(options.color);
+  const c = {
+    bold: (s) => (color ? `\x1b[1m${s}\x1b[0m` : s),
+    cyan: (s) => (color ? `\x1b[36m${s}\x1b[0m` : s),
+    green: (s) => (color ? `\x1b[32m${s}\x1b[0m` : s),
+    yellow: (s) => (color ? `\x1b[33m${s}\x1b[0m` : s),
+    dim: (s) => (color ? `\x1b[2m${s}\x1b[0m` : s),
+  };
+
+  const lines = [];
+  const div = c.dim("─".repeat(width));
+  const saved = plan?.estimatedSavedTokens ?? 0;
+  lines.push(
+    fitLine(
+      `${c.bold(c.cyan("Leakmeter 자동 보완 미리보기"))} ${c.dim(`· 안전 예상 -${saved.toLocaleString()}t`)}`,
+      width,
+    ),
+  );
+  lines.push(fitLine(div, width));
+
+  const proj = plan?.projectActions ?? [];
+  const glob = plan?.globalActions ?? [];
+  if (proj.length === 0 && glob.length === 0) {
+    lines.push(fitLine(c.green("  자동 보완할 항목이 없습니다."), width));
+  } else {
+    for (const a of proj) {
+      const tag = a.risk === "safe" ? c.green("[PROJECT]") : c.yellow("[OPT-IN]");
+      const sv = a.estimatedSavedTokens > 0 ? c.green(` -${a.estimatedSavedTokens}t`) : "";
+      lines.push(fitLine(`  ${tag} ${c.bold(a.titleKo)}${sv}`, width));
+      lines.push(fitLine(`         ${c.dim(a.detailKo)}`, width));
+    }
+    for (const a of glob) {
+      lines.push(fitLine(`  ${c.yellow("[GLOBAL]")} ${c.bold(a.titleKo)}`, width));
+      lines.push(fitLine(`         ${c.dim(a.detailKo)}`, width));
+    }
+  }
+
+  lines.push(fitLine(div, width));
+  if (plan?.hasProjectFixes) {
+    lines.push(
+      fitLine(
+        `${c.green("[y]")} 안전 프로젝트 보완 적용  ${c.dim("[u] 되돌리기  [f/Esc/b] 돌아가기  [q] 종료")}`,
+        width,
+      ),
+    );
+  } else {
+    lines.push(
+      fitLine(c.dim("[u] 되돌리기  [f/Esc/b] 돌아가기  [r] 갱신  [q] 종료"), width),
+    );
+  }
   return `${lines.join("\n")}\n`;
 }
 
@@ -582,15 +711,13 @@ export async function runWatchDashboard(options = {}) {
   const isTty = Boolean(stdout.isTTY);
   const useColor = options.color ?? isTty;
 
-  const draw = () => {
-    const width = stdout.columns || 80;
-    const height = stdout.rows || 24;
-    const snapshot = collectWatchSnapshot(options);
-    const frame = renderWatchFrame(snapshot, {
-      width,
-      height,
-      color: useColor,
-    });
+  let mode = "main"; // "main" | "fix" | "skills"
+  let toast = null;
+  let lastSnapshot = null;
+  let cachedPlan = null;
+  let cachedSkills = null;
+
+  const writeFrame = (frame) => {
     if (once) {
       stdout.write(frame);
       return;
@@ -600,6 +727,27 @@ export async function runWatchDashboard(options = {}) {
     } else {
       stdout.write(`\n${frame}`);
     }
+  };
+
+  const draw = () => {
+    const width = stdout.columns || 80;
+    const height = stdout.rows || 24;
+    if (mode === "fix" && cachedPlan) {
+      writeFrame(renderWatchFixOverlay(cachedPlan, { width, height, color: useColor }));
+      return;
+    }
+    if (mode === "skills" && cachedSkills) {
+      writeFrame(cachedSkills.__render(cachedSkills.report, { width, height, color: useColor }));
+      return;
+    }
+    lastSnapshot = collectWatchSnapshot(options);
+    const frame = renderWatchFrame(lastSnapshot, {
+      width,
+      height,
+      color: useColor,
+      toast,
+    });
+    writeFrame(frame);
   };
 
   if (once) {
@@ -651,10 +799,10 @@ export async function runWatchDashboard(options = {}) {
     };
 
     const scheduleRefresh = () => {
-      if (closed) return;
+      if (closed || mode !== "main") return;
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
-        if (!closed) draw();
+        if (!closed && mode === "main") draw();
       }, 350);
     };
 
@@ -662,12 +810,116 @@ export async function runWatchDashboard(options = {}) {
     const onResize = () => {
       if (!closed) draw();
     };
-    const onData = (buf) => {
+    const onData = async (buf) => {
+      if (closed) return;
       const s = buf.toString("utf8");
       if (s === "\u0003" || s === "q" || s === "Q") {
         cleanup();
-      } else if (s === "r" || s === "R") {
+        return;
+      }
+      if (s === "\u001b" || s === "b" || s === "B") {
+        mode = "main";
         draw();
+        return;
+      }
+      if (s === "r" || s === "R") {
+        cachedPlan = null;
+        cachedSkills = null;
+        toast = null;
+        draw();
+        return;
+      }
+      if (s === "f" || s === "F") {
+        if (mode === "fix") {
+          mode = "main";
+          draw();
+          return;
+        }
+        try {
+          const { buildRemediationPlan } = await import("./remediate.mjs");
+          if (!lastSnapshot) lastSnapshot = collectWatchSnapshot(options);
+          cachedPlan = buildRemediationPlan(options.targetDir ?? ".", {
+            homeDir: options.homeDir,
+            scan: lastSnapshot.scan,
+            telemetry: lastSnapshot.telemetry,
+            projectOnly: Boolean(options.projectOnly),
+            days: lastSnapshot.days,
+          });
+          mode = "fix";
+          toast = null;
+          draw();
+        } catch (err) {
+          toast = `보완 미리보기 오류: ${err?.message ?? err}`;
+          mode = "main";
+          draw();
+        }
+        return;
+      }
+      if ((s === "y" || s === "Y") && mode === "fix") {
+        try {
+          const { applyRemediationPlan } = await import("./remediate.mjs");
+          const applied = applyRemediationPlan(options.targetDir ?? ".", {
+            global: false,
+            projectOnly: Boolean(options.projectOnly),
+            homeDir: options.homeDir,
+            plan: cachedPlan ?? undefined,
+          });
+          cachedPlan = null;
+          mode = "main";
+          toast =
+            applied.status === "applied"
+              ? `적용 완료 (${applied.actionsApplied.length}건, 예상 -${applied.totalSavedTokens}t) · [u]로 되돌리기`
+              : "적용할 안전 프로젝트 보완 항목 없음";
+          draw();
+        } catch (err) {
+          mode = "main";
+          toast = `적용 오류: ${err?.message ?? err}`;
+          draw();
+        }
+        return;
+      }
+      if ((s === "u" || s === "U") && (mode === "main" || mode === "fix")) {
+        try {
+          const { undoLastDiet } = await import("./applyDiet.mjs");
+          const undone = undoLastDiet(options.targetDir ?? ".");
+          cachedPlan = null;
+          mode = "main";
+          toast = `원복 완료: ${undone.snapshot}`;
+          draw();
+        } catch {
+          mode = "main";
+          toast = "복원할 .leakmeter-backup 스냅샷 없음";
+          draw();
+        }
+        return;
+      }
+      if (s === "s" || s === "S") {
+        if (mode === "skills") {
+          mode = "main";
+          draw();
+          return;
+        }
+        try {
+          const { analyzeSkills, renderWatchSkillsOverlay } = await import("./skills.mjs");
+          if (!lastSnapshot) lastSnapshot = collectWatchSnapshot(options);
+          const report = analyzeSkills({
+            targetDir: options.targetDir ?? ".",
+            homeDir: options.homeDir,
+            days: Math.max(Number(options.days ?? 7) || 7, 14),
+            scan: lastSnapshot.scan,
+            telemetry: lastSnapshot.telemetry,
+            projectOnly: Boolean(options.projectOnly),
+            includeDirectoryCache: false,
+          });
+          cachedSkills = { report, __render: renderWatchSkillsOverlay };
+          mode = "skills";
+          toast = null;
+          draw();
+        } catch (err) {
+          toast = `스킬 분석 오류: ${err?.message ?? err}`;
+          mode = "main";
+          draw();
+        }
       }
     };
 
@@ -696,7 +948,7 @@ export async function runWatchDashboard(options = {}) {
     }
 
     const pollTimer = setInterval(() => {
-      if (!closed) draw();
+      if (!closed && mode === "main") draw();
     }, intervalMs);
 
     draw();

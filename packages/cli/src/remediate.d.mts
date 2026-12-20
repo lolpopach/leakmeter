@@ -1,0 +1,88 @@
+export interface RemediationAction {
+  id: string;
+  kind: string;
+  scope: "project" | "global";
+  risk: "safe" | "opt-in";
+  optInFlag?: string;
+  files: string[];
+  estimatedSavedTokens: number;
+  titleKo: string;
+  titleEn: string;
+  detailKo: string;
+  detailEn: string;
+  [key: string]: unknown;
+}
+
+export interface RemediationPlan {
+  targetDir: string;
+  primaryFile: string | null;
+  projectActions: RemediationAction[];
+  globalActions: RemediationAction[];
+  allActions: RemediationAction[];
+  estimatedSavedTokens: number;
+  hasProjectFixes: boolean;
+  hasGlobalFixes: boolean;
+  skippedLowImpactVolatileCount: number;
+}
+
+export interface RemediationApplyResult {
+  status: "applied" | "noop" | "no_claude_md";
+  primaryFile: string | null;
+  backupDir: string | null;
+  archiveFile: string | null;
+  movedLineNumbers: number[];
+  movedKeys?: string[];
+  movedCount: number;
+  skippedLowImpactCount: number;
+  includeLowImpact: boolean;
+  actionsApplied: string[];
+  modifiedFiles: string[];
+  createdFiles: string[];
+  promotedSkills: string[];
+  prunedSkills: string[];
+  totalSavedTokens: number;
+  globalResult: {
+    backupRecord: string;
+    actionsApplied: string[];
+    backupsCount: number;
+    movedSkillsCount: number;
+  } | null;
+}
+
+export function buildRemediationPlan(
+  targetDir?: string,
+  options?: Record<string, unknown>,
+): RemediationPlan;
+
+export function applyRemediationPlan(
+  targetDir?: string,
+  options?: Record<string, unknown>,
+): RemediationApplyResult;
+
+export function undoGlobalFixes(homeDir?: string): {
+  snapshot: string;
+  restoredFiles: string[];
+  removedFiles: string[];
+};
+
+export function installDoctorSkill(options?: {
+  targetDir?: string;
+  homeDir?: string;
+  project?: boolean;
+}): {
+  status: "installed" | "updated";
+  scope: "project" | "global";
+  file: string;
+  backupDir?: string;
+  backupPath?: string | null;
+};
+
+export function buildDoctorPrompt(
+  plan: RemediationPlan,
+  options?: { lang?: "ko" | "en" },
+): string;
+
+export function formatRemediationPlan(
+  plan: RemediationPlan,
+  options?: { lang?: "ko" | "en"; color?: boolean },
+): string;
