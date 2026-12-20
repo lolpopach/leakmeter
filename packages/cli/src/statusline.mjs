@@ -661,7 +661,7 @@ export function computeTtlState({
 }
 
 /**
- * Analyze current session transcript incrementally using an os.tmpdir byte-offset cache.
+ * Analyze current session transcript incrementally using a byte-offset cache in the leakmeter cache dir.
  * Reads ONLY numeric usage metadata and timestamps — 0 prompt bytes stored or emitted.
  */
 export function analyzeTranscriptForStatusline(options = {}) {
@@ -1342,7 +1342,10 @@ export function installStatusline(options = {}) {
     ...parsed,
     statusLine: statusLineConfig,
   };
-  fs.writeFileSync(settingsPath, `${JSON.stringify(nextSettings, null, 2)}\n`, "utf8");
+  // tmp + rename: a running Claude Code must never read a half-written settings.json.
+  const tmpPath = `${settingsPath}.leakmeter-tmp-${process.pid}`;
+  fs.writeFileSync(tmpPath, `${JSON.stringify(nextSettings, null, 2)}\n`, "utf8");
+  fs.renameSync(tmpPath, settingsPath);
   return {
     status: "installed",
     settingsPath,

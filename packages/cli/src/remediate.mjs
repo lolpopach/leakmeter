@@ -27,6 +27,7 @@ const WORKFLOW_HEADING_RE =
 const GH_TOKEN_RE =
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{22,}\b/;
 const GLOBAL_BACKUP_DIRNAME = ".leakmeter-global-backups";
+export const DISABLED_SKILLS_DIRNAME = "skills.disabled";
 const MEMORY_SAFE_LINES = 175;
 const MEMORY_SAFE_BYTES = 20_000;
 
@@ -80,10 +81,11 @@ function uniqueSlugs(sections) {
 }
 
 function buildSkillContentFromSection(sec, sourceRel) {
-  const cleanDesc = `${sec.heading.replace(/["\r\n]/g, " ").trim()} workflow extracted from ${sourceRel}. Load when running this procedure.`.slice(
-    0,
-    180,
-  );
+  const cleanDesc =
+    `${sec.heading.replace(/["\r\n]/g, " ").trim()} workflow extracted from ${sourceRel}. Load when running this procedure.`.slice(
+      0,
+      180,
+    );
   return [
     "---",
     `name: ${sec.slug}`,
@@ -116,7 +118,13 @@ export function planMemoryTruncationGuard(content, relPath) {
   const beforeLines = allLines.length;
   const beforeBytes = Buffer.byteLength(content, "utf8");
   if (beforeLines <= MEMORY_MAX_LINES && beforeBytes <= MEMORY_MAX_BYTES) {
-    return { needed: false, beforeLines, afterLines: beforeLines, beforeBytes, afterBytes: beforeBytes };
+    return {
+      needed: false,
+      beforeLines,
+      afterLines: beforeLines,
+      beforeBytes,
+      afterBytes: beforeBytes,
+    };
   }
 
   const pointerLine = `> Older entries archived → \`@docs/memory-archive.md\``;
@@ -133,7 +141,10 @@ export function planMemoryTruncationGuard(content, relPath) {
 
   // Always keep Preamble (if reasonable) and protected core sections.
   sections.forEach((sec, idx) => {
-    if (sec.isProtectedCore || (idx === 0 && sec.heading === "(Preamble)" && sec.lines <= 40)) {
+    if (
+      sec.isProtectedCore ||
+      (idx === 0 && sec.heading === "(Preamble)" && sec.lines <= 40)
+    ) {
       kept[idx] = true;
       curLines += sec.lines + 1;
       curBytes += byteCount(sec.text) + 2;
@@ -145,7 +156,10 @@ export function planMemoryTruncationGuard(content, relPath) {
     if (kept[idx]) continue;
     const sec = sections[idx];
     const sb = byteCount(sec.text) + 2;
-    if (curLines + sec.lines + 1 <= MEMORY_SAFE_LINES && curBytes + sb <= MEMORY_SAFE_BYTES) {
+    if (
+      curLines + sec.lines + 1 <= MEMORY_SAFE_LINES &&
+      curBytes + sb <= MEMORY_SAFE_BYTES
+    ) {
       kept[idx] = true;
       curLines += sec.lines + 1;
       curBytes += sb;
@@ -161,8 +175,13 @@ export function planMemoryTruncationGuard(content, relPath) {
       const tail = sl.slice(-40);
       const archived = sl.slice(5, sl.length - 40);
       kept[sections.length - 1] = true;
-      trimmedSectionText.set(sections.length - 1, [...head, "", ...tail].join("\n"));
-      archivedChunks.push(`## ${sec.heading} (archived from ${relPath})\n${archived.join("\n")}`);
+      trimmedSectionText.set(
+        sections.length - 1,
+        [...head, "", ...tail].join("\n"),
+      );
+      archivedChunks.push(
+        `## ${sec.heading} (archived from ${relPath})\n${archived.join("\n")}`,
+      );
     }
   } else {
     // Also trim any kept huge single section if still over budget.
@@ -175,7 +194,9 @@ export function planMemoryTruncationGuard(content, relPath) {
         const tail = sl.slice(-40);
         const archived = sl.slice(3, sl.length - 40);
         trimmedSectionText.set(idx, [...head, "", ...tail].join("\n"));
-        archivedChunks.push(`## ${sec.heading} (older lines from ${relPath})\n${archived.join("\n")}`);
+        archivedChunks.push(
+          `## ${sec.heading} (older lines from ${relPath})\n${archived.join("\n")}`,
+        );
         curLines = curLines - sec.lines + head.length + tail.length + 1;
       }
     });
@@ -266,9 +287,18 @@ function redactJsonMcpSecrets(parsed, rawSecrets) {
     if (!map || typeof map !== "object" || Array.isArray(map)) continue;
     for (const [srvName, srvCfg] of Object.entries(map)) {
       if (!srvCfg || typeof srvCfg !== "object") continue;
-      if (srvCfg.env && typeof srvCfg.env === "object" && !Array.isArray(srvCfg.env)) {
+      if (
+        srvCfg.env &&
+        typeof srvCfg.env === "object" &&
+        !Array.isArray(srvCfg.env)
+      ) {
         for (const [k, v] of Object.entries(srvCfg.env)) {
-          srvCfg.env[k] = replaceLeaf(srvName, `${mapKey}.${srvName}.env.${k}`, k, v);
+          srvCfg.env[k] = replaceLeaf(
+            srvName,
+            `${mapKey}.${srvName}.env.${k}`,
+            k,
+            v,
+          );
         }
       }
       if (
@@ -277,12 +307,22 @@ function redactJsonMcpSecrets(parsed, rawSecrets) {
         !Array.isArray(srvCfg.headers)
       ) {
         for (const [k, v] of Object.entries(srvCfg.headers)) {
-          srvCfg.headers[k] = replaceLeaf(srvName, `${mapKey}.${srvName}.headers.${k}`, k, v);
+          srvCfg.headers[k] = replaceLeaf(
+            srvName,
+            `${mapKey}.${srvName}.headers.${k}`,
+            k,
+            v,
+          );
         }
       }
       if (Array.isArray(srvCfg.args)) {
         srvCfg.args = srvCfg.args.map((arg, idx) =>
-          replaceLeaf(srvName, `${mapKey}.${srvName}.args[${idx}]`, srvName, arg),
+          replaceLeaf(
+            srvName,
+            `${mapKey}.${srvName}.args[${idx}]`,
+            srvName,
+            arg,
+          ),
         );
       }
     }
@@ -316,10 +356,15 @@ function planProjectMcpSecretRedaction(absRoot) {
     }
     const foundSecrets = scanSecrets(content, rel);
     if (foundSecrets.length === 0) continue;
-    const { nextObj, replacements, changed } = redactJsonMcpSecrets(parsed, foundSecrets.length);
+    const { nextObj, replacements, changed } = redactJsonMcpSecrets(
+      parsed,
+      foundSecrets.length,
+    );
     if (!changed) continue;
     // shortcut: checks leakmeter's own env as a proxy for the shell that starts Claude Code.
-    const missingEnv = [...new Set(replacements.map((r) => r.envName))].filter((n) => !process.env[n]);
+    const missingEnv = [...new Set(replacements.map((r) => r.envName))].filter(
+      (n) => !process.env[n],
+    );
     results.push({
       file: rel,
       replacements,
@@ -360,7 +405,12 @@ function planGlobalGithubHeadersHelper(homeDir, hasGhCli) {
   }
   if (matched.length === 0) return null;
 
-  const helperScriptPath = path.join(homeDir, ".claude", "hooks", "leakmeter-gh-headers.sh");
+  const helperScriptPath = path.join(
+    homeDir,
+    ".claude",
+    "hooks",
+    "leakmeter-gh-headers.sh",
+  );
   return {
     claudeJsonPath,
     helperScriptPath,
@@ -369,7 +419,12 @@ function planGlobalGithubHeadersHelper(homeDir, hasGhCli) {
   };
 }
 
-function computePrimaryInstructionPlan(absRoot, primaryRel, originalContent, includeLowImpact) {
+function computePrimaryInstructionPlan(
+  absRoot,
+  primaryRel,
+  originalContent,
+  includeLowImpact,
+) {
   const allVolatile = findVolatileCacheBreakerLines(originalContent, 35);
   const volatileToMove = includeLowImpact
     ? allVolatile
@@ -386,10 +441,18 @@ function computePrimaryInstructionPlan(absRoot, primaryRel, originalContent, inc
       .join(nl);
   })();
 
-  const promotable = detectPromotableWorkflowSections(afterVolatileLines, primaryRel);
-  const promotableHeadings = new Set(promotable.map((p) => `${p.heading}::${p.tokens}`));
+  const promotable = detectPromotableWorkflowSections(
+    afterVolatileLines,
+    primaryRel,
+  );
+  const promotableHeadings = new Set(
+    promotable.map((p) => `${p.heading}::${p.tokens}`),
+  );
 
-  const sections = splitMarkdownSectionsWithText(afterVolatileLines, primaryRel);
+  const sections = splitMarkdownSectionsWithText(
+    afterVolatileLines,
+    primaryRel,
+  );
   const offloadedSections = [];
   let dedupeReducedTokens = 0;
 
@@ -455,7 +518,8 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
   if (primaryRel) {
     const primaryAbs = path.join(absRoot, primaryRel);
     const content = fs.readFileSync(primaryAbs, "utf8");
-    const isClaudeMd = primaryRel === "CLAUDE.md" || primaryRel === ".claude/CLAUDE.md";
+    const isClaudeMd =
+      primaryRel === "CLAUDE.md" || primaryRel === ".claude/CLAUDE.md";
     const info = computePrimaryInstructionPlan(
       absRoot,
       primaryRel,
@@ -502,8 +566,12 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
         })),
         titleKo: `비대 절차 섹션 ${info.promotable.length}개 → Progressive Skill 승격`,
         titleEn: `Promote ${info.promotable.length} workflow section(s) to .claude/skills/`,
-        detailKo: info.promotable.map((p) => `${p.heading}→.claude/skills/${p.slug}/SKILL.md`).join(", "),
-        detailEn: info.promotable.map((p) => `${p.heading}→.claude/skills/${p.slug}/SKILL.md`).join(", "),
+        detailKo: info.promotable
+          .map((p) => `${p.heading}→.claude/skills/${p.slug}/SKILL.md`)
+          .join(", "),
+        detailEn: info.promotable
+          .map((p) => `${p.heading}→.claude/skills/${p.slug}/SKILL.md`)
+          .join(", "),
       });
     }
 
@@ -532,14 +600,20 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
           info.offloadedSections.length > 0
             ? `Slim ${primaryRel} (archive ${info.offloadedSections.length} section(s) + dedupe)`
             : `Deduplicate repeated prose lines in ${primaryRel}`,
-        detailKo: "핵심 불변 규칙(Never/Always/Must/보안/빌드/테스트)은 100% 보존",
-        detailEn: "Protected core invariants (Never/Always/Must/security/tests) stay intact",
+        detailKo:
+          "핵심 불변 규칙(Never/Always/Must/보안/빌드/테스트)은 100% 보존",
+        detailEn:
+          "Protected core invariants (Never/Always/Must/security/tests) stay intact",
       });
     }
   }
 
   // 4. Memory truncation guard (MEMORY.md / .claude/MEMORY.md / .claude/note.md)
-  const memoryCandidates = ["MEMORY.md", ".claude/MEMORY.md", ".claude/note.md"];
+  const memoryCandidates = [
+    "MEMORY.md",
+    ".claude/MEMORY.md",
+    ".claude/note.md",
+  ];
   const seenMem = new Set();
   for (const rel of memoryCandidates) {
     const absCand = path.join(absRoot, rel);
@@ -602,19 +676,15 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
   const projectMcpFiles = [".mcp.json", "mcp.json"].filter((r) =>
     fs.existsSync(path.join(absRoot, r)),
   );
-  const projectMcpServers = (scan?.mcpServers ?? []).filter(
-    (m) =>
-      projectMcpFiles.some((f) => m.name && true) &&
-      scan?.mcpProfiles &&
-      Object.keys(scan.mcpProfiles).length > 0,
-  );
   const hasProjectMcpWeight =
     projectMcpFiles.length > 0 &&
     (() => {
       let count = 0;
       for (const rel of projectMcpFiles) {
         try {
-          const parsed = JSON.parse(fs.readFileSync(path.join(absRoot, rel), "utf8"));
+          const parsed = JSON.parse(
+            fs.readFileSync(path.join(absRoot, rel), "utf8"),
+          );
           const map = parsed?.mcpServers ?? parsed?.mcp_servers ?? {};
           if (map && typeof map === "object") count += Object.keys(map).length;
         } catch {
@@ -626,7 +696,11 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
         (scan?.findings ?? []).some((f) => f.ruleId === "MCP_HEAVY_OUTLIER")
       );
     })();
-  if (hasProjectMcpWeight && projectMcpServers.length > 0 && scan?.mcpProfiles) {
+  if (
+    hasProjectMcpWeight &&
+    (scan?.mcpServers?.length ?? 0) > 0 &&
+    scan?.mcpProfiles
+  ) {
     const profileNames = Object.keys(scan.mcpProfiles);
     projectActions.push({
       id: "strict_mcp_profiles",
@@ -670,10 +744,16 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
         risk: "opt-in",
         optInFlag: "--prune-unused-skills",
         files: unusedProjectSkills.map((s) => s.relPath),
-        skills: unusedProjectSkills.map((s) => ({ dirName: s.dirName, l1Tokens: s.l1Tokens })),
-        estimatedSavedTokens: unusedProjectSkills.reduce((sum, s) => sum + (s.l1Tokens ?? 0), 0),
-        titleKo: `프로젝트 미사용 스킬 ${unusedProjectSkills.length}개 .disabled/ 이동 (옵트인)`,
-        titleEn: `Move ${unusedProjectSkills.length} unused project skill(s) to .disabled/ (opt-in)`,
+        skills: unusedProjectSkills.map((s) => ({
+          dirName: s.dirName,
+          l1Tokens: s.l1Tokens,
+        })),
+        estimatedSavedTokens: unusedProjectSkills.reduce(
+          (sum, s) => sum + (s.l1Tokens ?? 0),
+          0,
+        ),
+        titleKo: `프로젝트 미사용 스킬 ${unusedProjectSkills.length}개 .claude/skills.disabled/ 이동 (옵트인)`,
+        titleEn: `Move ${unusedProjectSkills.length} unused project skill(s) to .claude/skills.disabled/ (opt-in)`,
         detailKo: `\`leakmeter fix --apply --prune-unused-skills\`로 이동 (--undo 복원 가능)`,
         detailEn: `Pass --prune-unused-skills with --apply (reversible via --undo)`,
       });
@@ -686,10 +766,16 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
         risk: "opt-in",
         optInFlag: "--global --prune-unused-skills",
         files: unusedGlobalSkills.map((s) => s.relPath),
-        skills: unusedGlobalSkills.map((s) => ({ dirName: s.dirName, l1Tokens: s.l1Tokens })),
-        estimatedSavedTokens: unusedGlobalSkills.reduce((sum, s) => sum + (s.l1Tokens ?? 0), 0),
-        titleKo: `전역 미사용 스킬 ${unusedGlobalSkills.length}개 ~/.claude/skills/.disabled/ 이동 (옵트인)`,
-        titleEn: `Move ${unusedGlobalSkills.length} unused global skill(s) to .disabled/ (opt-in)`,
+        skills: unusedGlobalSkills.map((s) => ({
+          dirName: s.dirName,
+          l1Tokens: s.l1Tokens,
+        })),
+        estimatedSavedTokens: unusedGlobalSkills.reduce(
+          (sum, s) => sum + (s.l1Tokens ?? 0),
+          0,
+        ),
+        titleKo: `전역 미사용 스킬 ${unusedGlobalSkills.length}개 ~/.claude/skills.disabled/ 이동 (옵트인)`,
+        titleEn: `Move ${unusedGlobalSkills.length} unused global skill(s) to ~/.claude/skills.disabled/ (opt-in)`,
         detailKo: `\`leakmeter fix --apply --global --prune-unused-skills\` (--undo --global 복원)`,
         detailEn: `Pass --global --prune-unused-skills with --apply (reversible via --undo --global)`,
       });
@@ -747,8 +833,10 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
         estimatedSavedTokens: 0,
         titleKo: `subagentPromptCacheTtl: "1h" 설정 (근거 충족: n=${subWarm}, 5분 초과 ${over5mShare}%)`,
         titleEn: `Set subagentPromptCacheTtl: "1h" (n=${subWarm}, >5m share ${over5mShare}%)`,
-        detailKo: "주의: 1h 쓰기는 2.0x(5m 1.25x 대비 +60%)이므로 5분 초과 재사용 시에만 유리",
-        detailEn: "Trade-off: 1h writes cost 2.0x vs 1.25x (+60%); pays off on >5m reuse",
+        detailKo:
+          "주의: 1h 쓰기는 2.0x(5m 1.25x 대비 +60%)이므로 5분 초과 재사용 시에만 유리",
+        detailEn:
+          "Trade-off: 1h writes cost 2.0x vs 1.25x (+60%); pays off on >5m reuse",
       });
     }
   }
@@ -773,7 +861,63 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
   };
 }
 
-function applyGlobalFixesInternal({ homeDir, plan, pruneUnusedSkills, hasGhCli }) {
+// tmp + rename: Claude Code reads these files while running; never leave a half-written one.
+function writeJsonAtomic(file, obj, mode) {
+  const tmp = `${file}.leakmeter-tmp-${process.pid}`;
+  fs.writeFileSync(
+    tmp,
+    `${JSON.stringify(obj, null, 2)}\n`,
+    mode ? { mode } : "utf8",
+  );
+  fs.renameSync(tmp, file);
+}
+
+function forEachMcpMap(obj, fn) {
+  fn(obj?.mcpServers, null);
+  if (obj?.projects && typeof obj.projects === "object") {
+    for (const [proj, cfg] of Object.entries(obj.projects))
+      fn(cfg?.mcpServers, proj);
+  }
+}
+
+// Undo only leakmeter's own keys, so edits Claude Code made after apply survive.
+function revertOwnKeys(tag, target, backupPath, record) {
+  if (!fs.existsSync(target)) return false;
+  const cur = JSON.parse(fs.readFileSync(target, "utf8"));
+  const before =
+    backupPath && fs.existsSync(backupPath)
+      ? JSON.parse(fs.readFileSync(backupPath, "utf8"))
+      : {};
+  if (tag === "settings") {
+    if (before.subagentPromptCacheTtl === undefined)
+      delete cur.subagentPromptCacheTtl;
+    else cur.subagentPromptCacheTtl = before.subagentPromptCacheTtl;
+  } else if (tag === "claude-json") {
+    const beforeMaps = new Map();
+    forEachMcpMap(before, (map, proj) => beforeMaps.set(proj, map));
+    forEachMcpMap(cur, (map, proj) => {
+      if (!map || typeof map !== "object") return;
+      for (const [name, cfg] of Object.entries(map)) {
+        if (!cfg || cfg.headersHelper !== record.helperScriptPath) continue;
+        const oldHeaders = beforeMaps.get(proj)?.[name]?.headers;
+        if (!oldHeaders) continue;
+        cfg.headers = { ...oldHeaders, ...(cfg.headers ?? {}) };
+        delete cfg.headersHelper;
+      }
+    });
+  } else {
+    return false;
+  }
+  writeJsonAtomic(target, cur, 0o600);
+  return true;
+}
+
+function applyGlobalFixesInternal({
+  homeDir,
+  plan,
+  pruneUnusedSkills,
+  hasGhCli,
+}) {
   const actionsToRun = plan.globalActions.filter((a) => {
     if (a.kind === "global_github_headers_helper") return Boolean(hasGhCli);
     if (a.kind === "global_subagent_ttl") return true;
@@ -788,8 +932,9 @@ function applyGlobalFixesInternal({ homeDir, plan, pruneUnusedSkills, hasGhCli }
   const record = {
     version: 1,
     createdAt: new Date().toISOString(),
-    backups: [], // { target, backupPath }
+    backups: [], // { target, backupPath, tag }
     createdFiles: [],
+    createdTags: {},
     movedDirs: [], // { from, to }
     actionsApplied: [],
   };
@@ -797,6 +942,7 @@ function applyGlobalFixesInternal({ homeDir, plan, pruneUnusedSkills, hasGhCli }
   const backupGlobalFile = (targetPath, tag) => {
     if (!fs.existsSync(targetPath)) {
       record.createdFiles.push(targetPath);
+      record.createdTags[targetPath] = tag;
       return null;
     }
     const backupPath = `${targetPath}.leakmeter-backup-${stamp}-${tag}.json`;
@@ -806,97 +952,109 @@ function applyGlobalFixesInternal({ homeDir, plan, pruneUnusedSkills, hasGhCli }
     } catch {
       // ignore chmod errors
     }
-    record.backups.push({ target: targetPath, backupPath });
+    record.backups.push({ target: targetPath, backupPath, tag });
     return backupPath;
   };
 
-  for (const act of actionsToRun) {
-    if (act.kind === "global_github_headers_helper") {
-      const ghPlan = planGlobalGithubHeadersHelper(homeDir, hasGhCli);
-      if (!ghPlan || !ghPlan.hasGhCli) continue;
-      backupGlobalFile(ghPlan.claudeJsonPath, "claude-json");
-      const helperDir = path.dirname(ghPlan.helperScriptPath);
-      fs.mkdirSync(helperDir, { recursive: true, mode: 0o700 });
-      const helperExisted = fs.existsSync(ghPlan.helperScriptPath);
-      if (helperExisted) {
-        backupGlobalFile(ghPlan.helperScriptPath, "gh-helper");
-      } else {
-        record.createdFiles.push(ghPlan.helperScriptPath);
-      }
-      fs.writeFileSync(
-        ghPlan.helperScriptPath,
-        [
-          "#!/bin/sh",
-          'TOKEN="$(gh auth token 2>/dev/null)" || exit 1',
-          '[ -n "$TOKEN" ] || exit 1',
-          `printf '{"Authorization":"Bearer %s"}\\n' "$TOKEN"`,
-          "",
-        ].join("\n"),
-        { mode: 0o700 },
-      );
+  const recordPath = path.join(backupDir, `${stamp}.json`);
+  // Save the undo record even if a later action throws.
+  try {
+    for (const act of actionsToRun) {
+      if (act.kind === "global_github_headers_helper") {
+        const ghPlan = planGlobalGithubHeadersHelper(homeDir, hasGhCli);
+        if (!ghPlan || !ghPlan.hasGhCli) continue;
+        backupGlobalFile(ghPlan.claudeJsonPath, "claude-json");
+        const helperDir = path.dirname(ghPlan.helperScriptPath);
+        fs.mkdirSync(helperDir, { recursive: true, mode: 0o700 });
+        const helperExisted = fs.existsSync(ghPlan.helperScriptPath);
+        if (helperExisted) {
+          backupGlobalFile(ghPlan.helperScriptPath, "gh-helper");
+        } else {
+          record.createdFiles.push(ghPlan.helperScriptPath);
+        }
+        fs.writeFileSync(
+          ghPlan.helperScriptPath,
+          [
+            "#!/bin/sh",
+            'TOKEN="$(gh auth token 2>/dev/null)" || exit 1',
+            '[ -n "$TOKEN" ] || exit 1',
+            `printf '{"Authorization":"Bearer %s"}\\n' "$TOKEN"`,
+            "",
+          ].join("\n"),
+          { mode: 0o700 },
+        );
 
-      const obj = JSON.parse(fs.readFileSync(ghPlan.claudeJsonPath, "utf8"));
-      const patchMap = (map) => {
-        if (!map || typeof map !== "object") return;
-        for (const cfg of Object.values(map)) {
-          if (!cfg || typeof cfg !== "object" || cfg.headersHelper) continue;
-          const authKey =
-            typeof cfg.headers?.Authorization === "string"
-              ? "Authorization"
-              : typeof cfg.headers?.authorization === "string"
-                ? "authorization"
-                : null;
-          if (!authKey || !GH_TOKEN_RE.test(cfg.headers[authKey])) continue;
-          cfg.headersHelper = ghPlan.helperScriptPath;
-          delete cfg.headers[authKey];
-          if (Object.keys(cfg.headers).length === 0) delete cfg.headers;
+        record.helperScriptPath = ghPlan.helperScriptPath;
+        const obj = JSON.parse(fs.readFileSync(ghPlan.claudeJsonPath, "utf8"));
+        const patchMap = (map) => {
+          if (!map || typeof map !== "object") return;
+          for (const cfg of Object.values(map)) {
+            if (!cfg || typeof cfg !== "object" || cfg.headersHelper) continue;
+            const authKey =
+              typeof cfg.headers?.Authorization === "string"
+                ? "Authorization"
+                : typeof cfg.headers?.authorization === "string"
+                  ? "authorization"
+                  : null;
+            if (!authKey || !GH_TOKEN_RE.test(cfg.headers[authKey])) continue;
+            cfg.headersHelper = ghPlan.helperScriptPath;
+            delete cfg.headers[authKey];
+            if (Object.keys(cfg.headers).length === 0) delete cfg.headers;
+          }
+        };
+        forEachMcpMap(obj, patchMap);
+        writeJsonAtomic(ghPlan.claudeJsonPath, obj, 0o600);
+        record.actionsApplied.push("global_github_headers_helper");
+      } else if (act.kind === "global_subagent_ttl") {
+        const settingsPath = path.join(homeDir, ".claude", "settings.json");
+        backupGlobalFile(settingsPath, "settings");
+        let obj = {};
+        if (fs.existsSync(settingsPath)) {
+          obj = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+        } else {
+          fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
         }
-      };
-      patchMap(obj.mcpServers);
-      if (obj.projects && typeof obj.projects === "object") {
-        for (const projCfg of Object.values(obj.projects)) {
-          patchMap(projCfg?.mcpServers);
+        obj.subagentPromptCacheTtl = "1h";
+        writeJsonAtomic(settingsPath, obj);
+        record.actionsApplied.push("global_subagent_ttl");
+      } else if (act.kind === "prune_unused_skills" && pruneUnusedSkills) {
+        const skillsRoot = path.join(homeDir, ".claude", "skills");
+        // Outside skills/ so Claude Code cannot discover them.
+        const disabledRoot = path.join(
+          homeDir,
+          ".claude",
+          DISABLED_SKILLS_DIRNAME,
+        );
+        fs.mkdirSync(disabledRoot, { recursive: true });
+        for (const sk of act.skills ?? []) {
+          const from = path.join(skillsRoot, sk.dirName);
+          const to = path.join(disabledRoot, sk.dirName);
+          if (fs.existsSync(from) && !fs.existsSync(to)) {
+            fs.renameSync(from, to);
+            record.movedDirs.push({ from, to });
+          }
         }
-      }
-      fs.writeFileSync(ghPlan.claudeJsonPath, `${JSON.stringify(obj, null, 2)}\n`, {
-        mode: 0o600,
-      });
-      record.actionsApplied.push("global_github_headers_helper");
-    } else if (act.kind === "global_subagent_ttl") {
-      const settingsPath = path.join(homeDir, ".claude", "settings.json");
-      backupGlobalFile(settingsPath, "settings");
-      let obj = {};
-      if (fs.existsSync(settingsPath)) {
-        obj = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-      } else {
-        fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-      }
-      obj.subagentPromptCacheTtl = "1h";
-      fs.writeFileSync(settingsPath, `${JSON.stringify(obj, null, 2)}\n`, "utf8");
-      record.actionsApplied.push("global_subagent_ttl");
-    } else if (act.kind === "prune_unused_skills" && pruneUnusedSkills) {
-      const skillsRoot = path.join(homeDir, ".claude", "skills");
-      const disabledRoot = path.join(skillsRoot, ".disabled");
-      fs.mkdirSync(disabledRoot, { recursive: true });
-      for (const sk of act.skills ?? []) {
-        const from = path.join(skillsRoot, sk.dirName);
-        const to = path.join(disabledRoot, sk.dirName);
-        if (fs.existsSync(from) && !fs.existsSync(to)) {
-          fs.renameSync(from, to);
-          record.movedDirs.push({ from, to });
+        if (record.movedDirs.length > 0) {
+          record.actionsApplied.push("prune_unused_skills:global");
         }
-      }
-      if (record.movedDirs.length > 0) {
-        record.actionsApplied.push("prune_unused_skills:global");
       }
     }
+  } finally {
+    if (
+      record.backups.length > 0 ||
+      record.createdFiles.length > 0 ||
+      record.movedDirs.length > 0
+    ) {
+      for (const b of record.backups) b.afterHash = fileHash(b.target);
+      record.createdHashes = Object.fromEntries(
+        record.createdFiles.map((f) => [f, fileHash(f)]),
+      );
+      fs.writeFileSync(recordPath, `${JSON.stringify(record, null, 2)}\n`, {
+        mode: 0o600,
+      });
+    }
   }
-
   if (record.actionsApplied.length === 0) return null;
-  for (const b of record.backups) b.afterHash = fileHash(b.target);
-  record.createdHashes = Object.fromEntries(record.createdFiles.map((f) => [f, fileHash(f)]));
-  const recordPath = path.join(backupDir, `${stamp}.json`);
-  fs.writeFileSync(recordPath, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
   return {
     backupRecord: recordPath,
     actionsApplied: record.actionsApplied,
@@ -924,12 +1082,17 @@ export function undoGlobalFixes(homeDir = os.homedir()) {
   const removedFiles = [];
 
   // Claude Code rewrites ~/.claude.json often: never overwrite changes made after apply.
+  const canRevertKeys = (tag) =>
+    tag === "settings" || (tag === "claude-json" && record.helperScriptPath);
+  const isChanged = (f, h) => h !== undefined && fileHash(f) !== h;
   const changed = [
     ...(record.backups ?? [])
-      .filter((b) => b?.afterHash !== undefined && fileHash(b.target) !== b.afterHash)
+      .filter((b) => isChanged(b.target, b.afterHash) && !canRevertKeys(b.tag))
       .map((b) => `${b.target} (backup: ${b.backupPath})`),
     ...Object.entries(record.createdHashes ?? {})
-      .filter(([f, h]) => fileHash(f) !== h)
+      .filter(
+        ([f, h]) => isChanged(f, h) && !canRevertKeys(record.createdTags?.[f]),
+      )
       .map(([f]) => f),
   ];
   if (changed.length > 0) {
@@ -939,6 +1102,13 @@ export function undoGlobalFixes(homeDir = os.homedir()) {
   }
 
   for (const b of record.backups ?? []) {
+    if (isChanged(b.target, b.afterHash)) {
+      if (revertOwnKeys(b.tag, b.target, b.backupPath, record))
+        restoredFiles.push(b.target);
+      if (b.backupPath && fs.existsSync(b.backupPath))
+        fs.unlinkSync(b.backupPath);
+      continue;
+    }
     if (b?.backupPath && fs.existsSync(b.backupPath)) {
       fs.mkdirSync(path.dirname(b.target), { recursive: true });
       fs.copyFileSync(b.backupPath, b.target);
@@ -947,6 +1117,11 @@ export function undoGlobalFixes(homeDir = os.homedir()) {
     }
   }
   for (const f of record.createdFiles ?? []) {
+    if (isChanged(f, record.createdHashes?.[f])) {
+      if (revertOwnKeys(record.createdTags?.[f], f, null, record))
+        restoredFiles.push(f);
+      continue;
+    }
     if (fs.existsSync(f)) {
       fs.unlinkSync(f);
       removedFiles.push(f);
@@ -958,7 +1133,11 @@ export function undoGlobalFixes(homeDir = os.homedir()) {
       fs.renameSync(m.to, m.from);
       restoredFiles.push(m.from);
       const p = path.dirname(m.to);
-      if (path.basename(p) === ".disabled" && fs.existsSync(p) && fs.readdirSync(p).length === 0) {
+      if (
+        path.basename(p) === DISABLED_SKILLS_DIRNAME &&
+        fs.existsSync(p) &&
+        fs.readdirSync(p).length === 0
+      ) {
         fs.rmdirSync(p);
       }
     }
@@ -1011,7 +1190,9 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
     });
 
   const eligibleProjectActions = plan.projectActions.filter(
-    (a) => a.risk === "safe" || (a.kind === "prune_unused_skills" && pruneUnusedSkills),
+    (a) =>
+      a.risk === "safe" ||
+      (a.kind === "prune_unused_skills" && pruneUnusedSkills),
   );
 
   // Pre-validate symlink safety for every planned project target BEFORE creating backup snapshot.
@@ -1033,11 +1214,7 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
 
   if (eligibleProjectActions.length === 0) {
     return {
-      status: globalResult
-        ? "applied"
-        : primaryRel
-          ? "noop"
-          : "no_claude_md",
+      status: globalResult ? "applied" : primaryRel ? "noop" : "no_claude_md",
       primaryFile: primaryRel,
       backupDir: null,
       archiveFile: null,
@@ -1056,7 +1233,8 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
     };
   }
 
-  const { backupRelDir, backupAbsDir, backupFilesDir } = createBackupSnapshotDir(absRoot);
+  const { backupRelDir, backupAbsDir, backupFilesDir } =
+    createBackupSnapshotDir(absRoot);
   const manifest = {
     version: 1,
     kind: "remediation_apply",
@@ -1081,20 +1259,30 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
   const trackBackup = (rel) => {
     if (backedUpSet.has(rel)) return false;
     backedUpSet.add(rel);
-    const existed = fs.existsSync(assertInsideRoot(absRoot, path.join(absRoot, rel)));
+    const existed = fs.existsSync(
+      assertInsideRoot(absRoot, path.join(absRoot, rel)),
+    );
     backupFile(absRoot, rel, backupFilesDir, manifest);
     return existed;
   };
 
   // Primary instruction file unified transformation (single read + single write)
   const hasPrimaryAction = eligibleProjectActions.some((a) =>
-    ["volatile_header", "promote_workflow_to_skill", "slim_instructions"].includes(a.kind),
+    [
+      "volatile_header",
+      "promote_workflow_to_skill",
+      "slim_instructions",
+    ].includes(a.kind),
   );
   if (primaryRel && hasPrimaryAction) {
-    const primaryAbs = assertInsideRoot(absRoot, path.join(absRoot, primaryRel));
+    const primaryAbs = assertInsideRoot(
+      absRoot,
+      path.join(absRoot, primaryRel),
+    );
     const originalContent = fs.readFileSync(primaryAbs, "utf8");
     const beforeTokens = estimateTokens(originalContent);
-    const isClaudeMd = primaryRel === "CLAUDE.md" || primaryRel === ".claude/CLAUDE.md";
+    const isClaudeMd =
+      primaryRel === "CLAUDE.md" || primaryRel === ".claude/CLAUDE.md";
     const info = computePrimaryInstructionPlan(
       absRoot,
       primaryRel,
@@ -1119,13 +1307,20 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
       }
       workingContent = keptLines.join(newline);
       const archiveRel = "docs/volatile-metadata.md";
-      const archiveAbs = assertInsideRoot(absRoot, path.join(absRoot, archiveRel));
+      const archiveAbs = assertInsideRoot(
+        absRoot,
+        path.join(absRoot, archiveRel),
+      );
       const existed = trackBackup(archiveRel);
       fs.mkdirSync(path.dirname(archiveAbs), { recursive: true });
       const header = fs.existsSync(archiveAbs)
         ? `${fs.readFileSync(archiveAbs, "utf8").trimEnd()}\n\n`
         : `# Volatile Metadata (moved from ${primaryRel})\n\n`;
-      fs.writeFileSync(archiveAbs, `${header}${movedLines.join("\n")}\n`, "utf8");
+      fs.writeFileSync(
+        archiveAbs,
+        `${header}${movedLines.join("\n")}\n`,
+        "utf8",
+      );
       (existed ? modifiedFiles : createdFiles).add(archiveRel);
       volatileArchiveFile = archiveRel;
       movedLineNumbers = info.volatileToMove.map((m) => m.line);
@@ -1145,7 +1340,10 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
       const offloadedSet = new Set(
         info.offloadedSections.map((o) => `${o.heading}::${o.tokens}`),
       );
-      const sections = splitMarkdownSectionsWithText(workingContent, primaryRel);
+      const sections = splitMarkdownSectionsWithText(
+        workingContent,
+        primaryRel,
+      );
       const keptBlocks = [];
       const skillPointers = [];
       const archivePointers = [];
@@ -1157,7 +1355,10 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
           const p = promotableByKey.get(key);
           const skillDirRel = path.join(".claude", "skills", p.slug);
           const skillRel = path.join(skillDirRel, "SKILL.md");
-          const skillAbs = assertInsideRoot(absRoot, path.join(absRoot, skillRel));
+          const skillAbs = assertInsideRoot(
+            absRoot,
+            path.join(absRoot, skillRel),
+          );
           const existed = trackBackup(skillRel);
           if (!fs.existsSync(path.dirname(skillAbs))) {
             manifest.createdDirs.push(skillDirRel);
@@ -1168,7 +1369,9 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
             buildSkillContentFromSection(p, primaryRel),
             "utf8",
           );
-          (existed ? modifiedFiles : createdFiles).add(skillRel.replace(/\\/g, "/"));
+          (existed ? modifiedFiles : createdFiles).add(
+            skillRel.replace(/\\/g, "/"),
+          );
           promotedSkills.push(skillRel.replace(/\\/g, "/"));
           skillPointers.push(
             `- **${p.heading}** (${p.tokens.toLocaleString()}t → skill) → \`.claude/skills/${p.slug}/SKILL.md\``,
@@ -1192,8 +1395,14 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
       if (archivedSections.length > 0) {
         const docsArchiveRel = "docs/context-archive.md";
         const docsIndexRel = "docs/INDEX.md";
-        const archiveAbs = assertInsideRoot(absRoot, path.join(absRoot, docsArchiveRel));
-        const indexAbs = assertInsideRoot(absRoot, path.join(absRoot, docsIndexRel));
+        const archiveAbs = assertInsideRoot(
+          absRoot,
+          path.join(absRoot, docsArchiveRel),
+        );
+        const indexAbs = assertInsideRoot(
+          absRoot,
+          path.join(absRoot, docsIndexRel),
+        );
         const archExisted = trackBackup(docsArchiveRel);
         const idxExisted = trackBackup(docsIndexRel);
         fs.mkdirSync(path.dirname(archiveAbs), { recursive: true });
@@ -1232,9 +1441,10 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
       const pointerLines = [...skillPointers, ...archivePointers];
       const pointerBlock =
         pointerLines.length > 0
-          ? ["## On-Demand Context (`@docs/` / `.claude/skills/`)", ...pointerLines].join(
-              "\n",
-            )
+          ? [
+              "## On-Demand Context (`@docs/` / `.claude/skills/`)",
+              ...pointerLines,
+            ].join("\n")
           : "";
       workingContent = `${[...keptBlocks, pointerBlock].filter(Boolean).join("\n\n").trim()}\n`;
     }
@@ -1304,8 +1514,11 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
       (a) => a.kind === "prune_unused_skills" && a.scope === "project",
     );
     if (pruneAct) {
-      const disabledRelDir = path.join(".claude", "skills", ".disabled");
-      const disabledAbsDir = assertInsideRoot(absRoot, path.join(absRoot, disabledRelDir));
+      const disabledRelDir = path.join(".claude", DISABLED_SKILLS_DIRNAME);
+      const disabledAbsDir = assertInsideRoot(
+        absRoot,
+        path.join(absRoot, disabledRelDir),
+      );
       fs.mkdirSync(disabledAbsDir, { recursive: true });
       for (const sk of pruneAct.skills ?? []) {
         const fromRel = path.join(".claude", "skills", sk.dirName);
@@ -1322,7 +1535,8 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
           totalSavedTokens += sk.l1Tokens ?? 0;
         }
       }
-      if (prunedSkills.length > 0) actionsApplied.push("prune_unused_skills:project");
+      if (prunedSkills.length > 0)
+        actionsApplied.push("prune_unused_skills:project");
     }
   }
 
@@ -1374,7 +1588,8 @@ export function installDoctorSkill({
     const dirRel = path.join(".claude", "skills", "leakmeter-doctor");
     const fileRel = path.join(dirRel, "SKILL.md");
     const fileAbs = assertInsideRoot(absRoot, path.join(absRoot, fileRel));
-    const { backupRelDir, backupAbsDir, backupFilesDir } = createBackupSnapshotDir(absRoot);
+    const { backupRelDir, backupAbsDir, backupFilesDir } =
+      createBackupSnapshotDir(absRoot);
     const manifest = {
       version: 1,
       kind: "doctor_skill_install",
@@ -1385,7 +1600,8 @@ export function installDoctorSkill({
     };
     const existed = fs.existsSync(fileAbs);
     backupFile(absRoot, fileRel, backupFilesDir, manifest);
-    if (!fs.existsSync(path.dirname(fileAbs))) manifest.createdDirs.push(dirRel);
+    if (!fs.existsSync(path.dirname(fileAbs)))
+      manifest.createdDirs.push(dirRel);
     fs.mkdirSync(path.dirname(fileAbs), { recursive: true });
     fs.writeFileSync(fileAbs, skillBody, "utf8");
     writeSnapshotManifest(absRoot, backupAbsDir, manifest);
@@ -1397,7 +1613,13 @@ export function installDoctorSkill({
     };
   }
 
-  const dest = path.join(homeDir, ".claude", "skills", "leakmeter-doctor", "SKILL.md");
+  const dest = path.join(
+    homeDir,
+    ".claude",
+    "skills",
+    "leakmeter-doctor",
+    "SKILL.md",
+  );
   let backupPath = null;
   const existed = fs.existsSync(dest);
   if (existed) {
@@ -1420,15 +1642,20 @@ export function buildDoctorPrompt(plan, options = {}) {
     (a) => `- [${a.risk}] ${lang === "en" ? a.titleEn : a.titleKo}`,
   );
   const globLines = (plan?.globalActions ?? []).map(
-    (a) => `- [${a.optInFlag ?? "--global"}] ${lang === "en" ? a.titleEn : a.titleKo}`,
+    (a) =>
+      `- [${a.optInFlag ?? "--global"}] ${lang === "en" ? a.titleEn : a.titleKo}`,
   );
   if (lang === "en") {
     return [
       "Run a closed-loop Leakmeter optimization on this repository:",
       "1. Run `leakmeter report --json` and `leakmeter fix --plan --json`.",
       "2. Apply safe project fixes with `leakmeter fix --apply` (creates `.leakmeter-backup`).",
-      projLines.length > 0 ? "Detected project actions:\n" + projLines.join("\n") : "No structural project bloat detected.",
-      globLines.length > 0 ? "Optional global actions (ask me first):\n" + globLines.join("\n") : "",
+      projLines.length > 0
+        ? "Detected project actions:\n" + projLines.join("\n")
+        : "No structural project bloat detected.",
+      globLines.length > 0
+        ? "Optional global actions (ask me first):\n" + globLines.join("\n")
+        : "",
       "3. Review remaining long prose without dropping any Never/Always/Must/security/build/test invariants.",
       "4. Re-run `leakmeter --project-only --json` and report exact Before -> After numbers.",
     ]
@@ -1439,8 +1666,12 @@ export function buildDoctorPrompt(plan, options = {}) {
     "이 저장소에 Leakmeter 폐루프 최적화를 진행해줘:",
     "1. `leakmeter report --json`과 `leakmeter fix --plan --json`으로 현재 상태를 측정해.",
     "2. 안전한 프로젝트 보완은 `leakmeter fix --apply`로 적용해(`.leakmeter-backup` 자동 생성).",
-    projLines.length > 0 ? "감지된 프로젝트 보완 항목:\n" + projLines.join("\n") : "구조적 프로젝트 비대화 항목 없음.",
-    globLines.length > 0 ? "선택적 전역 항목(먼저 물어보고 진행):\n" + globLines.join("\n") : "",
+    projLines.length > 0
+      ? "감지된 프로젝트 보완 항목:\n" + projLines.join("\n")
+      : "구조적 프로젝트 비대화 항목 없음.",
+    globLines.length > 0
+      ? "선택적 전역 항목(먼저 물어보고 진행):\n" + globLines.join("\n")
+      : "",
     "3. 남은 장문 규칙은 Never/Always/Must/보안/빌드/테스트 핵심 규칙을 100% 보존하며 압축해.",
     "4. `leakmeter --project-only --json`으로 재측정해 Before -> After 수치를 보고해.",
   ]
@@ -1460,12 +1691,10 @@ export function formatRemediationPlan(plan, options = {}) {
   };
 
   if (!plan || plan.allActions.length === 0) {
-    return (
-      c.green(
-        lang === "en"
-          ? "No automated remediation actions queued.\n"
-          : "자동 보완 대기 항목이 없습니다.\n",
-      )
+    return c.green(
+      lang === "en"
+        ? "No automated remediation actions queued.\n"
+        : "자동 보완 대기 항목이 없습니다.\n",
     );
   }
 
@@ -1482,12 +1711,15 @@ export function formatRemediationPlan(plan, options = {}) {
   lines.push(c.dim("─".repeat(72)));
 
   for (const a of plan.projectActions) {
-    const badge = a.risk === "safe" ? c.green("[PROJECT]") : c.yellow("[OPT-IN]");
+    const badge =
+      a.risk === "safe" ? c.green("[PROJECT]") : c.yellow("[OPT-IN]");
     const save =
       a.estimatedSavedTokens > 0
         ? c.green(` (-${a.estimatedSavedTokens.toLocaleString()}t)`)
         : "";
-    lines.push(`  ${badge} ${c.bold(lang === "en" ? a.titleEn : a.titleKo)}${save}`);
+    lines.push(
+      `  ${badge} ${c.bold(lang === "en" ? a.titleEn : a.titleKo)}${save}`,
+    );
     lines.push(`           ${c.dim(lang === "en" ? a.detailEn : a.detailKo)}`);
   }
 
@@ -1496,7 +1728,9 @@ export function formatRemediationPlan(plan, options = {}) {
       a.estimatedSavedTokens > 0
         ? c.green(` (-${a.estimatedSavedTokens.toLocaleString()}t)`)
         : "";
-    lines.push(`  ${c.yellow("[GLOBAL]")}  ${c.bold(lang === "en" ? a.titleEn : a.titleKo)}${save}`);
+    lines.push(
+      `  ${c.yellow("[GLOBAL]")}  ${c.bold(lang === "en" ? a.titleEn : a.titleKo)}${save}`,
+    );
     lines.push(`           ${c.dim(lang === "en" ? a.detailEn : a.detailKo)}`);
   }
 

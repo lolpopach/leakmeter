@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { defaultStatuslineCacheDir } from "./limitLog.mjs";
 import {
   computeCacheWriteSurchargeUsd,
   computeLayerWriteSurchargeUsd,
@@ -345,7 +346,7 @@ function buildPrescriptions({
 const CLAUDE_PARSE_CACHE_VERSION = 6;
 
 function claudeParseCachePath(claudeProjectsDir, cacheDir) {
-  const dir = cacheDir ?? path.join(os.tmpdir(), "leakmeter-statusline-cache");
+  const dir = cacheDir ?? defaultStatuslineCacheDir();
   let h = 0;
   for (const ch of path.resolve(claudeProjectsDir)) h = (Math.imul(h, 31) + ch.charCodeAt(0)) | 0;
   return path.join(dir, `claude-parse-v${CLAUDE_PARSE_CACHE_VERSION}-${(h >>> 0).toString(36)}.json`);

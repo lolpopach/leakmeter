@@ -2,7 +2,7 @@
 Leakmeter by ERA — Claude Code·Codex·OpenCode의 프롬프트 캐시 누수(중도 붕괴, 서브에이전트 적중률, TTL 만료)와 구독 한도 관찰값을 로컬 로그로 계측하는 0-upload CLI(`npm i -g leakmeter`) + 공유 카드 웹 + Orca 플러그인.
 
 ## 어디에 뭐가 있나
-- `packages/cli/src/`: 무의존성 Node 22+ CLI — `statusline`, `watch`, `fix`, `report`, `sessionAudit`(파싱·캐시), `scanner`(설정 진단), `applyDiet`(`--apply`/`--undo`), `limitLog`, `pricing`
+- `packages/cli/src/`: 무의존성 Node 22+ CLI — `statusline`, `watch`, `fix`, `report`, `sessionAudit`(파싱·캐시), `scanner`(설정 진단), `applyDiet`(백업·`--undo`), `remediate`(`fix --plan/--apply/--global`), `skills`(+`data/skill-catalog.json`), `limitLog`, `pricing`. 캐시·한도 로그는 `~/.cache/leakmeter`(XDG)
 - `packages/orca-plugin/`: Orca v2 플러그인(trusted-worker가 `leakmeter report --json` 실행)
 - `src/`: Next.js 정적 웹(랜딩 + `#report=` 공유 카드 뷰어), `worker/`: Cloudflare Worker, `tests/`: Vitest
 - `.github/workflows/publish.yml`: `v*` 태그 → npm Trusted Publishing
@@ -15,10 +15,12 @@ Leakmeter by ERA — Claude Code·Codex·OpenCode의 프롬프트 캐시 누수(
 - 날짜만 있는 frontmatter는 INFO(낮은 영향), `fix --apply` 기본 제외
 - `DEFAULT_WEB_VIEWER_URL = ""`(개인 도메인 없음). 홈 디렉터리는 프로젝트로 걸지 않음
 - 디자인: 종이 `#F1ECE2`·잉크 `#16140F`·신호 빨강 `#D9412B`, 도면 격자, Instrument Serif + IBM Plex
+- 자동 보완 안전장치: 백업 폴더 자동 `.gitignore`, `--undo`는 적용 뒤 바뀐 파일이 있으면 거부(전역 JSON은 leakmeter 키만 되돌림), `.mcp.json` 시크릿 치환은 env가 이미 있을 때만, 전역 수정은 `--global` 옵트인, 미사용 스킬은 `skills.disabled/`로 이동
+- 웹은 사용 통계를 받지 않음(`/api/stats` 삭제)
 - 메뉴바 앱 보류. T3 Code는 상태줄을 못 그려서 프로젝트 스크립트 버튼(`leakmeter watch .`)으로 연결
 
 ## 지금 상태
-- npm `leakmeter` 0.1.3 배포(CI). 파싱 캐시로 `watch` ~0.12s, 캐시 결과는 비캐시와 바이트 동일 검증
+- npm `leakmeter` 0.1.4 배포(CI). v5.1 자동 보완(`fix`/`skills`/`doctor`)은 커밋됨, 미배포. 파싱 캐시로 `watch` ~0.12s, 캐시 결과는 비캐시와 바이트 동일 검증
 - `watch` 설정 진단은 항목마다 쉬운 설명 + "→ 할 일" 표시
 - 미검증: 실제 Orca 안 로딩, 실사용 구독 세션에서 `rate_limits`·`prompt_cache` 수신
 

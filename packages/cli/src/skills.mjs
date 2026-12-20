@@ -630,8 +630,8 @@ function buildTokenImpactLabel(entry, lang) {
       : "LSP 코드인텔 (MCP 0t)";
   }
   return lang === "en"
-    ? "Lightweight skill (L1 ~40t · MCP 0t)"
-    : "경량 스킬 (L1 ~40t · MCP 0t)";
+    ? "Lightweight skill (only its short description stays loaded · MCP 0t)"
+    : "경량 스킬 (짧은 설명만 상시 로드 · MCP 0t)";
 }
 
 export function analyzeSkills(options = {}) {

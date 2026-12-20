@@ -9,7 +9,8 @@ export const OBSERVATION_MAX_BYTES = 256 * 1024;
 export const OBSERVATION_MAX_ENTRIES = 2000;
 
 export function defaultStatuslineCacheDir() {
-  return path.join(os.tmpdir(), "leakmeter-statusline-cache");
+  // Not os.tmpdir(): macOS clears it on restart, which wipes the rate-limit observation log.
+  return path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "leakmeter");
 }
 
 export function observationLogPath(cacheDir = defaultStatuslineCacheDir()) {

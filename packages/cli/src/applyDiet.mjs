@@ -387,7 +387,7 @@ export function undoLastDiet(targetDir = ".") {
     }
   }
 
-  // Restore any moved directories (e.g. pruned skills moved into .disabled/) in reverse order.
+  // Restore any moved directories (e.g. pruned skills moved into skills.disabled/) in reverse order.
   const movedDirs = Array.isArray(manifest.movedDirs) ? [...manifest.movedDirs].reverse() : [];
   for (const item of movedDirs) {
     if (!item || typeof item.from !== "string" || typeof item.to !== "string") continue;
@@ -401,7 +401,7 @@ export function undoLastDiet(targetDir = ".") {
       if (
         disabledParent !== absRoot &&
         fs.existsSync(disabledParent) &&
-        path.basename(disabledParent) === ".disabled" &&
+        (path.basename(disabledParent) === ".disabled" || path.basename(disabledParent) === "skills.disabled") &&
         fs.readdirSync(disabledParent).length === 0
       ) {
         fs.rmdirSync(disabledParent);

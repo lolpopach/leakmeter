@@ -178,12 +178,12 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
       });
       expect(applied.prunedSkills).toContain(".claude/skills/stale-skill");
       expect(fs.existsSync(skillDir)).toBe(false);
-      expect(fs.existsSync(path.join(repo, ".claude/skills/.disabled/stale-skill/SKILL.md"))).toBe(true);
+      expect(fs.existsSync(path.join(repo, ".claude/skills.disabled/stale-skill/SKILL.md"))).toBe(true);
 
       // Undo restores it back to .claude/skills/stale-skill
       undoLastDiet(repo);
       expect(fs.existsSync(path.join(skillDir, "SKILL.md"))).toBe(true);
-      expect(fs.existsSync(path.join(repo, ".claude/skills/.disabled"))).toBe(false);
+      expect(fs.existsSync(path.join(repo, ".claude/skills.disabled"))).toBe(false);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
@@ -236,6 +236,36 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
       undoGlobalFixes(home);
       expect(fs.readFileSync(path.join(home, ".claude.json"), "utf8")).toBe(origClaudeJson);
       expect(fs.existsSync(helperPath)).toBe(false);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("global --undo reverts only leakmeter's keys when Claude Code rewrote ~/.claude.json after apply", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lm-global-rw-"));
+    const home = path.join(tmp, "home");
+    const repo = path.join(tmp, "repo");
+    fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
+    fs.mkdirSync(repo, { recursive: true });
+    const auth = "Bearer gho_TestSecretTokenValue1234567890AB";
+    const claudeJson = path.join(home, ".claude.json");
+    fs.writeFileSync(
+      claudeJson,
+      JSON.stringify({ mcpServers: { github: { type: "http", url: "https://x/mcp/", headers: { Authorization: auth } } } }),
+    );
+    try {
+      applyRemediationPlan(repo, { homeDir: home, global: true, hasGhCli: true });
+      // Claude Code writes its own state into the file after apply.
+      const rewritten = JSON.parse(fs.readFileSync(claudeJson, "utf8"));
+      rewritten.numStartups = 42;
+      fs.writeFileSync(claudeJson, JSON.stringify(rewritten));
+
+      undoGlobalFixes(home);
+      const after = JSON.parse(fs.readFileSync(claudeJson, "utf8"));
+      expect(after.numStartups).toBe(42);
+      expect(after.mcpServers.github.headers.Authorization).toBe(auth);
+      expect(after.mcpServers.github.headersHelper).toBeUndefined();
+      expect(fs.readdirSync(home).filter((f) => f.includes("leakmeter-backup"))).toEqual([]);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
