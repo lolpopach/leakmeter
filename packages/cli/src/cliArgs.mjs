@@ -67,6 +67,14 @@ export function checkArgs(command, argv) {
   const used = new Set();
   const paths = [];
   for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--") {
+      out.push("--");
+      for (let j = i + 1; j < argv.length; j++) {
+        paths.push(argv[j]);
+        out.push(argv[j]);
+      }
+      break;
+    }
     const eq = argv[i].startsWith("--") ? argv[i].indexOf("=") : -1;
     const name = eq > 0 ? argv[i].slice(0, eq) : argv[i];
     const inline = eq > 0 ? argv[i].slice(eq + 1) : null;

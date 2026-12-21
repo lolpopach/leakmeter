@@ -26,6 +26,7 @@ export const DOCTOR_SKILL_CONTENT: string;
 export interface RemediationPlan {
   targetDir: string;
   primaryFile: string | null;
+  fileHashes?: Record<string, string | null>;
   projectActions: RemediationAction[];
   globalActions: RemediationAction[];
   allActions: RemediationAction[];
@@ -110,3 +111,15 @@ export function formatRemediationPlan(
   plan: RemediationPlan,
   options?: { lang?: "ko" | "en"; color?: boolean },
 ): string;
+
+export function findPrunableSkills(options: {
+  absRoot: string;
+  homeDir: string;
+  telemetry?: Record<string, unknown> | null;
+  scan?: Record<string, unknown>;
+  projectOnly?: boolean;
+  claudeProjectsDir?: string;
+  parseCacheDir?: string;
+  skillsAudit?: Record<string, unknown>;
+  nowMs?: number;
+}): Array<Record<string, unknown>>;

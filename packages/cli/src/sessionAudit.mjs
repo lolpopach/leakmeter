@@ -727,6 +727,12 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
   let totalBytesScanned = 0;
   let loginFilesCount = 0;
   let apiKeyFilesCount = 0;
+  let earliestLogMs = null;
+  const noteLogMs = (ms) => {
+    if (typeof ms === "number" && Number.isFinite(ms) && ms > 0) {
+      earliestLogMs = earliestLogMs === null ? ms : Math.min(earliestLogMs, ms);
+    }
+  };
 
   // Never pollute ~/.cache/leakmeter when callers pass a temp projects directory without an explicit cacheDir.
   const skipDefaultCacheForTmp = cacheDir == null && isPathInsideTmpDir(claudeProjectsDir);
@@ -742,7 +748,10 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
   for (const filePath of jsonlFiles) {
     try {
       const stat = fs.statSync(filePath);
-      if (stat.mtimeMs < cutoffMs - 86_400_000) continue;
+      if (stat.mtimeMs < cutoffMs - 86_400_000) {
+        noteLogMs(stat.mtimeMs);
+        continue;
+      }
       const dirMatched = claudeDirMatchesFilter(filePath, claudeProjectsDir, filterCandidates);
       if (filterCandidates && !dirMatched) {
         if (oldCache[filePath]) newCache[filePath] = oldCache[filePath];
@@ -883,7 +892,8 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
   let toolCallCount = 0;
 
   for (const br of bMap.values()) {
-    const [, , , toolName, skillName, mcpServer, editedExt, bashVerb] = br;
+    const [, tsMs, , toolName, skillName, mcpServer, editedExt, bashVerb] = br;
+    noteLogMs(tsMs);
     if (toolName) toolCallCount++; // slash-command rows have no tool
     if (toolName) toolCounts.set(toolName, (toolCounts.get(toolName) ?? 0) + 1);
     if (skillName) skillCounts.set(skillName, (skillCounts.get(skillName) ?? 0) + 1);
@@ -895,6 +905,7 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
   let toolResultCount = 0;
   let toolErrorCount = 0;
   for (const rr of rMap.values()) {
+    noteLogMs(rr[1]);
     toolResultCount++;
     if (rr[3] === 1) toolErrorCount++;
   }
@@ -910,6 +921,7 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
     toolErrorCount,
     toolErrorRatePct:
       toolResultCount > 0 ? Number(((toolErrorCount / toolResultCount) * 100).toFixed(1)) : 0,
+    ...(earliestLogMs !== null ? { earliestLogMs } : {}),
   };
 
   const diagReasons = new Map();
@@ -991,7 +1003,10 @@ function readCodexTurns({ codexSessionsDir, cutoffMs, nowMs, filterCwd }) {
   for (const filePath of jsonlFiles) {
     try {
       const stat = fs.statSync(filePath);
-      if (stat.mtimeMs < cutoffMs - 86_400_000) continue;
+      if (stat.mtimeMs < cutoffMs - 86_400_000) {
+        noteLogMs(stat.mtimeMs);
+        continue;
+      }
       filesScanned++;
       totalBytesScanned += stat.size;
 

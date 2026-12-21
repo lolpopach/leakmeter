@@ -104,13 +104,17 @@ async function runStatuslineSubcommand(argv) {
     else if (a === "--color") opts.color = true;
     else if (a === "--no-color") opts.color = false;
     else if (a === "--lang" && argv[i + 1]) opts.lang = argv[++i];
-    else if (a.startsWith("--lang=")) opts.lang = a.split("=")[1];
+    else if (a.startsWith("--lang=")) opts.lang = a.slice("--lang=".length);
     else if (a === "--transcript" && argv[i + 1]) opts.transcriptPath = argv[++i];
-    else if (a.startsWith("--transcript=")) opts.transcriptPath = a.split("=")[1];
+    else if (a.startsWith("--transcript=")) opts.transcriptPath = a.slice("--transcript=".length);
     else if (a === "--session-id" && argv[i + 1]) opts.sessionId = argv[++i];
+    else if (a.startsWith("--session-id=")) opts.sessionId = a.slice("--session-id=".length);
     else if (a === "--command" && argv[i + 1]) opts.command = argv[++i];
+    else if (a.startsWith("--command=")) opts.command = a.slice("--command=".length);
     else if (a === "--home-dir" && argv[i + 1]) opts.homeDir = argv[++i];
+    else if (a.startsWith("--home-dir=")) opts.homeDir = a.slice("--home-dir=".length);
     else if (a === "--cache-dir" && argv[i + 1]) opts.cacheDir = argv[++i];
+    else if (a.startsWith("--cache-dir=")) opts.cacheDir = a.slice("--cache-dir=".length);
   }
 
   if (opts.help) {
@@ -242,6 +246,10 @@ async function runWatchSubcommand(argv) {
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if (a === "--") {
+      if (argv[i + 1]) opts.targetDir = argv[++i];
+      break;
+    }
     if (a === "-h" || a === "--help") opts.help = true;
     else if (a === "--lang" && argv[i + 1]) opts.lang = argv[++i];
     else if (a.startsWith("--lang=")) opts.lang = a.split("=")[1];
@@ -324,6 +332,10 @@ function parseScanArgs(argv) {
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if (a === "--") {
+      if (argv[i + 1]) opts.targetDir = argv[++i];
+      break;
+    }
     if (a === "-h" || a === "--help") opts.help = true;
     else if (a === "-v" || a === "--version") opts.version = true;
     else if (a === "--project-only") opts.projectOnly = true;
@@ -401,6 +413,10 @@ async function runInitSubcommand(argv) {
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if (a === "--") {
+      if (argv[i + 1]) opts.targetDir = argv[++i];
+      break;
+    }
     if (a === "-h" || a === "--help") opts.help = true;
     else if (a === "-y" || a === "--yes") opts.yes = true;
     else if (a === "--apply") opts.apply = true;
@@ -503,6 +519,10 @@ async function runFixSubcommand(argv) {
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if (a === "--") {
+      if (argv[i + 1]) opts.targetDir = argv[++i];
+      break;
+    }
     if (a === "-h" || a === "--help") opts.help = true;
     else if (a === "--plan" || a === "--dry-run") opts.plan = true;
     else if (a === "-i" || a === "--interactive") opts.interactive = true;
@@ -589,6 +609,7 @@ Options:
     codexSessionsDir: opts.codexSessionsDir,
     opencodeDir: opts.opencodeDir,
     homeDir: opts.homeDir,
+    recordObservation: Boolean(opts.apply),
   });
 
   if (opts.plan) {
@@ -719,6 +740,10 @@ async function runSkillsSubcommand(argv) {
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if (a === "--") {
+      if (argv[i + 1]) opts.targetDir = argv[++i];
+      break;
+    }
     if (a === "-h" || a === "--help") opts.help = true;
     else if (a === "--json") opts.json = true;
     else if (a === "--all") opts.showAll = true;
@@ -760,7 +785,7 @@ Options:
     await import("../src/skills.mjs");
 
   if (opts.initTemplate) {
-    const res = scaffoldLocalSkill(opts.targetDir, opts.initTemplate);
+    const res = scaffoldLocalSkill(opts.targetDir, opts.initTemplate, { homeDir: opts.homeDir });
     if (opts.json) {
       await printJson(res);
     } else {
@@ -846,6 +871,10 @@ async function runDoctorSubcommand(argv) {
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if (a === "--") {
+      if (argv[i + 1]) opts.targetDir = argv[++i];
+      break;
+    }
     if (a === "-h" || a === "--help") opts.help = true;
     else if (a === "--install-skill") opts.installSkill = true;
     else if (a === "--project") opts.project = true;
@@ -886,7 +915,7 @@ Options:
     const res = installDoctorSkill({
       targetDir: opts.targetDir,
       homeDir: opts.homeDir,
-      project: opts.project,
+      project: opts.project || opts.projectOnly,
     });
     if (opts.json) {
       await printJson(res);
@@ -1011,7 +1040,7 @@ let rawArgs = process.argv.slice(2);
 const subcmd = rawArgs[0];
 const command = ["init", "statusline", "watch", "fix", "skills", "doctor", "report"].includes(subcmd) ? subcmd : "scan";
 // The status line runs on every turn: an option from another version must not blank it.
-if (command !== "statusline" || rawArgs.includes("--install")) {
+if (command !== "statusline" || rawArgs.some((a) => a === "--install" || a.startsWith("--install="))) {
   try {
     rawArgs = command === "scan" ? checkArgs(command, rawArgs) : [subcmd, ...checkArgs(command, rawArgs.slice(1))];
   } catch (err) {

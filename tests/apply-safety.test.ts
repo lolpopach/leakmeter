@@ -31,7 +31,8 @@ function reset() {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, text);
   };
-  put(path.join(repo, "CLAUDE.md"), `# App\n\n${steps("one")}\n\n${steps("two")}\n\n## Changelog\n- 2026-01-01 a\n- 2026-01-02 b\n- 2026-01-03 c\n\n## Extra history\n@notes/extra.md\n`);
+  const changelog = Array.from({ length: 18 }, (_, i) => `- 2026-01-${String(i + 1).padStart(2, "0")} archived release milestone entry ${i}`).join("\n");
+  put(path.join(repo, "CLAUDE.md"), `# App\n\n${steps("one")}\n\n${steps("two")}\n\n## Changelog\n${changelog}\n\n## Extra history\n@notes/extra.md\n`);
   put(path.join(repo, "docs/INDEX.md"), "# Mine\n- hand written\n");
   put(path.join(repo, "docs/context-archive.md"), "# Old\n- keep me\n");
   put(path.join(repo, ".claude/skills/release-workflow/SKILL.md"), "my own skill\n");

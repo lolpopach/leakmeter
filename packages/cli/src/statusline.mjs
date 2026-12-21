@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { withGlobalJournal } from "./globalJournal.mjs";
+import { parseSettings, withGlobalJournal } from "./globalJournal.mjs";
 import { fileURLToPath } from "node:url";
 import {
   defaultStatuslineCacheDir,
@@ -1281,86 +1281,80 @@ export function installStatusline(options = {}) {
     padding: 0,
   };
 
-  // Recorded, so `leakmeter fix --undo --global` can take it out again.
-  const writeSettings = (settings) =>
-    withGlobalJournal(homeDir, ({ record, writeFile }) => {
+  // Read, validate, and write under one lock so concurrent edits cannot be clobbered,
+  // and recorded so `leakmeter fix --undo --global` can take it out again.
+  return withGlobalJournal(homeDir, ({ record, writeFile }) => {
+    const before = fs.existsSync(settingsPath) ? fs.readFileSync(settingsPath) : null;
+    if (!before) {
       record.statusLineCommand = command;
-      writeFile(settingsPath, "statusline", `${JSON.stringify(settings, null, 2)}\n`);
-      return record.backups[0]?.backupPath ?? null;
-    });
-
-  if (!fs.existsSync(settingsPath)) {
-    writeSettings({ statusLine: statusLineConfig });
-    return {
-      status: "installed",
-      settingsPath,
-      backupPath: null,
-      statusLine: statusLineConfig,
-      binPath: resolvedBinPath,
-      ephemeralPath,
-    };
-  }
-
-  const rawExisting = fs.readFileSync(settingsPath, "utf8");
-  let parsed;
-  try {
-    parsed = rawExisting.trim() ? JSON.parse(rawExisting) : {};
-  } catch (err) {
-    return {
-      status: "invalid_json",
-      settingsPath,
-      backupPath: null,
-      error: err instanceof Error ? err.message : "Invalid JSON",
-      suggestedStatusLine: statusLineConfig,
-    };
-  }
-
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return {
-      status: "invalid_json",
-      settingsPath,
-      backupPath: null,
-      error: "settings.json root is not a JSON object",
-      suggestedStatusLine: statusLineConfig,
-    };
-  }
-
-  if (parsed.statusLine !== undefined && parsed.statusLine !== null) {
-    const ownership = classifyExistingStatusline(parsed.statusLine);
-    if (ownership.isOwn && !ownership.isLegacy) {
+      writeFile(settingsPath, "statusline", `${JSON.stringify({ statusLine: statusLineConfig }, null, 2)}\n`);
       return {
-        status: "already_installed",
-        isExistingOurs: true,
-        isLegacy: false,
+        status: "installed",
         settingsPath,
         backupPath: null,
-        existingStatusLine: parsed.statusLine,
-        statusLine: parsed.statusLine,
+        statusLine: statusLineConfig,
         binPath: resolvedBinPath,
         ephemeralPath,
       };
     }
 
-    return {
-      status: "existing_preserved",
-      isExistingOurs: ownership.isOwn,
-      isLegacy: ownership.isLegacy,
+    let parsed;
+    try {
+      parsed = parseSettings(before.toString("utf8"), settingsPath);
+    } catch (err) {
+      return {
+        status: "invalid_json",
+        settingsPath,
+        backupPath: null,
+        error: err instanceof Error ? err.message : "Invalid JSON",
+        suggestedStatusLine: statusLineConfig,
+      };
+    }
+
+    if (parsed.statusLine !== undefined && parsed.statusLine !== null) {
+      const ownership = classifyExistingStatusline(parsed.statusLine);
+      if (ownership.isOwn && !ownership.isLegacy) {
+        return {
+          status: "already_installed",
+          isExistingOurs: true,
+          isLegacy: false,
+          settingsPath,
+          backupPath: null,
+          existingStatusLine: parsed.statusLine,
+          statusLine: parsed.statusLine,
+          binPath: resolvedBinPath,
+          ephemeralPath,
+        };
+      }
+
+      return {
+        status: "existing_preserved",
+        isExistingOurs: ownership.isOwn,
+        isLegacy: ownership.isLegacy,
+        settingsPath,
+        backupPath: null,
+        existingStatusLine: parsed.statusLine,
+        suggestedStatusLine: statusLineConfig,
+        binPath: resolvedBinPath,
+        ephemeralPath,
+      };
+    }
+
+    record.statusLineCommand = command;
+    writeFile(
       settingsPath,
-      backupPath: null,
-      existingStatusLine: parsed.statusLine,
-      suggestedStatusLine: statusLineConfig,
+      "statusline",
+      `${JSON.stringify({ ...parsed, statusLine: statusLineConfig }, null, 2)}\n`,
+      undefined,
+      before,
+    );
+    return {
+      status: "installed",
+      settingsPath,
+      backupPath: record.backups[0]?.backupPath ?? null,
+      statusLine: statusLineConfig,
       binPath: resolvedBinPath,
       ephemeralPath,
     };
-  }
-
-  const backupPath = writeSettings({ ...parsed, statusLine: statusLineConfig });
-  return {
-    status: "installed",
-    settingsPath,
-    backupPath,
-    statusLine: statusLineConfig,
-    binPath: resolvedBinPath,
-    ephemeralPath,
-  };
+  });
 }

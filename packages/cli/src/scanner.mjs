@@ -78,7 +78,7 @@ export const SECRET_PATTERNS = [
   },
 ];
 
-const BEARER_HEADER_RE = /Authorization\s*:\s*Bearer\s+([A-Za-z0-9._-]{16,})/gi;
+const BEARER_HEADER_RE = /Authorization\s*:\s*(?:Bearer|Basic)\s+([A-Za-z0-9._+/=-]{16,})/gi;
 
 const INLINE_ENV_ASSIGNMENT =
   /(?:^|\s|["'])([A-Z0-9_]*(?:API_KEY|SECRET_KEY|AUTH_TOKEN|ACCESS_TOKEN|PRIVATE_KEY|PASSWORD|DATABASE_URL|SUPABASE_SERVICE_ROLE_KEY|SUPABASE_KEY|NPM_TOKEN|_TOKEN|_KEY))["']?\s*[:=]\s*["']?([^\s"'`,;}{]{12,})(["']?)/g;
@@ -569,16 +569,20 @@ function discoverFiles(targetDir, options = {}) {
 const POINTER_RE =
   /(?:@[a-zA-Z0-9_./-]+\.(?:md|txt|json|ya?ml|ts|tsx|js|py)|(?:\bdocs\/|\b\.claude\/)[a-zA-Z0-9_./-]+)/;
 const CHANGELOG_HEADING_RE =
-  /\b(changelog|history|progress|session\s*log|diary|updates?|recent\s*changes)\b|변경|이력|로그|일지|히스토리|진행\s*기록/i;
+  /\b(changelog|change\s*log|history|session\s*log|diary|recent\s*(?:changes|updates)|release\s*notes|progress\s*(?:log|notes|report|history))\b|^\s*(?:updates?|progress|logs?)\s*$|(?:^|\s)(?:변경\s*(?:이력|내역|사항|기록|로그)|(?:작업|개발|세션|진행)\s*(?:로그|일지|이력|기록)|일지|히스토리)/i;
+export const WORKFLOW_HEADING_RE =
+  /\b(deploy|deployment|release|publish|testing|test\s+guide|workflow|runbook|migration|debug|debugging|ci\/cd|guide|how\s+to|checklist|playbook|procedure)\b|배포|릴리즈|테스트\s*가이드|워크플로|절차|가이드|체크리스트|마이그레이션|디버깅/i;
 const BULLET_DATE_LINE_RE =
   /^\s*[-*•]\s*(?:\*\*)?(?:20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}\/\d{1,2}\s*[:\-–])/;
 // Sections with one of these headings, or with any line that reads like a rule, never leave startup context.
 const CORE_HEADING_RE =
-  /\b(core|invariants?|security|safety|guardrails?|auth|authentication|rules?|commands?|stack|build|tests?|testing|verify|verification|contract|architecture|constraints?|conventions?|guidelines?|setup|env|environment|decisions?|status|state|gotchas?|warnings?|cautions?|on-demand\s+context)\b|보안|안전|인증|권한|필수|핵심|명령|규칙|원칙|주의|경고|금지|검증|결정|컨벤션|현황|상태|빌드|테스트|이어받기/i;
+  /\b(core|invariants?|security|safety|guardrails?|auth|authentication|rules?|commands?|stack|build|tests?|testing|verify|verification|contract|architecture|constraints?|conventions?|guidelines?|working\s+agreements?|team\s+agreements?|coding\s+standards?|style\s+guide|best\s+practices?|setup|env|environment|decisions?|status|state|gotchas?|warnings?|cautions?|on-demand\s+context)\b|보안|안전|인증|권한|필수|핵심|명령|규칙|원칙|주의|경고|금지|검증|결정|컨벤션|현황|상태|빌드|테스트|이어받기|작업\s*방식|협업\s*규칙/i;
 const STRONG_RULE_RE =
-  /\b(never|always|must|do\s+not|don['’]t|critical|warning)\b|절대|반드시|금지|필수|경고|하지\s*(?:말|마|않)/i;
+  /\b(never|always|must|mustn['’]t|do\s+not|don['’]t|critical|warning)\b|절대|반드시|금지|필수|경고|[가-힣]+지\s*(?:말|마|않)/i;
 const RULE_RE =
-  /\b(avoid|only|require[ds]?|mandatory|forbidden|prohibited|cannot|can['’]t|should|shall|ensure|prefer|instead\s+of|unless|important|caution|secrets?|rls|typecheck|security)\b|주의|중요|해야\s*(?:한|함|합|돼|된)|만\s*(?:사용|쓴|써|허용)|하지\s*않|말\s*것|안\s*(?:됨|된다|돼)/i;
+  /\b(avoid|only|require[ds]?|mandatory|forbidden|prohibited|not\s+allowed|disallowed|cannot|can['’]t|won['’]t|shouldn['’]t|should|shall|ensure|prefer|rather\s+than|instead\s+of|unless|important|caution|secrets?|rls|typecheck|security)\b|(?:^|[-*•]\s+)no\s+[a-z]|\bbefore\s+(?:pushing|committing|merging|touching|deploying)\b|\bask\b[^.\n]{0,40}\bbefore\b|\b(?:keep\s+\w+\s+under|leave\s+[\w./-]+\s+alone|use\s+(?:pnpm|yarn|bun|uv|poetry))\b|주의|중요|해야|만\s*(?:사용|쓴|써|허용)|[가-힣]+지\s*(?:말|마|않)|말\s*것|할\s*것|안\s*(?:됨|된다|돼)|(?:세요|십시오|하라|해라|마라|말라)[.!]?\s*$/i;
+const PAIRED_MARKER_RE = /<!--\s*[\w.-]+:(start|end)\b/gi;
+const REF_LINK_DEF_RE = /^\s*\[[^\]^\s][^\]]*\]:\s+\S+/;
 const IMPORT_LINE_RE = /(?:^|\s)@[~\w.][\w./~-]*/;
 export const VOLATILE_CACHE_BREAKER_RE =
   /^(?:updated|last[_\s-]?updated|date|timestamp|git[_\s-]?branch|current[_\s-]?time)\s*[:=]/i;
@@ -643,6 +647,38 @@ export function findVolatileCacheBreakerLines(content, headLimit = 35) {
   return matches;
 }
 
+/** Strips CommonMark inline code spans (single or multi-backtick) on one line. */
+function stripInlineCode(line) {
+  let out = "";
+  for (let i = 0; i < line.length; ) {
+    if (line[i] === "`") {
+      let len = 0;
+      while (line[i + len] === "`") len++;
+      const ticks = "`".repeat(len);
+      let end = i + len;
+      let found = -1;
+      while (end < line.length) {
+        const idx = line.indexOf(ticks, end);
+        if (idx < 0) break;
+        if (line[idx - 1] !== "`" && line[idx + len] !== "`") {
+          found = idx;
+          break;
+        }
+        end = idx + 1;
+      }
+      if (found >= 0) {
+        i = found + len;
+        continue;
+      }
+      out += ticks;
+      i += len;
+    } else {
+      out += line[i++];
+    }
+  }
+  return out;
+}
+
 /** For each line: "fence", "frontmatter", "other" (HTML comment) or null. A "#" there is no heading. */
 export function markdownMask(lines) {
   const mask = new Array(lines.length).fill(null);
@@ -660,7 +696,7 @@ export function markdownMask(lines) {
       if (line.includes("-->")) inComment = false;
       continue;
     }
-    const m = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    const m = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (fence) {
       mask[i] = "fence";
       if (m && m[1][0] === fence[0] && m[1].length >= fence.length && !m[2].trim()) fence = null;
@@ -671,8 +707,9 @@ export function markdownMask(lines) {
       mask[i] = "fence";
       continue;
     }
-    const open = line.replace(/`[^`]*`/g, "").lastIndexOf("<!--");
-    if (open >= 0 && !line.replace(/`[^`]*`/g, "").includes("-->", open)) {
+    const stripped = stripInlineCode(line);
+    const open = stripped.lastIndexOf("<!--");
+    if (open >= 0 && !stripped.includes("-->", open)) {
       inComment = true;
       if (open === 0) mask[i] = "other";
     }
@@ -688,7 +725,9 @@ export function sectionsWithText(content, fileName) {
   let heading = "(Preamble)";
   let level = 0;
   let start = 0;
-  let parentIsCore = false;
+  let h1Core = false;
+  let h2Protected = false;
+  let openMarkers = 0;
 
   const push = (end) => {
     const own = lines.slice(start, end);
@@ -697,17 +736,42 @@ export function sectionsWithText(content, fileName) {
     let fenceLen = 0;
     let maxFence = 0;
     const prose = [];
+    let hasPairedMarker = openMarkers > 0;
     own.forEach((l, i) => {
       if (mask[start + i] === "fence") maxFence = Math.max(maxFence, ++fenceLen);
       else {
         fenceLen = 0;
         prose.push(l);
+        PAIRED_MARKER_RE.lastIndex = 0;
+        let mm;
+        while ((mm = PAIRED_MARKER_RE.exec(l)) !== null) {
+          hasPairedMarker = true;
+          if (mm[1].toLowerCase() === "start") openMarkers++;
+          else openMarkers = Math.max(0, openMarkers - 1);
+        }
       }
     });
     const looksLikeChangelog =
       CHANGELOG_HEADING_RE.test(heading) ||
       prose.filter((l) => BULLET_DATE_LINE_RE.test(l)).length >= 3;
     const isCoreHeading = CORE_HEADING_RE.test(heading);
+    const h1Applies = h1Core && !looksLikeChangelog && !WORKFLOW_HEADING_RE.test(heading);
+    const inheritedCore =
+      (level === 2 && h1Applies) || (level === 3 && (h2Protected || h1Applies));
+    const isProtectedCore =
+      level === 0 ||
+      isCoreHeading ||
+      inheritedCore ||
+      hasPairedMarker ||
+      // Even in a code block: with an unclosed fence, readers disagree on where the code ends.
+      own.some((l) => /^\s*@\S+\.(?:md|txt)\b/.test(l)) ||
+      prose.some(
+        (l) =>
+          IMPORT_LINE_RE.test(l) || // moving an @import would unload what it imports
+          REF_LINK_DEF_RE.test(l) || // reference link definitions may be used by kept sections
+          STRONG_RULE_RE.test(l) ||
+          RULE_RE.test(l),
+      );
     sections.push({
       fileName,
       heading: redactSecrets(heading),
@@ -717,21 +781,15 @@ export function sectionsWithText(content, fileName) {
       lines: own.length,
       hasLargeCodeBlock: maxFence > 22, // 20 lines plus the two fence lines
       looksLikeChangelog,
-      isProtectedCore:
-        level === 0 ||
-        isCoreHeading ||
-        (level === 3 && parentIsCore) ||
-        // Even in a code block: with an unclosed fence, readers disagree on where the code ends.
-        own.some((l) => /^\s*@\S+\.(?:md|txt)\b/.test(l)) ||
-        prose.some(
-          (l) =>
-            IMPORT_LINE_RE.test(l) || // moving an @import would unload what it imports
-            STRONG_RULE_RE.test(l) ||
-            (!looksLikeChangelog && RULE_RE.test(l)),
-        ),
+      isProtectedCore,
       text,
     });
-    if (level < 3) parentIsCore = level === 2 && isCoreHeading;
+    if (level === 1) {
+      h1Core = isCoreHeading;
+      h2Protected = false;
+    } else if (level === 2) {
+      h2Protected = isProtectedCore;
+    }
   };
 
   lines.forEach((line, i) => {
@@ -751,37 +809,68 @@ export function parseSections(content, fileName) {
 }
 
 const SECRET_NAME_RE =
-  /key|token|secret|pass|pwd|auth|cred|cookie|session|dsn|ur[il]|webhook|private|bearer|sign/i;
+  /key|token|secret|pass|pwd|(?:^|[_-])pw(?:$|[_-])|auth|cred|cookie|session|dsn|ur[il]|webhook|private|bearer|sign|(?:^|[_-])pat(?:$|[_-])|jwt|cert/i;
+const HEADER_FLAG_RE = /^(?:-H|--header|-u|--user|-p|-k|-t)$/i;
+
+/** Scrubs opaque secret tokens embedded in URL path segments (e.g. /mcp/s/<token>/mcp). */
+function scrubUrlPathTokens(v) {
+  return v.replace(/(https?:\/\/[^\s"'`<>]+)/gi, (url) =>
+    url
+      .replace(
+        /(\/(?:s|t|token|key|secret|auth|api[-_]?key|hook|webhook)\/)([A-Za-z0-9._~-]{16,})(?=\/|$|[?#])/gi,
+        "$1[REDACTED]",
+      )
+      .replace(/(\/)([A-Za-z0-9_-]{24,})(?=\/|$|[?#])/g, (m, slash, seg) =>
+        /[A-Z]/.test(seg) && /[a-z]/.test(seg) && /\d/.test(seg) ? `${slash}[REDACTED]` : m,
+      ),
+  );
+}
 
 /** Copy of a server config that can be printed or written into a project: no secret values. */
 function shareableMcpConfig(raw) {
   const text = (v) =>
-    redactSecrets(v)
-      .replace(/(:\/\/)[^/\s@]+@/g, "$1[REDACTED]@")
-      .replace(/([?&][^=&\s]*=)[^&\s]+/g, "$1[REDACTED]");
-  const isPlain = (name, v) =>
-    typeof v !== "string" ||
-    v.includes("${") ||
-    (!SECRET_NAME_RE.test(name) && v.length <= 24 && !/[@\s]/.test(v));
+    scrubUrlPathTokens(
+      redactSecrets(v)
+        .replace(/(:\/\/)[^/\s@]+@/g, "$1[REDACTED]@")
+        .replace(/([?&][^=&\s]*=)[^&\s]+/g, "$1[REDACTED]"),
+    );
+  const isSensitiveValue = (name, v) =>
+    typeof v === "string" &&
+    !v.includes("${") &&
+    (SECRET_NAME_RE.test(name) || scanSecrets(v, "mcp").length > 0 || /:\/\/[^/\s@]+@/.test(v));
   const visit = (value, parent) => {
     if (typeof value === "string") return text(value);
     if (Array.isArray(value)) {
       return value.map((item, i) => {
         const flag = String(value[i - 1] ?? "");
         if (typeof item !== "string") return visit(item);
-        if (/^--?/.test(flag) && !flag.includes("=") && !item.startsWith("-") && SECRET_NAME_RE.test(flag))
-          return "[REDACTED]";
+        if (/^--?/.test(flag) && !flag.includes("=") && !item.startsWith("-")) {
+          if (SECRET_NAME_RE.test(flag) || (HEADER_FLAG_RE.test(flag) && !item.includes("${"))) {
+            return "[REDACTED]";
+          }
+        }
         const eq = item.match(/^([^=\s]+)=(.+)$/s);
-        return eq && !isPlain(eq[1], eq[2]) ? `${eq[1]}=[REDACTED]` : text(item);
+        if (eq && isSensitiveValue(eq[1], eq[2])) return `${eq[1]}=[REDACTED]`;
+        const hdr = item.match(/^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.+)$/s);
+        if (hdr && !hdr[2].includes("${") && (SECRET_NAME_RE.test(hdr[1]) || scanSecrets(item, "mcp").length > 0)) {
+          return "[REDACTED]";
+        }
+        return text(item);
       });
     }
     if (!value || typeof value !== "object") return value;
     return Object.fromEntries(
       Object.entries(value).map(([k, v]) => {
-        const isVars = parent === "env" || parent === "headers" || parent === "http_headers";
-        return isVars && !isPlain(k, v)
-          ? [k, `\${${k.toUpperCase().replace(/[^A-Z0-9_]/g, "_")}}`]
-          : [k, visit(v, k)];
+        if (parent === "headers" || parent === "http_headers") {
+          if (typeof v === "string" && !v.includes("${")) return [k, "[REDACTED]"];
+          return [k, visit(v, k)];
+        }
+        if (parent === "env") {
+          return isSensitiveValue(k, v)
+            ? [k, `\${${k.toUpperCase().replace(/[^A-Z0-9_]/g, "_")}}`]
+            : [k, visit(v, k)];
+        }
+        return [k, visit(v, k)];
       }),
     );
   };
@@ -1584,13 +1673,14 @@ export function buildMcpProfiles(mcpServers) {
 export function writeStrictMcpProfiles(scanResult, outDir) {
   fs.mkdirSync(outDir, { recursive: true });
   const written = [];
-  for (const [fileName, obj] of Object.entries(scanResult.mcpProfiles)) {
+  for (const [fileName, obj] of Object.entries(scanResult.projectMcpProfiles ?? {})) {
     const dest = path.join(outDir, fileName);
     const text = `${JSON.stringify(obj, null, 2)}\n`;
     if (fs.existsSync(dest) && fs.readFileSync(dest, "utf8") !== text) {
       throw new Error(`${dest} already exists with other content; move it or choose another folder.`);
     }
-    fs.writeFileSync(dest, text, "utf8");
+    fs.writeFileSync(dest, text, { encoding: "utf8", mode: 0o600 });
+    fs.chmodSync(dest, 0o600);
     written.push(dest);
   }
   return written;

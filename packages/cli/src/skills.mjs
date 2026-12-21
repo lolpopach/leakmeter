@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   BACKUP_ROOT,
+  isHomeDir,
   splitMarkdownSectionsWithText,
   toSlug,
   withSnapshot,
@@ -873,6 +874,9 @@ export function analyzeSkills(options = {}) {
           toolErrorRatePct: behaviorTelemetry.toolErrorRatePct,
           activeSkillsCount: Object.keys(behaviorTelemetry.skillCounts ?? {}).length,
           activeMcpsCount: Object.keys(behaviorTelemetry.mcpServerCounts ?? {}).length,
+          ...(typeof behaviorTelemetry.earliestLogMs === "number"
+            ? { earliestLogMs: behaviorTelemetry.earliestLogMs }
+            : {}),
         }
       : null,
     installedCount: {
@@ -886,13 +890,16 @@ export function analyzeSkills(options = {}) {
   };
 }
 
-export function scaffoldLocalSkill(targetDir = ".", templateId = "") {
+export function scaffoldLocalSkill(targetDir = ".", templateId = "", options = {}) {
   const tpl = SKILL_TEMPLATES[String(templateId ?? "").trim().toLowerCase()];
   if (!tpl) {
     const valid = Object.keys(SKILL_TEMPLATES).join(", ");
     throw new Error(`Unknown skill template "${templateId}". Choose one of: ${valid}`);
   }
   const absRoot = fs.realpathSync(path.resolve(targetDir));
+  if (isHomeDir(absRoot, options?.homeDir) || isHomeDir(absRoot)) {
+    throw new Error("This is your home folder, not a project. Nothing was changed.");
+  }
   const skillDirRel = path.join(".claude", "skills", tpl.id);
   const skillFileRel = path.join(skillDirRel, "SKILL.md");
 

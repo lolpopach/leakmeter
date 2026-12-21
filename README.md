@@ -54,7 +54,7 @@ Hit rate for the main conversation and subagents, what caused each miss, a 7-day
 leakmeter fix -i
 ```
 
-Finds oversized instruction files, timestamps that break the cache, duplicate rules and unused skills. Press `d` to see the diff and `y` to apply it. `leakmeter fix --undo` puts your files back.
+Finds long history sections in instruction files, timestamps that break the cache, and unused skills. Press `d` to see the diff and `y` to apply it. `leakmeter fix --undo` puts your files back, unless you edited them since.
 
 <img src="assets/fix.svg" width="822" alt="Interactive fix: shows a diff, asks before each change, then reports startup context going from 4,676 to 3,554 tokens">
 
@@ -102,7 +102,7 @@ Leakmeter makes no network requests.
 <details>
 <summary><b>Will this make my agent less accurate?</b></summary>
 
-Measuring changes nothing. Fixes can matter, because moving text out of `CLAUDE.md` means the agent no longer reads it at startup. Leakmeter moves that text into `docs/` instead of deleting it, keeps rules that look essential, and shows you the diff first.
+Measuring changes nothing. Fixes can matter, because moving text out of `CLAUDE.md` means the agent no longer reads it at startup. Leakmeter only moves text that contains nothing that looks like a rule, keeps every line in `docs/` or a skill, leaves a pointer to it, and shows you the diff first. It can't judge meaning, so read the diff.
 </details>
 
 <details>

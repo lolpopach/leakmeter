@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   estimateTokens,
+  extractImports,
   findVolatileCacheBreakerLines,
   sectionsWithText,
 } from "./scanner.mjs";
@@ -111,8 +112,11 @@ export function splitMarkdownSectionsWithText(content, fileName) {
     let end = i + 1;
     while (sec.level > 0 && end < sections.length && sections[end].level > sec.level) end++;
     const children = sections.slice(i + 1, end);
-    if (children.length === 0 || sec.isProtectedCore) units.push(sec);
-    else if (sec.level === 1 || children.some((c) => c.isProtectedCore)) {
+    if (sec.level === 1) {
+      units.push({ ...sec, isProtectedCore: true });
+    } else if (children.length === 0 || sec.isProtectedCore) {
+      units.push(sec);
+    } else if (children.some((c) => c.isProtectedCore)) {
       units.push({ ...sec, isProtectedCore: true });
     } else {
       const all = [sec, ...children];
@@ -189,24 +193,50 @@ function countLines(texts) {
   return counts;
 }
 
-/** ~/.claude is shared by every project: project fixes must not touch it. */
+/** ~/.claude is shared by every project: project fixes must not touch homeDir or ~/.claude. */
 export function isHomeDir(absRoot, homeDir = os.homedir()) {
-  return fs.existsSync(homeDir) && fs.realpathSync(homeDir) === absRoot;
+  if (!fs.existsSync(homeDir)) return false;
+  const realHome = fs.realpathSync(homeDir);
+  if (realHome === absRoot) return true;
+  const claudeDir = path.join(realHome, ".claude");
+  return fs.existsSync(claudeDir) && fs.realpathSync(claudeDir) === absRoot;
 }
 
 export const archivePointer = (sec) =>
   `- **${sec.heading}** (${sec.tokens.toLocaleString()}t archived) → \`@docs/context-archive.md#${toAnchor(sec.heading)}\``;
 
-function gitIgnored(absRoot, rels) {
+/** Resolves any symlinked directory prefixes inside absRoot so git check-ignore sees the real path. */
+function resolveRepoRelForGit(absRoot, rel) {
+  const absRootReal = fs.realpathSync(absRoot);
+  const resolved = assertInsideRoot(absRootReal, path.join(absRootReal, rel));
+  const realRel = path.relative(absRootReal, resolved).replace(/\\/g, "/");
+  return realRel && !realRel.startsWith("..") ? realRel : null;
+}
+
+/** True when the folder or a parent has a `.git` entry or `.gitignore` (repository, worktree, submodule). */
+function insideGitRepoOrHasIgnore(absRoot) {
+  if (fs.existsSync(path.join(absRoot, ".gitignore"))) return true;
+  for (let dir = path.resolve(absRoot); ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, ".git"))) return true;
+    if (dir === path.dirname(dir)) return false;
+  }
+}
+
+/** true = ignored, false = not ignored, null = unknown (fail closed). */
+function isGitIgnoredSingle(absRoot, rel) {
+  const realRel = resolveRepoRelForGit(absRoot, rel);
+  if (realRel === null) return null;
   try {
-    const out = execFileSync("git", ["-C", absRoot, "check-ignore", "--", ...rels], {
+    execFileSync("git", ["-C", absRoot, "check-ignore", "--", realRel], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 3000,
     });
-    return new Set(out.split("\n").filter(Boolean));
-  } catch {
-    return new Set(); // nothing ignored, no git, or not a repository
+    return true;
+  } catch (err) {
+    if (err?.status === 1) return false; // git answered: not ignored
+    // git failed (not installed, submodule path, dubious ownership, ...). Only harmless outside a repo.
+    return insideGitRepoOrHasIgnore(absRoot) ? null : false;
   }
 }
 
@@ -215,8 +245,13 @@ function gitIgnored(absRoot, rels) {
  * and text the team shares must not end up in a file git leaves out.
  */
 export function canMoveText(absRoot, fromRel, toRels) {
-  const ignored = gitIgnored(absRoot, [fromRel, ...toRels]);
-  return toRels.every((to) => ignored.has(to) === ignored.has(fromRel));
+  const fromIgnored = isGitIgnoredSingle(absRoot, fromRel);
+  if (fromIgnored === null) return false;
+  for (const to of toRels) {
+    const toIgnored = isGitIgnoredSingle(absRoot, to);
+    if (toIgnored === null || toIgnored !== fromIgnored) return false;
+  }
+  return true;
 }
 
 /**
@@ -228,9 +263,30 @@ export function withSnapshot(absRoot, kind, fn) {
   return withLock(absRoot, () => runInSnapshot(absRoot, kind, fn));
 }
 
+/** Resolves symlinks on the deepest existing ancestor so lock keys match aliases (e.g. /tmp vs /private/tmp). */
+function canonicalLockTarget(target) {
+  let probe = path.resolve(target);
+  const trailing = [];
+  while (true) {
+    if (fs.existsSync(probe)) {
+      try {
+        const real = fs.realpathSync(probe);
+        return trailing.length > 0 ? path.join(real, ...trailing.reverse()) : real;
+      } catch {
+        break;
+      }
+    }
+    const parent = path.dirname(probe);
+    if (parent === probe) break;
+    trailing.push(path.basename(probe));
+    probe = parent;
+  }
+  return path.resolve(target);
+}
+
 /** One apply or undo at a time per folder. A lock left by a dead process is taken over. */
 export function withLock(target, fn) {
-  const lock = path.join(os.tmpdir(), `leakmeter-${sha256(target).slice(0, 16)}.lock`);
+  const lock = path.join(os.tmpdir(), `leakmeter-${sha256(canonicalLockTarget(target)).slice(0, 16)}.lock`);
   for (let attempt = 0; ; attempt++) {
     try {
       fs.writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
@@ -303,12 +359,17 @@ function runInSnapshot(absRoot, kind, fn) {
       }
       let mode;
       if (modeFrom) {
-        // Text from a private file must not become readable by others at its new place.
-        const source = fs.statSync(path.join(absRoot, modeFrom)).mode & 0o666;
-        mode = source & (fs.existsSync(abs) ? fs.statSync(abs).mode : 0o666 & ~process.umask());
+        // Text from a private file must not become readable by others at its new place,
+        // while keeping owner write permission so rollback/undo can still restore it.
+        const source = (fs.statSync(path.join(absRoot, modeFrom)).mode & 0o666) | 0o200;
+        mode = (source & (fs.existsSync(abs) ? fs.statSync(abs).mode : 0o666 & ~process.umask())) | 0o200;
       }
       if (!manifest.afterHashes[rel]) {
         if (fs.existsSync(abs)) {
+          const stat = fs.statSync(abs);
+          if (stat.nlink > 1) {
+            throw new Error(`${rel} has ${stat.nlink} hard links; rewriting it would break the hard link.`);
+          }
           const bytes = fs.readFileSync(abs);
           if (!isUtf8(bytes)) {
             throw new Error(`${rel} is not valid UTF-8; rewriting it would damage it.`);
@@ -316,7 +377,7 @@ function runInSnapshot(absRoot, kind, fn) {
           const dest = path.join(backupFilesDir, rel);
           fs.mkdirSync(path.dirname(dest), { recursive: true });
           fs.writeFileSync(dest, bytes, { mode: 0o600, flush: true });
-          const before = fs.statSync(abs).mode & 0o777;
+          const before = stat.mode & 0o777;
           manifest.modes[rel] = [before, mode ?? before];
           manifest.beforeHashes[rel] = sha256(bytes);
           manifest.backedUpFiles.push(rel);
@@ -325,6 +386,8 @@ function runInSnapshot(absRoot, kind, fn) {
           planDirs(path.dirname(abs));
         }
         manifest.afterHashes[rel] = [];
+      } else if (mode !== undefined && manifest.modes[rel]) {
+        manifest.modes[rel][1] = mode;
       }
       manifest.afterHashes[rel].push(sha256(text));
       save();
@@ -399,9 +462,20 @@ export function applyDietToProject(targetDir = ".", scanResult) {
   const sections = splitMarkdownSectionsWithText(originalContent, primaryRel);
   const docsIndexRel = "docs/INDEX.md";
   const docsArchiveRel = "docs/context-archive.md";
+  const imported = new Set(
+    extractImports(originalContent).flatMap((imp) =>
+      [path.dirname(primaryAbs), absRoot].map((dir) =>
+        path.relative(absRoot, path.resolve(dir, imp)).replace(/\\/g, "/"),
+      ),
+    ),
+  );
   const movable = sections.filter(isMovable);
   const offloadedSections =
-    movable.length > 0 && canMoveText(absRoot, primaryRel, [docsArchiveRel, docsIndexRel]) ? movable : [];
+    movable.length > 0 &&
+    !imported.has(docsArchiveRel) &&
+    canMoveText(absRoot, primaryRel, [docsArchiveRel, docsIndexRel])
+      ? movable
+      : [];
   const slimContent =
     offloadedSections.length > 0
       ? matchFormat(
@@ -413,6 +487,40 @@ export function applyDietToProject(targetDir = ".", scanResult) {
         )
       : originalContent;
   const afterTokens = estimateTokens(slimContent);
+
+  const mcpSources = [".mcp.json", "mcp.json"].filter((f) =>
+    fs.existsSync(path.join(absRoot, f)),
+  );
+  const candidateProfiles = Object.entries(scanResult?.projectMcpProfiles ?? {})
+    .map(([name, obj]) => ({
+      rel: path.join(".claude", "mcp-profiles", name).replace(/\\/g, "/"),
+      obj,
+    }))
+    .filter(({ rel }) => !fs.existsSync(path.join(absRoot, rel)));
+  const newProfiles =
+    candidateProfiles.length > 0 &&
+    mcpSources.length > 0 &&
+    mcpSources.every((src) =>
+      canMoveText(
+        absRoot,
+        src,
+        candidateProfiles.map((p) => p.rel),
+      ),
+    )
+      ? candidateProfiles
+      : [];
+
+  if (offloadedSections.length === 0 && newProfiles.length === 0) {
+    return {
+      backupDir: null,
+      primaryFile: primaryRel,
+      modifiedFiles: [],
+      createdFiles: [],
+      beforeTokens,
+      afterTokens: beforeTokens,
+      savedTokens: 0,
+    };
+  }
 
   const modifiedFiles = [];
   const createdFiles = [];
@@ -439,9 +547,10 @@ export function applyDietToProject(targetDir = ".", scanResult) {
           readIfExists(absRoot, docsIndexRel),
           offloadedSections.map(
             (s) =>
-              `| \`${primaryRel}\` → \`docs/context-archive.md\` | ${s.heading} | ${s.tokens.toLocaleString()} |`,
+              `| \`${primaryRel}\` → \`docs/context-archive.md\` | ${s.heading.replace(/\|/g, "\\|")} | ${s.tokens.toLocaleString()} |`,
           ),
         ),
+        { modeFrom: primaryRel },
       );
     }
     if (slimContent !== originalContent) {
@@ -449,9 +558,8 @@ export function applyDietToProject(targetDir = ".", scanResult) {
     }
     snap.assertNothingLost();
 
-    for (const [name, obj] of Object.entries(scanResult?.projectMcpProfiles ?? {})) {
-      const rel = path.join(".claude", "mcp-profiles", name);
-      if (!fs.existsSync(path.join(absRoot, rel))) write(rel, `${JSON.stringify(obj, null, 2)}\n`);
+    for (const { rel, obj } of newProfiles) {
+      write(rel, `${JSON.stringify(obj, null, 2)}\n`, { modeFrom: mcpSources[0] });
     }
     return snap.backupRelDir;
   });
@@ -482,6 +590,8 @@ const STAMP_RE = /^\d{4}-\d{2}-\d{2}T[\dZ-]+$/;
  * A manifest can arrive inside a cloned repository, so it is untrusted: only the kinds of
  * files leakmeter itself changes are accepted, never .git, scripts or package files.
  */
+const SHA256_RE = /^[0-9a-f]{64}$/;
+
 function readManifest(manifestPath, snapshot) {
   let manifest;
   try {
@@ -489,20 +599,58 @@ function readManifest(manifestPath, snapshot) {
   } catch {
     manifest = null;
   }
+  const isObj = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
   const list = (key) => manifest?.[key] ?? [];
   const parts = (rel) => (typeof rel === "string" ? rel.split(/[\\/]/) : [".."]);
   const isPlainPath = (rel) =>
-    !path.isAbsolute(String(rel)) && !parts(rel).some((s) => s === ".." || s.toLowerCase() === ".git");
+    typeof rel === "string" &&
+    rel.length > 0 &&
+    !path.isAbsolute(rel) &&
+    !parts(rel).some((s) => s === ".." || s === "." || s === "" || s.toLowerCase() === ".git");
   const isOurFile = (rel) =>
-    isPlainPath(rel) && (/\.md$/i.test(rel) || /^\.claude[\\/]mcp-profiles[\\/][\w.-]+\.json$/.test(rel) || /^\.?mcp\.json$/.test(rel));
+    isPlainPath(rel) &&
+    (/^(?:CLAUDE|AGENTS|MEMORY)\.md$/i.test(rel) ||
+      /^(?:\.claude|docs)[\\/].*\.md$/i.test(rel) ||
+      /^\.claude[\\/]mcp-profiles[\\/][\w.-]+\.json$/.test(rel) ||
+      /^\.?mcp\.json$/.test(rel));
+  const isCreatableFile = (rel) =>
+    isPlainPath(rel) &&
+    (/^docs[\\/].*\.md$/i.test(rel) ||
+      /^\.claude[\\/]skills[\\/][^\\/]+[\\/]SKILL\.md$/i.test(rel) ||
+      /^\.claude[\\/]mcp-profiles[\\/][\w.-]+\.json$/.test(rel));
+  const isCreatedDir = (rel) =>
+    isPlainPath(rel) && /^(?:\.claude|docs)(?:[\\/]|$)/.test(rel);
   const isSkillDir = (rel) =>
     isPlainPath(rel) && /^\.claude[\\/](?:skills|skills\.disabled|\.disabled|skills[\\/]\.disabled)[\\/][^\\/]+$/.test(rel);
+  const isValidHashEntry = (entry) => {
+    const arr = Array.isArray(entry) ? entry : typeof entry === "string" ? [entry] : [];
+    return arr.length > 0 && arr.every((h) => typeof h === "string" && SHA256_RE.test(h));
+  };
+  const trackedFiles = isObj(manifest)
+    ? [...(Array.isArray(manifest.backedUpFiles) ? manifest.backedUpFiles : []), ...(Array.isArray(manifest.createdFiles) ? manifest.createdFiles : [])]
+    : [];
+  const hasAfterHashes = manifest?.afterHashes !== undefined;
+  const afterHashesOk =
+    !hasAfterHashes
+      ? (manifest?.version ?? 1) < 2
+      : isObj(manifest.afterHashes) &&
+        Object.keys(manifest.afterHashes).every(isOurFile) &&
+        Object.values(manifest.afterHashes).every(isValidHashEntry) &&
+        trackedFiles.every((rel) => isValidHashEntry(manifest.afterHashes[rel]));
+  const beforeHashesOk =
+    (manifest?.version ?? 1) < 2 ||
+    (isObj(manifest?.beforeHashes) &&
+      list("backedUpFiles").every((rel) => typeof manifest.beforeHashes[rel] === "string" && SHA256_RE.test(manifest.beforeHashes[rel])));
   const ok =
+    isObj(manifest) &&
     ["backedUpFiles", "createdFiles", "createdDirs", "movedDirs"].every((k) => Array.isArray(list(k))) &&
-    Array.isArray(manifest?.backedUpFiles) &&
-    [...list("backedUpFiles"), ...list("createdFiles"), ...Object.keys(manifest.afterHashes ?? {})].every(isOurFile) &&
-    list("createdDirs").every(isPlainPath) &&
-    list("movedDirs").every((m) => isSkillDir(m?.from) && isSkillDir(m?.to));
+    Array.isArray(manifest.backedUpFiles) &&
+    list("backedUpFiles").every(isOurFile) &&
+    list("createdFiles").every(isCreatableFile) &&
+    list("createdDirs").every(isCreatedDir) &&
+    list("movedDirs").every((m) => isSkillDir(m?.from) && isSkillDir(m?.to)) &&
+    afterHashesOk &&
+    beforeHashesOk;
   if (!ok) {
     throw new Error(`Not undone: ${snapshot}/manifest.json is damaged or was not written by leakmeter. Nothing was changed.`);
   }
@@ -522,7 +670,16 @@ function undoLastSnapshot(absRoot) {
     candidates.push(...stamps);
   }
 
-  candidates.sort((a, b) => a.stamp.localeCompare(b.stamp));
+  candidates.sort((a, b) => {
+    const pa = a.stamp.match(/^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)(?:-(\d+))?$/);
+    const pb = b.stamp.match(/^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)(?:-(\d+))?$/);
+    if (pa && pb) {
+      const cmp = pa[1].localeCompare(pb[1]);
+      if (cmp !== 0) return cmp;
+      return Number(pa[2] ?? 0) - Number(pb[2] ?? 0);
+    }
+    return a.stamp.localeCompare(b.stamp);
+  });
   const latest = candidates.pop();
   if (!latest) {
     for (const name of [BACKUP_ROOT, LEGACY_BACKUP_ROOT]) {
@@ -742,13 +899,23 @@ export function writeFileAtomic(file, text, mode) {
   }
 }
 
-/** A killed process can leave its temp file next to the target. */
+/** A killed process can leave its temp file next to the target (or its symlink destination). */
 export function removeStaleTmp(file) {
-  const dir = path.dirname(file);
-  if (!fs.existsSync(dir)) return;
-  for (const name of fs.readdirSync(dir)) {
-    if (name.startsWith(path.basename(file) + TMP_MARK)) {
-      fs.rmSync(path.join(dir, name), { force: true });
+  const targets = new Set([file]);
+  if (fs.existsSync(file)) {
+    try {
+      targets.add(fs.realpathSync(file));
+    } catch {
+      // ignore unresolvable path
+    }
+  }
+  for (const target of targets) {
+    const dir = path.dirname(target);
+    if (!fs.existsSync(dir)) continue;
+    for (const name of fs.readdirSync(dir)) {
+      if (name.startsWith(path.basename(target) + TMP_MARK)) {
+        fs.rmSync(path.join(dir, name), { force: true });
+      }
     }
   }
 }
@@ -776,6 +943,9 @@ export function fileHash(absPath) {
 export function applyVolatileHeaderFix(targetDir = ".", options = {}) {
   const includeLowImpact = Boolean(options?.includeLowImpact);
   const absRoot = fs.realpathSync(path.resolve(targetDir));
+  if (isHomeDir(absRoot, options?.homeDir) || isHomeDir(absRoot)) {
+    throw new Error("This is your home folder, not a project. Nothing was changed.");
+  }
   const candidates = ["CLAUDE.md", ".claude/CLAUDE.md"];
   const primaryRel = candidates.find((rel) =>
     fs.existsSync(path.join(absRoot, rel)),
@@ -802,7 +972,19 @@ export function applyVolatileHeaderFix(targetDir = ".", options = {}) {
     : allMatches.filter((m) => m.impact === "high");
   const skippedLowImpactCount = allMatches.length - volatileMatches.length;
 
-  if (volatileMatches.length === 0) {
+  const archiveRel = "docs/volatile-metadata.md";
+  const imported = new Set(
+    extractImports(originalContent).flatMap((imp) =>
+      [path.dirname(primaryAbs), absRoot].map((dir) =>
+        path.relative(absRoot, path.resolve(dir, imp)).replace(/\\/g, "/"),
+      ),
+    ),
+  );
+  if (
+    volatileMatches.length === 0 ||
+    imported.has(archiveRel) ||
+    !canMoveText(absRoot, primaryRel, [archiveRel])
+  ) {
     return {
       status: "noop",
       primaryFile: primaryRel,
@@ -816,15 +998,17 @@ export function applyVolatileHeaderFix(targetDir = ".", options = {}) {
   }
 
   const movedSet = new Set(volatileMatches.map((m) => m.line));
-  const movedLines = originalContent.split(/\r?\n/).filter((_, i) => movedSet.has(i + 1));
+  const movedLines = originalContent
+    .split(/\r?\n/)
+    .filter((_, i) => movedSet.has(i + 1))
+    .map((l) => l.replace(/^\uFEFF/, ""));
 
-  const archiveRel = "docs/volatile-metadata.md";
   const backupRelDir = withSnapshot(absRoot, "volatile_header_fix", (snap) => {
     const header =
       readIfExists(absRoot, archiveRel).trimEnd() ||
       `# Volatile Metadata (moved from ${primaryRel})`;
     snap.write(archiveRel, `${header}\n\n${movedLines.join("\n")}\n`, { modeFrom: primaryRel });
-    snap.write(primaryRel, dropLines(originalContent, movedSet), {
+    snap.write(primaryRel, matchFormat(originalContent, dropLines(originalContent, movedSet)), {
       expected: originalContent,
     });
     snap.assertNothingLost();

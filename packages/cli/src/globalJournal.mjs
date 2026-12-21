@@ -28,9 +28,13 @@ function runInJournal(homeDir, fn) {
     throw err;
   }
   const baseStamp = new Date().toISOString().replace(/[:.]/g, "-");
-  let stamp = baseStamp;
-  for (let n = 2; fs.existsSync(path.join(backupDir, `${stamp}.json`)); n++) {
-    stamp = `${baseStamp}-${n}`;
+  let stamp;
+  for (let n = 1; ; n++) {
+    const cand = `${baseStamp}-${String(n).padStart(4, "0")}`;
+    if (!fs.existsSync(path.join(backupDir, `${cand}.json`))) {
+      stamp = cand;
+      break;
+    }
   }
   const recordPath = path.join(backupDir, `${stamp}.json`);
   const record = {
@@ -62,6 +66,17 @@ function runInJournal(homeDir, fn) {
         save(); // before the copy, which may hold a token: undo must know to delete it
         fs.writeFileSync(backupPath, original, { mode: 0o600, flush: true });
         if (fileHash(target) !== beforeHash) {
+          record.backups.pop();
+          fs.rmSync(backupPath, { force: true });
+          if (
+            record.backups.length === 0 &&
+            record.createdFiles.length === 0 &&
+            record.movedDirs.length === 0
+          ) {
+            fs.rmSync(recordPath, { force: true });
+          } else {
+            save();
+          }
           throw new Error(`${target} was changed by another program meanwhile. Run the command again.`);
         }
       } else {
@@ -93,7 +108,7 @@ function runInJournal(homeDir, fn) {
   try {
     const result = fn(journal);
     if (fs.existsSync(recordPath)) save();
-    else globalRecords(backupDir);
+    globalRecords(backupDir);
     return result;
   } catch (err) {
     if (fs.existsSync(recordPath)) undoLastRecord(homeDir);
@@ -125,8 +140,12 @@ export function forEachMcpMap(obj, fn) {
 export function parseSettings(text, file) {
   const obj = text.trim()
     ? JSON.parse(text, (_key, value, context) => {
-        if (typeof value === "number" && /^-?\d+$/.test(context?.source ?? "") && !Number.isSafeInteger(value)) {
-          throw new Error(`${file} holds a number too large to rewrite safely.`);
+        if (
+          typeof value === "number" &&
+          (!Number.isFinite(value) ||
+            (/^-?\d+(?:\.0+)?$/.test(context?.source ?? "") && !Number.isSafeInteger(value)))
+        ) {
+          throw new Error(`${file} holds a number that cannot be rewritten safely.`);
         }
         return value;
       })
@@ -169,13 +188,31 @@ function revertOwnKeys(tag, cur, before, record) {
 
 const REVERTIBLE_TAGS = new Set(["settings", "statusline", "claude-json"]);
 
+const RECORD_STAMP_RE = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)(?:-(\d+))?\.json$/;
+const BACKUP_STAMP_RE = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(?:-\d+)?)-/;
+
+function compareRecordNames(a, b) {
+  const ma = a.match(RECORD_STAMP_RE);
+  const mb = b.match(RECORD_STAMP_RE);
+  if (ma && mb) {
+    const cmp = ma[1].localeCompare(mb[1]);
+    if (cmp !== 0) return cmp;
+    return Number(ma[2] ?? 0) - Number(mb[2] ?? 0);
+  }
+  return a.localeCompare(b);
+}
+
 /** Undo records, oldest first. Also clears what an interrupted run left in the folder. */
 function globalRecords(backupDir) {
-  const names = fs.readdirSync(backupDir).sort();
-  const records = names.filter((f) => /^\d{4}-.*\.json$/.test(f));
-  // A copy without a record belongs to a finished undo and may hold a token.
-  const isOrphan = (f) =>
-    f.endsWith(".leakmeter-backup-copy") && !records.some((r) => f.startsWith(`${r.slice(0, -5)}-`));
+  const names = fs.readdirSync(backupDir);
+  const records = names.filter((f) => /^\d{4}-.*\.json$/.test(f)).sort(compareRecordNames);
+  const recordStamps = new Set(records.map((r) => r.slice(0, -5)));
+  // A copy without a matching record belongs to a finished undo and may hold a token.
+  const isOrphan = (f) => {
+    if (!f.endsWith(".leakmeter-backup-copy")) return false;
+    const stamp = f.match(BACKUP_STAMP_RE)?.[1];
+    return !stamp || !recordStamps.has(stamp);
+  };
   for (const f of names.filter((f) => f.includes(".json.leakmeter-tmp-") || isOrphan(f))) {
     fs.rmSync(path.join(backupDir, f), { force: true });
   }
@@ -226,8 +263,8 @@ function undoLastRecord(homeDir) {
     const now = fileHash(b.target);
     const copy = read(b.backupPath);
     const copyIsWhole = copy && (b.beforeHash === undefined || fileHash(b.backupPath) === b.beforeHash);
-    // Interrupted before the write: still the original, or its copy was never finished.
-    if (b.beforeHash !== undefined && (now === b.beforeHash || (copy && !copyIsWhole && now !== b.afterHash))) continue;
+    // Interrupted before the write: target still matches original hash.
+    if (b.beforeHash !== undefined && now === b.beforeHash) continue;
     if (!copyIsWhole) problems.push(`backup copy of ${b.target} is missing or damaged`);
     else if (now === b.afterHash) writes.push({ target: b.target, data: copy, mode: b.beforeMode });
     else if (now === null || !REVERTIBLE_TAGS.has(b.tag)) problems.push(`${b.target} changed after apply (backup: ${b.backupPath})`);
@@ -241,16 +278,20 @@ function undoLastRecord(homeDir) {
     else if (REVERTIBLE_TAGS.has(tag)) revert(tag, f, null);
     else problems.push(`${f} changed after apply`);
   }
-  if (deletes.includes(record.helperScriptPath)) {
+  if (problems.length === 0 && deletes.includes(record.helperScriptPath)) {
     const file = path.join(homeDir, ".claude.json");
     const planned = writes.find((w) => w.target === file)?.data ?? read(file);
     const users = [];
     if (planned) {
-      forEachMcpMap(JSON.parse(String(planned)), (map) => {
-        for (const [name, cfg] of Object.entries(map ?? {})) {
-          if (cfg?.headersHelper === record.helperScriptPath) users.push(name);
-        }
-      });
+      try {
+        forEachMcpMap(parseSettings(String(planned), file), (map) => {
+          for (const [name, cfg] of Object.entries(map ?? {})) {
+            if (cfg?.headersHelper === record.helperScriptPath) users.push(name);
+          }
+        });
+      } catch (err) {
+        problems.push(`${file} cannot be read as settings (${err.message})`);
+      }
     }
     if (users.length > 0) {
       problems.push(`MCP server ${users.join(", ")} was added or renamed since and still uses ${record.helperScriptPath}`);

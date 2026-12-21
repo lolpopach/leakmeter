@@ -2,7 +2,7 @@ export function applyDietToProject(
   targetDir?: string,
   scanResult?: Record<string, unknown>,
 ): {
-  backupDir: string;
+  backupDir: string | null;
   primaryFile: string;
   modifiedFiles: string[];
   createdFiles: string[];
@@ -20,7 +20,7 @@ export function undoLastDiet(targetDir?: string): {
 
 export function applyVolatileHeaderFix(
   targetDir?: string,
-  options?: { includeLowImpact?: boolean },
+  options?: { includeLowImpact?: boolean; homeDir?: string },
 ): {
   status: "applied" | "noop" | "no_claude_md";
   primaryFile: string | null;
@@ -33,3 +33,6 @@ export function applyVolatileHeaderFix(
   includeLowImpact?: boolean;
 };
 export function writeFileAtomic(file: string, text: string | Uint8Array, mode?: number): void;
+export function canMoveText(absRoot: string, fromRel: string, toRels: string[]): boolean;
+export function removeStaleTmp(file: string): void;
+export function withLock<T>(target: string, fn: () => T): T;
