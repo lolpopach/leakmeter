@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/icon.svg" width="72" alt="">
+<img src="docs/assets/icon.svg" width="72" alt="">
 
 # Leakmeter
 
@@ -13,7 +13,7 @@
 
 [Quick start](#quick-start) · [What it does](#what-it-does) · [Does it help?](#how-much-does-it-help) · [Commands](#commands) · [Privacy](#privacy) · [FAQ](#faq) · [Reference](docs/reference.md)
 
-<img src="assets/statusline.svg" width="729" alt="Status line: 5h limit 42%, cache 94%, subagents 48%, 2 misses caused by tools, 47 minutes until the cache expires">
+<img src="docs/assets/statusline.svg" width="729" alt="Status line: 5h limit 42%, cache 94%, subagents 48%, 2 misses caused by tools, 47 minutes until the cache expires">
 
 </div>
 
@@ -46,7 +46,7 @@ leakmeter watch
 
 Hit rate for the main conversation and subagents, what caused each miss, a 7-day trend, and problems in your config.
 
-<img src="assets/watch.svg" width="729" alt="The watch dashboard: limits, hit rates, 7-day trend, worst sessions and config warnings">
+<img src="docs/assets/watch.svg" width="729" alt="The watch dashboard: limits, hit rates, 7-day trend, worst sessions and config warnings">
 
 ### Fix what is wasting context
 
@@ -56,13 +56,17 @@ leakmeter fix -i
 
 Finds long history sections in instruction files, timestamps that break the cache, and unused skills. Press `d` to see the diff and `y` to apply it. `leakmeter fix --undo` puts your files back, unless you edited them since.
 
-<img src="assets/fix.svg" width="822" alt="Interactive fix: shows a diff, asks before each change, then reports startup context going from 4,676 to 3,554 tokens">
+<img src="docs/assets/fix.svg" width="822" alt="Interactive fix: shows a diff, asks before each change, then reports startup context going from 4,676 to 3,554 tokens">
 
 <sub>All screenshots are real CLI output on made-up demo data. Your numbers will differ. Regenerate them with <code>node scripts/readme-screens.mjs</code>.</sub>
 
 ## How much does it help?
 
-Leakmeter itself saves nothing. It shows you what a miss costs, so you can avoid the next one.
+<img src="docs/assets/before-after.svg" width="760" alt="Before and after keeping the prompt cache. Re-reading 100,000 tokens: $0.50 to $0.02, 96% cheaper. Waiting for the first word: 11.5 to 2.4 seconds, 79% less waiting. A subagent that pauses twice: 3.75x to 2.10x, 44% cheaper.">
+
+Each pair is the best case for one situation: the cache was lost, or it was kept. They are not an average saving, and they do not add up. Leakmeter itself saves nothing. It finds these misses and helps you avoid the ones you can.
+
+**Waiting time.** Anthropic [measured](https://claude.com/blog/prompt-caching) 11.5 seconds to the first word without a cache and 2.4 seconds with one, for a 100,000-token prompt. That was in 2024 on an older model, so today's times will differ.
 
 **What a miss costs.** Claude Opus 5.5 with 100,000 tokens of context, input price only:
 
@@ -174,7 +178,7 @@ npm run cli -- watch      # run the CLI from source
 | :-- | :-- |
 | `packages/cli` | The `leakmeter` CLI |
 | `packages/orca-plugin` | Sidebar plugin for [Orca](https://github.com/stablyai/orca) (not yet tested inside the app) |
-| `src`, `worker` | Website and share-card viewer |
+| `packages/web` | Website and share-card viewer |
 | `tests` | Test suite |
 
 ## License

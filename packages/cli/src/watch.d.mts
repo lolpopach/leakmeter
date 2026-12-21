@@ -1,4 +1,4 @@
-import type { SessionCacheTelemetry } from "../../../src/lib/engine/types";
+import type { SessionCacheTelemetry } from "../../web/src/lib/engine/types";
 import type { FixReport } from "./fix.mjs";
 import type { LimitObservationEntry, LimitObservationSummary } from "./limitLog.mjs";
 import type { MultiAgentSessionAudit } from "./sessionAudit.mjs";

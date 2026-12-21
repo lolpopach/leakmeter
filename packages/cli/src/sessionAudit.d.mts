@@ -1,4 +1,4 @@
-import type { SessionCacheTelemetry } from "../../../src/lib/engine/types";
+import type { SessionCacheTelemetry } from "../../web/src/lib/engine/types";
 
 export type SessionAgentId = "claude" | "codex" | "opencode";
 export type SessionAgentFilter = SessionAgentId | "all";

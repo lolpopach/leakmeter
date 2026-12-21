@@ -1,4 +1,4 @@
-// Renders assets/*.svg for the README by running the real CLI on synthetic demo logs (never your own).
+// Renders docs/assets/*.svg for the README by running the real CLI on synthetic demo logs (never your own).
 // Usage: node scripts/readme-screens.mjs
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -176,7 +176,7 @@ const shots = {
   fix: ["leakmeter fix -i", fix, "Leakmeter fix showing a diff and asking before each change (demo data)"],
 };
 for (const [name, [cmd, out, label]] of Object.entries(shots)) {
-  fs.writeFileSync(path.join(root, "assets", `${name}.svg`), toSvg(cmd, out, label));
+  fs.writeFileSync(path.join(root, "docs/assets", `${name}.svg`), toSvg(cmd, out, label));
   console.log(`\n== ${name}\n${out}`);
 }
 fs.rmSync(tmp, { recursive: true, force: true });

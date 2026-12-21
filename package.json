@@ -4,13 +4,13 @@
   "private": true,
   "description": "Leakmeter (by ERA) — 100% client-side AI coding config token-bloat auditor, interactive diet simulator, refactor generator, share-card studio, and local CLI.",
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "typecheck": "tsc --noEmit && tsc -p worker/tsconfig.json --noEmit",
+    "dev": "cd packages/web && next dev",
+    "build": "cd packages/web && next build",
+    "typecheck": "tsc -p packages/web --noEmit && tsc -p packages/web/worker --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "preview:worker": "wrangler dev",
-    "deploy": "npm run build && wrangler deploy",
+    "preview:worker": "cd packages/web && wrangler dev",
+    "deploy": "npm run build && cd packages/web && wrangler deploy",
     "cli": "node packages/cli/bin/leakmeter.mjs"
   },
   "dependencies": {

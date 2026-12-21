@@ -3,9 +3,9 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 describe("Standalone CLI npm packaging integrity", () => {
-  it("bundles an exact copy of shared/mcp-catalog.json inside packages/cli/data/", () => {
+  it("bundles an exact copy of packages/web/shared/mcp-catalog.json inside packages/cli/data/", () => {
     const shared = fs.readFileSync(
-      path.resolve(process.cwd(), "shared/mcp-catalog.json"),
+      path.resolve(process.cwd(), "packages/web/shared/mcp-catalog.json"),
       "utf8",
     );
     const bundled = fs.readFileSync(

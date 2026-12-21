@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import worker, { type AssetsFetcher, type Env, type KVStore } from "../worker/index";
+import worker, { type AssetsFetcher, type Env, type KVStore } from "../packages/web/worker/index";
 
 function createMockEnv(): Env {
   const store = new Map<string, string>();

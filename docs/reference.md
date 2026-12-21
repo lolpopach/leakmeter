@@ -117,12 +117,12 @@ The website scans files in your browser and creates share cards. Your files are 
 
 ```bash
 npm run dev              # local site
-npm run build            # static build in out/
+npm run build            # static build in packages/web/out/
 npm run preview:worker   # site plus Cloudflare Worker (Node 22.19+)
 npm run deploy           # deploy to Cloudflare
 ```
 
-For the waitlist, create a KV namespace with `npx wrangler kv namespace create ERA_KV` and add its ID to `wrangler.jsonc`.
+For the waitlist, create a KV namespace with `npx wrangler kv namespace create ERA_KV` and add its ID to `packages/web/wrangler.jsonc`.
 
 ## Comparison details
 

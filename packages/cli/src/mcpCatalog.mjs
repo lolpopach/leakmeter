@@ -2,7 +2,7 @@ import fs from "node:fs";
 
 const bundledCatalogUrl = new URL("../data/mcp-catalog.json", import.meta.url);
 const repoSharedCatalogUrl = new URL(
-  "../../../shared/mcp-catalog.json",
+  "../../web/shared/mcp-catalog.json",
   import.meta.url,
 );
 

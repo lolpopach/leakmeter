@@ -4,7 +4,8 @@ Leakmeter by ERA — Claude Code·Codex·OpenCode의 프롬프트 캐시 누수(
 ## 어디에 뭐가 있나
 - `packages/cli/src/`: 무의존성 Node 22+ CLI — `statusline`, `watch`, `fix`, `report`, `sessionAudit`(파싱·캐시), `scanner`(설정 진단), `applyDiet`(백업·`--undo`·섹션 이동 규칙), `globalJournal`(전역 되돌리기 기록), `remediate`(`fix --plan/--apply/--global`, 계획·미리보기·적용이 같은 `planInstructionFiles` 사용), `cliArgs`(엄격한 옵션 검사), `skills`(+`data/skill-catalog.json`), `limitLog`, `pricing`. 캐시·한도 로그는 `~/.cache/leakmeter`(XDG)
 - `packages/orca-plugin/`: Orca v2 플러그인(trusted-worker가 `leakmeter report --json` 실행)
-- `src/`: Next.js 정적 웹(랜딩 + `#report=` 공유 카드 뷰어), `worker/`: Cloudflare Worker, `tests/`: Vitest
+- `packages/web/`: Next.js 정적 웹(`src/`, 랜딩 + `#report=` 공유 카드 뷰어) + Cloudflare Worker(`worker/`). 의존성·명령은 루트 `package.json`에서 실행. `tests/`: Vitest
+- 루트는 깔끔하게 유지(사용자 요청): 웹 파일은 `packages/web`, 그림은 `docs/assets`, `SECURITY.md`는 `.github`
 - `.github/workflows/`: `publish.yml`(`v*` 태그 → npm Trusted Publishing), `ci.yml`(PR·main 테스트)
 - 문서: `README.md`(영어, 짧게) · `docs/reference.md`(상세) · `packages/cli/README.md`(npm용). 효과 수치는 `node scripts/benchmark-public.mjs`(인기 저장소 1,000개)로 재측정. 스크린샷은 `node scripts/readme-screens.mjs`로 데모 데이터에서 재생성
 

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="502" viewBox="0 0 760 502" role="img" aria-label="Before and after keeping the prompt cache. Re-reading 100,000 tokens: $0.50 to $0.02, 96% cheaper. Waiting for the first word: 11.5 to 2.4 seconds, 79% less waiting. A subagent that pauses twice: 3.75x to 2.10x, 44% cheaper.">
+<rect x=".5" y=".5" width="759" height="501" rx="8" fill="#16140F" stroke="#4A463C"/>
+<g font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<text x="28" y="42" font-size="21" fill="#E9E3D6" font-weight="700" text-anchor="start">Same work, before and after keeping the cache</text>
+<rect x="28" y="61" width="12" height="12" rx="3" fill="#D9412B"/><text x="48" y="72" font-size="15" fill="#A9A294" font-weight="400" text-anchor="start">Before: cache lost</text>
+<rect x="198" y="61" width="12" height="12" rx="3" fill="#1C9BC0"/><text x="218" y="72" font-size="15" fill="#A9A294" font-weight="400" text-anchor="start">After: cache kept</text>
+<path d="M28 96H732" stroke="#3A362D"/>
+<text x="28" y="126" font-size="18" fill="#E9E3D6" font-weight="600" text-anchor="start">Re-reading 100,000 tokens</text>
+<text x="28" y="147" font-size="14" fill="#A9A294" font-weight="400" text-anchor="start">Claude Opus 5.5, input price per turn</text>
+<path d="M28 162h396.0q4 0 4 4v12q0 4 -4 4h-396.0z" fill="#D9412B"/>
+<text x="438" y="178" font-size="16" fill="#E9E3D6" font-weight="600" text-anchor="start">$0.50</text>
+<path d="M28 188h12.0q4 0 4 4v12q0 4 -4 4h-12.0z" fill="#1C9BC0"/>
+<text x="54" y="204" font-size="16" fill="#E9E3D6" font-weight="600" text-anchor="start">$0.02</text>
+<text x="732" y="196" font-size="27" fill="#E9E3D6" font-weight="700" text-anchor="end">96% cheaper</text>
+<path d="M28 230H732" stroke="#3A362D"/>
+<text x="28" y="260" font-size="18" fill="#E9E3D6" font-weight="600" text-anchor="start">Waiting for the first word</text>
+<text x="28" y="281" font-size="14" fill="#A9A294" font-weight="400" text-anchor="start">100,000-token prompt, measured by Anthropic in 2024</text>
+<path d="M28 296h396.0q4 0 4 4v12q0 4 -4 4h-396.0z" fill="#D9412B"/>
+<text x="438" y="312" font-size="16" fill="#E9E3D6" font-weight="600" text-anchor="start">11.5 s</text>
+<path d="M28 322h79.5q4 0 4 4v12q0 4 -4 4h-79.5z" fill="#1C9BC0"/>
+<text x="121" y="338" font-size="16" fill="#E9E3D6" font-weight="600" text-anchor="start">2.4 s</text>
+<text x="732" y="330" font-size="27" fill="#E9E3D6" font-weight="700" text-anchor="end">79% less waiting</text>
+<path d="M28 364H732" stroke="#3A362D"/>
+<text x="28" y="394" font-size="18" fill="#E9E3D6" font-weight="600" text-anchor="start">A subagent that pauses twice</text>
+<text x="28" y="415" font-size="14" fill="#A9A294" font-weight="400" text-anchor="start">Cost of its context: 5-minute vs 1-hour cache</text>
+<path d="M28 430h396.0q4 0 4 4v12q0 4 -4 4h-396.0z" fill="#D9412B"/>
+<text x="438" y="446" font-size="16" fill="#E9E3D6" font-weight="600" text-anchor="start">3.75x</text>
+<path d="M28 456h220.0q4 0 4 4v12q0 4 -4 4h-220.0z" fill="#1C9BC0"/>
+<text x="262" y="472" font-size="16" fill="#E9E3D6" font-weight="600" text-anchor="start">2.10x</text>
+<text x="732" y="464" font-size="27" fill="#E9E3D6" font-weight="700" text-anchor="end">44% cheaper</text>
+</g>
+</svg>
