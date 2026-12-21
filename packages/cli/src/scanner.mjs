@@ -574,7 +574,7 @@ const BULLET_DATE_LINE_RE =
 const CORE_HEADING_RE =
   /\b(core|invariants?|security|safety|guardrails?|auth|authentication|rules?|commands?|stack|build|tests?|testing|verify|verification|contract|architecture|constraints?|conventions?|guidelines?|working\s+agreements?|team\s+agreements?|coding\s+standards?|style\s+guide|best\s+practices?|setup|env|environment|decisions?|status|state|gotchas?|warnings?|cautions?|on-demand\s+context)\b|보안|안전|인증|권한|필수|핵심|명령|규칙|원칙|주의|경고|금지|검증|결정|컨벤션|현황|상태|빌드|테스트|이어받기|작업\s*방식|협업\s*규칙/i;
 const STRONG_RULE_RE =
-  /\b(never|always|must|mustn['’]t|do\s+not|don['’]t|critical|warning)\b|절대|반드시|금지|필수|경고|[가-힣]+지\s*(?:말|마|않)/i;
+  /\b(never|always|must|mustn['’]t|do\s+not|don['’]t|critical|warning)\b|절대|반드시|금지|필수|경고|[가-힣]+지\s*(?:말|마|않)|禁止|必须|必須|不得|不要|不能|切勿|务必|严禁|一律|必ず|してはいけない|しないで/i;
 const RULE_RE =
   /\b(avoid|only|require[ds]?|mandatory|forbidden|prohibited|not\s+allowed|disallowed|cannot|can['’]t|won['’]t|shouldn['’]t|should|shall|ensure|prefer|rather\s+than|instead\s+of|unless|important|caution|secrets?|rls|typecheck|security)\b|(?:^|[-*•]\s+)no\s+[a-z]|\bbefore\s+(?:pushing|committing|merging|touching|deploying)\b|\bask\b[^.\n]{0,40}\bbefore\b|\b(?:keep\s+\w+\s+under|leave\s+[\w./-]+\s+alone|use\s+(?:pnpm|yarn|bun|uv|poetry))\b|주의|중요|해야|만\s*(?:사용|쓴|써|허용)|[가-힣]+지\s*(?:말|마|않)|말\s*것|할\s*것|안\s*(?:됨|된다|돼)|(?:세요|십시오|하라|해라|마라|말라)[.!]?\s*$/i;
 const PAIRED_MARKER_RE = /<!--\s*[\w.-]+:(start|end)\b/gi;

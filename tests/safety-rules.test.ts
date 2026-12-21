@@ -45,6 +45,8 @@ describe("what may leave an instruction file", () => {
   it.each([
     ["one rule line", `## Background\n${filler(60)}\n- Never drop the users table.`],
     ["a Korean rule line", `## 배경\n${filler(60)}\n- 운영 DB는 절대 지우지 않는다.`],
+    ["a Chinese rule line", `## 背景\n${filler(60)}\n- 禁止反向依赖。`],
+    ["a Japanese rule line", `## 背景\n${filler(60)}\n- テストを必ず実行する。`],
     ["a dated rule list", `## Security Rules\n- 2026-10-01: a\n- 2026-11-01: b\n- 2026-12-01: c\n${filler(60)}`],
     ["a sub-heading with a rule", `## Background\n${filler(60)}\n### Limits\n- Only run this on staging.`],
     ["an import", `## Background\n${filler(60)}\n@docs/extra.md`],
