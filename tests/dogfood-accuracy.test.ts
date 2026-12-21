@@ -20,6 +20,8 @@ import {
 } from "../packages/cli/src/skills.mjs";
 import { renderWatchFrame, stripAnsi } from "../packages/cli/src/watch.mjs";
 
+const GH_LOGIN = { ghPath: "/usr/bin/gh", token: "gho_TestSecretTokenValue1234567890AB" };
+
 const CLI_BIN = path.resolve(process.cwd(), "packages/cli/bin/leakmeter.mjs");
 
 function makeTmpHomeAndRepo(prefix = "lm-dogfood-") {
@@ -123,6 +125,7 @@ describe("dogfood accuracy & credibility regressions", () => {
         telemetry,
         global: true,
         pruneUnusedSkills: true,
+        nowMs: Date.now() + 40 * 86_400_000,
       });
 
       const after = scanProject(fx.repo, {
@@ -259,7 +262,7 @@ describe("dogfood accuracy & credibility regressions", () => {
         homeDir: fx.home,
       });
       expect(notePreview.diffLines.join("\n")).toContain("--- .claude/note.md");
-      expect(notePreview.diffLines.join("\n")).toContain("이어받기");
+      expect(notePreview.diffLines.join("\n")).toContain("Reference background note 1");
 
       const applied = applyRemediationPlan(fx.repo, {
         homeDir: fx.home,
@@ -280,7 +283,7 @@ describe("dogfood accuracy & credibility regressions", () => {
       expect(slimmedNote).toContain("DECISION_KEEP");
       expect(slimmedNote).toContain("STATUS_KEEP");
       expect(slimmedNote).not.toContain("Reference background note 1");
-      expect(slimmedNote).not.toContain("Handover item alpha");
+      expect(slimmedNote).toContain("Handover item alpha"); // hand-over notes are state: they stay
 
       const archive = fs.readFileSync(
         path.join(fx.repo, "docs", "context-archive.md"),
@@ -289,7 +292,6 @@ describe("dogfood accuracy & credibility regressions", () => {
       expect(archive).toContain("source: .claude/note.md");
       expect(archive).toContain("source: AGENTS.md");
       expect(archive).toContain("Reference background note 1");
-      expect(archive).toContain("Handover item alpha");
       expect(archive).toContain("agent changelog milestone 1");
       expect(archive).not.toContain("DECISION_KEEP");
       expect(archive).not.toContain("STATUS_KEEP");
@@ -375,7 +377,7 @@ describe("dogfood accuracy & credibility regressions", () => {
         homeDir: fx.home,
         projectOnly: true,
         telemetry,
-        hasGhCli: true,
+        ghLogin: GH_LOGIN,
       });
       expect(plan.globalActions).toEqual([]);
       expect(plan.hasGlobalFixes).toBe(false);
@@ -659,7 +661,7 @@ describe("dogfood accuracy & credibility regressions", () => {
     expect(enGlobal).not.toContain("Fixes:");
   });
 
-  it("aligns leakmeter doctor with fix --plan by passing session telemetry (includes unused skills)", () => {
+  it("aligns leakmeter doctor with fix --plan by passing session telemetry (skills installed today are never called unused)", () => {
     const fx = makeTmpHomeAndRepo("lm-dg-doctor-");
     try {
       fs.writeFileSync(path.join(fx.repo, "CLAUDE.md"), "# Repo\n");
@@ -703,9 +705,16 @@ describe("dogfood accuracy & credibility regressions", () => {
           { encoding: "utf8" },
         ),
       ) as { plan: { globalActions: Array<{ id: string }> } };
-      expect(doctorOut.plan.globalActions.map((a) => a.id)).toContain(
-        "prune_unused_skills:global",
-      );
+      // Installed today: too new to call unused, in both commands.
+      const fixPlan = JSON.parse(
+        execFileSync(
+          "node",
+          [CLI_BIN, "fix", fx.repo, "--plan", "--json", "--home-dir", fx.home, "--claude-projects-dir", path.join(fx.home, ".claude", "projects")],
+          { encoding: "utf8" },
+        ),
+      ) as { globalActions: unknown[] };
+      expect(doctorOut.plan.globalActions).toEqual([]);
+      expect(fixPlan.globalActions).toEqual([]);
     } finally {
       fx.cleanup();
     }
@@ -758,19 +767,14 @@ describe("dogfood accuracy & credibility regressions", () => {
         stdout,
         isInteractive: true,
         color: false,
-        hasGhCli: false,
+        ghLogin: null,
       });
 
       expect(res.integrations.doctorSkill.status).toBe("installed");
       const pruneAction = res.plan?.globalActions.find(
         (a) => a.id === "prune_unused_skills:global",
       );
-      expect(pruneAction).toBeTruthy();
-      const skillNames = ((pruneAction?.skills as Array<{ dirName: string }>) ?? []).map(
-        (s) => s.dirName,
-      );
-      expect(skillNames).toEqual(["other-stale"]);
-      expect(skillNames).not.toContain("leakmeter-doctor");
+      expect(pruneAction).toBeUndefined(); // both skills were installed today
     } finally {
       fx.cleanup();
     }

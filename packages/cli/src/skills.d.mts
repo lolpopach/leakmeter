@@ -93,6 +93,7 @@ export function analyzeSkills(options?: Record<string, unknown>): SkillsAnalysis
 export function scaffoldLocalSkill(
   targetDir?: string,
   templateId?: string,
+  options?: { homeDir?: string },
 ): {
   status: "created" | "updated";
   templateId: string;

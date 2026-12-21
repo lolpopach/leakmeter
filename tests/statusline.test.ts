@@ -352,7 +352,7 @@ describe("leakmeter statusline engine, TTL, incremental offset cache & --install
         padding: 0,
       });
 
-      // 2. Re-install when foreign statusLine already exists must NOT overwrite; must create backup and notify
+      // 2. Re-install when foreign statusLine already exists must NOT overwrite
       const customConfig = {
         theme: "dark",
         statusLine: { type: "command", command: "~/.claude/my-existing.sh", padding: 1 },
@@ -366,9 +366,7 @@ describe("leakmeter statusline engine, TTL, incremental offset cache & --install
       expect(r2.status).toBe("existing_preserved");
       expect(r2.isExistingOurs).toBe(false);
       expect(r2.isLegacy).toBe(false);
-      expect(r2.backupPath).toBeTruthy();
-      expect(r2.backupPath).toContain("leakmeter-backup-");
-      expect(fs.existsSync(r2.backupPath!)).toBe(true);
+      expect(r2.backupPath).toBeNull();
       const s2After = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
       expect(s2After.statusLine.command).toBe("~/.claude/my-existing.sh");
       expect(s2After.theme).toBe("dark");

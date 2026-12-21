@@ -2,12 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  assertInsideRoot,
   BACKUP_ROOT,
-  backupFile,
-  createBackupSnapshotDir,
+  isHomeDir,
   splitMarkdownSectionsWithText,
   toSlug,
+  withSnapshot,
 } from "./applyDiet.mjs";
 import { estimateTokens, scanProject } from "./scanner.mjs";
 import { auditSessionsByAgent } from "./sessionAudit.mjs";
@@ -34,7 +33,7 @@ export const SKILL_TEMPLATES = {
 Use this skill when \`CLAUDE.md\`, \`MEMORY.md\`, or startup context grows bloated or cache hit rates drop.
 
 ## Checklist
-1. Run \`leakmeter fix --plan --json\` to inspect volatile header lines, bloat, and duplicate prose.
+1. Run \`leakmeter fix --plan --json\` to inspect volatile header lines and bloat.
 2. Keep invariant rules (\`Never\`, \`Always\`, \`Must\`, security, build/test commands) intact at the top.
 3. Move changelogs, dated progress notes, and long code examples (>20 lines) to \`docs/\` and keep 1-line \`@docs/...\` pointers.
 4. Keep \`MEMORY.md\` strictly under 200 lines and 25 KB to avoid silent truncation.
@@ -488,11 +487,12 @@ function keyMatchesUsage(names, countMapObj) {
   const keys = Object.keys(countMapObj ?? {});
   if (keys.length === 0) return 0;
   let total = 0;
+  const plain = (n) => String(n ?? "").trim().replace(/^\//, "").toLowerCase().replace(/_/g, "-");
   const targets = names
-    .map((n) => String(n ?? "").trim().toLowerCase())
+    .map(plain)
     .filter(Boolean);
   for (const rawKey of keys) {
-    const lk = rawKey.toLowerCase();
+    const lk = plain(rawKey);
     const matched = targets.some(
       (t) => lk === t || lk.endsWith(`:${t}`) || lk.startsWith(`${t}:`),
     );
@@ -874,6 +874,9 @@ export function analyzeSkills(options = {}) {
           toolErrorRatePct: behaviorTelemetry.toolErrorRatePct,
           activeSkillsCount: Object.keys(behaviorTelemetry.skillCounts ?? {}).length,
           activeMcpsCount: Object.keys(behaviorTelemetry.mcpServerCounts ?? {}).length,
+          ...(typeof behaviorTelemetry.earliestLogMs === "number"
+            ? { earliestLogMs: behaviorTelemetry.earliestLogMs }
+            : {}),
         }
       : null,
     installedCount: {
@@ -887,32 +890,18 @@ export function analyzeSkills(options = {}) {
   };
 }
 
-export function scaffoldLocalSkill(targetDir = ".", templateId = "") {
+export function scaffoldLocalSkill(targetDir = ".", templateId = "", options = {}) {
   const tpl = SKILL_TEMPLATES[String(templateId ?? "").trim().toLowerCase()];
   if (!tpl) {
     const valid = Object.keys(SKILL_TEMPLATES).join(", ");
     throw new Error(`Unknown skill template "${templateId}". Choose one of: ${valid}`);
   }
   const absRoot = fs.realpathSync(path.resolve(targetDir));
+  if (isHomeDir(absRoot, options?.homeDir) || isHomeDir(absRoot)) {
+    throw new Error("This is your home folder, not a project. Nothing was changed.");
+  }
   const skillDirRel = path.join(".claude", "skills", tpl.id);
   const skillFileRel = path.join(skillDirRel, "SKILL.md");
-  const skillFileAbs = assertInsideRoot(absRoot, path.join(absRoot, skillFileRel));
-
-  const { backupRelDir, backupAbsDir, backupFilesDir } = createBackupSnapshotDir(absRoot);
-  const manifest = {
-    version: 1,
-    kind: "skill_scaffold",
-    createdAt: new Date().toISOString(),
-    backedUpFiles: [],
-    createdFiles: [],
-    createdDirs: [],
-  };
-
-  const existed = fs.existsSync(skillFileAbs);
-  backupFile(absRoot, skillFileRel, backupFilesDir, manifest);
-  if (!fs.existsSync(path.dirname(skillFileAbs))) {
-    manifest.createdDirs.push(skillDirRel);
-  }
 
   const content = [
     "---",
@@ -924,14 +913,10 @@ export function scaffoldLocalSkill(targetDir = ".", templateId = "") {
     "",
   ].join("\n");
 
-  fs.mkdirSync(path.dirname(skillFileAbs), { recursive: true });
-  fs.writeFileSync(skillFileAbs, content, "utf8");
-
-  fs.writeFileSync(
-    path.join(backupAbsDir, "manifest.json"),
-    `${JSON.stringify(manifest, null, 2)}\n`,
-    "utf8",
-  );
+  const { existed, backupRelDir } = withSnapshot(absRoot, "skill_scaffold", (snap) => ({
+    existed: snap.write(skillFileRel, content),
+    backupRelDir: snap.backupRelDir,
+  }));
 
   return {
     status: existed ? "updated" : "created",

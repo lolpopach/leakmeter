@@ -133,7 +133,7 @@ describe("rate-limit observation log & leakmeter fix", () => {
   it("maps every cache-miss cause accurately without leaking raw text or unverified subagent advice", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lm-fix-map-"));
     const nowMs = Date.UTC(2026, 11, 19, 0, 0, 0);
-    const secretLine = "2026-12-19 SECRET_SHOULD_NOT_APPEAR";
+    const secretLine = "2026-12-19 14:30 SECRET_SHOULD_NOT_APPEAR";
 
     try {
       fs.writeFileSync(
@@ -275,7 +275,7 @@ describe("rate-limit observation log & leakmeter fix", () => {
       const cliBin = path.resolve(process.cwd(), "packages/cli/bin/leakmeter.mjs");
       const out = execFileSync(
         "node",
-        [cliBin, "fix", tmpDir, "--project-only", "--no-color", "--lang", "ko", "--home-dir", tmpDir, "--cache-dir", path.join(tmpDir, "c"), "--claude-projects-dir", path.join(tmpDir, "l")],
+        [cliBin, "fix", tmpDir, "--project-only", "--no-color", "--lang", "ko", "--home-dir", path.join(tmpDir, "home"), "--cache-dir", path.join(tmpDir, "c"), "--claude-projects-dir", path.join(tmpDir, "l")],
         { encoding: "utf8" },
       );
       expect(out).toContain("system_prompt_changed");
@@ -287,7 +287,7 @@ describe("rate-limit observation log & leakmeter fix", () => {
       // CLI --apply skips date-only lines unless --include-low-impact is supplied
       const cliSkip = execFileSync(
         "node",
-        [cliBin, "fix", tmpDir, "--project-only", "--apply", "--no-color", "--lang", "ko", "--home-dir", tmpDir, "--cache-dir", path.join(tmpDir, "c"), "--claude-projects-dir", path.join(tmpDir, "l")],
+        [cliBin, "fix", tmpDir, "--project-only", "--apply", "--no-color", "--lang", "ko", "--home-dir", path.join(tmpDir, "home"), "--cache-dir", path.join(tmpDir, "c"), "--claude-projects-dir", path.join(tmpDir, "l")],
         { encoding: "utf8" },
       );
       expect(cliSkip).toContain("--include-low-impact");

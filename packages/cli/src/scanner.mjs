@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { matchMcpServer } from "./mcpCatalog.mjs";
+import { estimateInstructionSavings } from "./remediate.mjs";
 import {
   auditClaudeSessions,
   auditSessionsByAgent,
@@ -57,7 +58,7 @@ const IGNORED_DIRS = new Set([
   ".disabled",
 ]);
 
-const SECRET_PATTERNS = [
+export const SECRET_PATTERNS = [
   { kind: "Anthropic API Key", regex: /\bsk-ant-[A-Za-z0-9_-]{16,}\b/g },
   { kind: "Stripe Live Key", regex: /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b/g },
   { kind: "OpenAI API Key", regex: /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}\b/g },
@@ -77,7 +78,7 @@ const SECRET_PATTERNS = [
   },
 ];
 
-const BEARER_HEADER_RE = /Authorization\s*:\s*Bearer\s+([A-Za-z0-9._-]{16,})/gi;
+const BEARER_HEADER_RE = /Authorization\s*:\s*(?:Bearer|Basic)\s+([A-Za-z0-9._+/=-]{16,})/gi;
 
 const INLINE_ENV_ASSIGNMENT =
   /(?:^|\s|["'])([A-Z0-9_]*(?:API_KEY|SECRET_KEY|AUTH_TOKEN|ACCESS_TOKEN|PRIVATE_KEY|PASSWORD|DATABASE_URL|SUPABASE_SERVICE_ROLE_KEY|SUPABASE_KEY|NPM_TOKEN|_TOKEN|_KEY))["']?\s*[:=]\s*["']?([^\s"'`,;}{]{12,})(["']?)/g;
@@ -108,7 +109,11 @@ export function anonymizePath(inputPath, homeDir = os.homedir()) {
 }
 
 export function redactSensitiveText(text, homeDir = os.homedir()) {
-  let out = anonymizePath(text, homeDir);
+  return redactSecrets(anonymizePath(text, homeDir));
+}
+
+export function redactSecrets(text) {
+  let out = text;
   for (const p of SECRET_PATTERNS) {
     out = out.replace(p.regex, (m) =>
       STRICT_PREFIX_PLACEHOLDER_RE.test(m)
@@ -137,6 +142,11 @@ export function redactSensitiveText(text, homeDir = os.homedir()) {
 }
 
 export function scanSecrets(text, fileName) {
+  return secretHits(text, fileName).map(({ value, ...finding }) => finding);
+}
+
+/** Like scanSecrets, but with the raw `value`: for comparing only, never print or store it. */
+export function secretHits(text, fileName) {
   const findings = [];
   const seenPerLine = new Set();
   const lines = text.split(/\r?\n/);
@@ -163,6 +173,7 @@ export function scanSecrets(text, fileName) {
           line: lineNum,
           kind: p.kind,
           maskedPreview: maskSecretValue(val),
+          value: val,
         });
       }
     }
@@ -180,6 +191,7 @@ export function scanSecrets(text, fileName) {
         line: lineNum,
         kind: "Bearer Token",
         maskedPreview: maskSecretValue(tokenVal),
+        value: tokenVal,
       });
     }
 
@@ -198,6 +210,7 @@ export function scanSecrets(text, fileName) {
         line: lineNum,
         kind: `Inline ${keyName}`,
         maskedPreview: maskSecretValue(val),
+        value: val,
       });
     }
   });
@@ -404,13 +417,10 @@ const IMPORT_PATH_RE = /(?:^|\s)@([a-zA-Z0-9_./-]+\.(?:md|txt))/g;
 
 export function extractImports(content) {
   const imports = new Set();
-  let inFence = false;
-  for (const line of content.split(/\r?\n/)) {
-    if (/^(?:```|~~~)/.test(line.trim())) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
+  const lines = content.split(/\r?\n/);
+  const mask = markdownMask(lines);
+  for (const [i, line] of lines.entries()) {
+    if (mask[i]) continue;
     IMPORT_PATH_RE.lastIndex = 0;
     let m;
     while ((m = IMPORT_PATH_RE.exec(line)) !== null) {
@@ -559,13 +569,21 @@ function discoverFiles(targetDir, options = {}) {
 const POINTER_RE =
   /(?:@[a-zA-Z0-9_./-]+\.(?:md|txt|json|ya?ml|ts|tsx|js|py)|(?:\bdocs\/|\b\.claude\/)[a-zA-Z0-9_./-]+)/;
 const CHANGELOG_HEADING_RE =
-  /\b(changelog|history|progress|session\s*log|diary|decision\s*log|updates?|recent\s*changes)\b|변경|이력|로그|일지|히스토리|진행\s*기록|이어받기/i;
+  /\b(changelog|change\s*log|history|session\s*log|diary|recent\s*(?:changes|updates)|release\s*notes|progress\s*(?:log|notes|report|history))\b|^\s*(?:updates?|progress|logs?)\s*$|(?:^|\s)(?:변경\s*(?:이력|내역|사항|기록|로그)|(?:작업|개발|세션|진행)\s*(?:로그|일지|이력|기록)|일지|히스토리)/i;
+export const WORKFLOW_HEADING_RE =
+  /\b(deploy|deployment|release|publish|testing|test\s+guide|workflow|runbook|migration|debug|debugging|ci\/cd|guide|how\s+to|checklist|playbook|procedure)\b|배포|릴리즈|테스트\s*가이드|워크플로|절차|가이드|체크리스트|마이그레이션|디버깅/i;
 const BULLET_DATE_LINE_RE =
   /^\s*[-*•]\s*(?:\*\*)?(?:20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}\/\d{1,2}\s*[:\-–])/;
+// Sections with one of these headings, or with any line that reads like a rule, never leave startup context.
 const CORE_HEADING_RE =
-  /\b(core|invariant|security|rules?|commands?|stack|verify|verification|contract|architecture|constraints?|setup|decisions?|current\s+status|active\s+state)\b|보안|필수|핵심|명령|규칙|원칙|검증|결정|지금\s*상태|현재\s*상태/i;
-const INVARIANT_LINE_RE =
-  /\b(never|always|must\s+not|do\s+not|critical|secret|rls|typecheck|security)\b|절대|반드시|금지/gi;
+  /\b(core|invariants?|security|safety|guardrails?|auth|authentication|rules?|commands?|stack|build|tests?|testing|verify|verification|contract|architecture|constraints?|conventions?|guidelines?|working\s+agreements?|team\s+agreements?|coding\s+standards?|style\s+guide|best\s+practices?|setup|env|environment|decisions?|status|state|gotchas?|warnings?|cautions?|on-demand\s+context)\b|보안|안전|인증|권한|필수|핵심|명령|규칙|원칙|주의|경고|금지|검증|결정|컨벤션|현황|상태|빌드|테스트|이어받기|작업\s*방식|협업\s*규칙/i;
+const STRONG_RULE_RE =
+  /\b(never|always|must|mustn['’]t|do\s+not|don['’]t|critical|warning)\b|절대|반드시|금지|필수|경고|[가-힣]+지\s*(?:말|마|않)/i;
+const RULE_RE =
+  /\b(avoid|only|require[ds]?|mandatory|forbidden|prohibited|not\s+allowed|disallowed|cannot|can['’]t|won['’]t|shouldn['’]t|should|shall|ensure|prefer|rather\s+than|instead\s+of|unless|important|caution|secrets?|rls|typecheck|security)\b|(?:^|[-*•]\s+)no\s+[a-z]|\bbefore\s+(?:pushing|committing|merging|touching|deploying)\b|\bask\b[^.\n]{0,40}\bbefore\b|\b(?:keep\s+\w+\s+under|leave\s+[\w./-]+\s+alone|use\s+(?:pnpm|yarn|bun|uv|poetry))\b|주의|중요|해야|만\s*(?:사용|쓴|써|허용)|[가-힣]+지\s*(?:말|마|않)|말\s*것|할\s*것|안\s*(?:됨|된다|돼)|(?:세요|십시오|하라|해라|마라|말라)[.!]?\s*$/i;
+const PAIRED_MARKER_RE = /<!--\s*[\w.-]+:(start|end)\b/gi;
+const REF_LINK_DEF_RE = /^\s*\[[^\]^\s][^\]]*\]:\s+\S+/;
+const IMPORT_LINE_RE = /(?:^|\s)@[~\w.][\w./~-]*/;
 export const VOLATILE_CACHE_BREAKER_RE =
   /^(?:updated|last[_\s-]?updated|date|timestamp|git[_\s-]?branch|current[_\s-]?time)\s*[:=]/i;
 export const DATE_ONLY_VALUE_RE =
@@ -580,22 +598,23 @@ const ALWAYS_HIGH_IMPACT_KEYS = new Set([
   "current time",
 ]);
 
+/** "high" | "low", or null when the value is not metadata but a sentence such as "Date: always store UTC". */
 function classifyVolatileImpact(rawKey, rawValue) {
-  const key = rawKey.toLowerCase();
-  if (ALWAYS_HIGH_IMPACT_KEYS.has(key)) return "high";
   const cleaned = String(rawValue ?? "")
     .trim()
-    .replace(/^["'`]|["'`]$/g, "")
     .replace(/\s+#.*$/, "")
+    .replace(/^["'`]|["'`]$/g, "")
     .trim();
-  if (!cleaned) return "high";
-  if (/\b\d{1,2}:\d{2}(?::\d{2})?\b|T\d{2}:\d{2}|\b\d{9,13}\b|\$\(|\$\{|`|%Y|%H|%M|now\(\)/i.test(cleaned)) {
-    return "high";
-  }
   if (DATE_ONLY_VALUE_RE.test(cleaned)) {
-    return "low";
+    return ALWAYS_HIGH_IMPACT_KEYS.has(rawKey.toLowerCase()) ? "high" : "low";
   }
-  return "high";
+  const words = cleaned.split(/\s+/).length;
+  const looksDynamic =
+    /\b\d{1,2}:\d{2}(?::\d{2})?\b|T\d{2}:\d{2}|\b\d{9,13}\b|\$\(|\$\{|^`|%Y|%H|%M|now\(\)/i.test(cleaned);
+  if (looksDynamic) return words <= 6 && !STRONG_RULE_RE.test(cleaned) ? "high" : null;
+  // A bare branch name.
+  if (/branch/i.test(rawKey) && words === 1 && /^[\w./-]+$/.test(cleaned)) return "high";
+  return null;
 }
 
 /**
@@ -606,95 +625,256 @@ function classifyVolatileImpact(rawKey, rawValue) {
 export function findVolatileCacheBreakerLines(content, headLimit = 35) {
   if (!content || typeof content !== "string") return [];
   const lines = content.split(/\r?\n/).slice(0, headLimit);
+  const mask = markdownMask(lines);
   const matches = [];
-  let inFence = false;
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].trim();
-    if (/^(?:```|~~~)/.test(trimmed)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence || trimmed.startsWith("<!--")) continue;
+    if (mask[i] === "fence" || mask[i] === "other" || trimmed.startsWith("<!--")) continue;
     const m = trimmed.match(
       /^(updated|last[_\s-]?updated|date|timestamp|git[_\s-]?branch|current[_\s-]?time)\s*[:=]\s*(.*)$/i,
     );
-    if (m) {
+    const impact = m ? classifyVolatileImpact(m[1], m[2]) : null;
+    if (impact) {
       matches.push({
         line: i + 1,
         key: m[1].toLowerCase(),
         ruleId: "PROMPT_CACHE_BREAKER",
-        impact: classifyVolatileImpact(m[1], m[2]),
+        impact,
+        movable: mask[i] !== "frontmatter", // other tools read frontmatter
       });
     }
   }
   return matches;
 }
 
-export function parseSections(content, fileName) {
-  const lines = content.split(/\r?\n/);
-  const sections = [];
-  let inFence = false;
-  let heading = "(Preamble)";
-  let curLines = [];
-
-  const pushSection = () => {
-    if (!curLines.some((l) => l.trim().length > 0)) return;
-    const text = curLines.join("\n");
-    let fence = false;
-    let fenceLen = 0;
-    let maxFence = 0;
-    let bulletDateLines = 0;
-    for (const l of curLines) {
-      if (/^(?:```|~~~)/.test(l.trim())) {
-        if (fence) {
-          maxFence = Math.max(maxFence, fenceLen);
-          fence = false;
-          fenceLen = 0;
-        } else {
-          fence = true;
-          fenceLen = 0;
+/** Strips CommonMark inline code spans (single or multi-backtick) on one line. */
+function stripInlineCode(line) {
+  let out = "";
+  for (let i = 0; i < line.length; ) {
+    if (line[i] === "`") {
+      let len = 0;
+      while (line[i + len] === "`") len++;
+      const ticks = "`".repeat(len);
+      let end = i + len;
+      let found = -1;
+      while (end < line.length) {
+        const idx = line.indexOf(ticks, end);
+        if (idx < 0) break;
+        if (line[idx - 1] !== "`" && line[idx + len] !== "`") {
+          found = idx;
+          break;
         }
-      } else if (fence) {
-        fenceLen++;
-      } else if (BULLET_DATE_LINE_RE.test(l)) {
-        bulletDateLines++;
+        end = idx + 1;
       }
-    }
-    const looksLikeChangelog =
-      CHANGELOG_HEADING_RE.test(heading) || bulletDateLines >= 3;
-    const invariantMatches = (text.match(INVARIANT_LINE_RE) ?? []).length;
-    sections.push({
-      fileName,
-      heading,
-      tokens: estimateTokens(text),
-      lines: curLines.length,
-      hasLargeCodeBlock: maxFence > 20,
-      looksLikeChangelog,
-      isProtectedCore:
-        !looksLikeChangelog &&
-        (CORE_HEADING_RE.test(heading) || invariantMatches >= 2),
-    });
-  };
-
-  for (const line of lines) {
-    if (/^(?:```|~~~)/.test(line.trim())) {
-      inFence = !inFence;
-      curLines.push(line);
-      continue;
-    }
-    if (!inFence) {
-      const m = line.match(/^(#{1,3})\s+(.+)$/);
-      if (m) {
-        pushSection();
-        heading = m[2].trim();
-        curLines = [line];
+      if (found >= 0) {
+        i = found + len;
         continue;
       }
+      out += ticks;
+      i += len;
+    } else {
+      out += line[i++];
     }
-    curLines.push(line);
   }
-  pushSection();
+  return out;
+}
+
+/** For each line: "fence", "frontmatter", "other" (HTML comment) or null. A "#" there is no heading. */
+export function markdownMask(lines) {
+  const mask = new Array(lines.length).fill(null);
+  let i = 0;
+  if (lines[0]?.replace(/^\uFEFF/, "").trimEnd() === "---") {
+    const end = lines.findIndex((l, n) => n > 0 && l.trimEnd() === "---");
+    if (end > 0) for (; i <= end; i++) mask[i] = "frontmatter";
+  }
+  let fence = null;
+  let inComment = false;
+  for (; i < lines.length; i++) {
+    const line = lines[i];
+    if (inComment) {
+      mask[i] = "other";
+      if (line.includes("-->")) inComment = false;
+      continue;
+    }
+    const m = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      mask[i] = "fence";
+      if (m && m[1][0] === fence[0] && m[1].length >= fence.length && !m[2].trim()) fence = null;
+      continue;
+    }
+    if (m && !(m[1][0] === "`" && m[2].includes("`"))) {
+      fence = m[1];
+      mask[i] = "fence";
+      continue;
+    }
+    const stripped = stripInlineCode(line);
+    const open = stripped.lastIndexOf("<!--");
+    if (open >= 0 && !stripped.includes("-->", open)) {
+      inComment = true;
+      if (open === 0) mask[i] = "other";
+    }
+  }
+  return mask;
+}
+
+/** Sections including their text. Never put the result into a report: it holds file contents. */
+export function sectionsWithText(content, fileName) {
+  const lines = content.split(/\r?\n/);
+  const mask = markdownMask(lines);
+  const sections = [];
+  let heading = "(Preamble)";
+  let level = 0;
+  let start = 0;
+  let h1Core = false;
+  let h2Protected = false;
+  let openMarkers = 0;
+
+  const push = (end) => {
+    const own = lines.slice(start, end);
+    if (!own.some((l) => l.trim().length > 0)) return;
+    const text = own.join("\n");
+    let fenceLen = 0;
+    let maxFence = 0;
+    const prose = [];
+    let hasPairedMarker = openMarkers > 0;
+    own.forEach((l, i) => {
+      if (mask[start + i] === "fence") maxFence = Math.max(maxFence, ++fenceLen);
+      else {
+        fenceLen = 0;
+        prose.push(l);
+        PAIRED_MARKER_RE.lastIndex = 0;
+        let mm;
+        while ((mm = PAIRED_MARKER_RE.exec(l)) !== null) {
+          hasPairedMarker = true;
+          if (mm[1].toLowerCase() === "start") openMarkers++;
+          else openMarkers = Math.max(0, openMarkers - 1);
+        }
+      }
+    });
+    const looksLikeChangelog =
+      CHANGELOG_HEADING_RE.test(heading) ||
+      prose.filter((l) => BULLET_DATE_LINE_RE.test(l)).length >= 3;
+    const isCoreHeading = CORE_HEADING_RE.test(heading);
+    const h1Applies = h1Core && !looksLikeChangelog && !WORKFLOW_HEADING_RE.test(heading);
+    const inheritedCore =
+      (level === 2 && h1Applies) || (level === 3 && (h2Protected || h1Applies));
+    const isProtectedCore =
+      level === 0 ||
+      isCoreHeading ||
+      inheritedCore ||
+      hasPairedMarker ||
+      // Even in a code block: with an unclosed fence, readers disagree on where the code ends.
+      own.some((l) => /^\s*@\S+\.(?:md|txt)\b/.test(l)) ||
+      prose.some(
+        (l) =>
+          IMPORT_LINE_RE.test(l) || // moving an @import would unload what it imports
+          REF_LINK_DEF_RE.test(l) || // reference link definitions may be used by kept sections
+          STRONG_RULE_RE.test(l) ||
+          RULE_RE.test(l),
+      );
+    sections.push({
+      fileName,
+      heading: redactSecrets(heading),
+      level,
+      start,
+      tokens: estimateTokens(text),
+      lines: own.length,
+      hasLargeCodeBlock: maxFence > 22, // 20 lines plus the two fence lines
+      looksLikeChangelog,
+      isProtectedCore,
+      text,
+    });
+    if (level === 1) {
+      h1Core = isCoreHeading;
+      h2Protected = false;
+    } else if (level === 2) {
+      h2Protected = isProtectedCore;
+    }
+  };
+
+  lines.forEach((line, i) => {
+    const m = mask[i] ? null : line.match(/^(#{1,3})\s+(.+)$/);
+    if (!m) return;
+    push(i);
+    heading = m[2].trim();
+    level = m[1].length;
+    start = i;
+  });
+  push(lines.length);
   return sections;
+}
+
+export function parseSections(content, fileName) {
+  return sectionsWithText(content, fileName).map(({ text, start, ...meta }) => meta);
+}
+
+const SECRET_NAME_RE =
+  /key|token|secret|pass|pwd|(?:^|[_-])pw(?:$|[_-])|auth|cred|cookie|session|dsn|ur[il]|webhook|private|bearer|sign|(?:^|[_-])pat(?:$|[_-])|jwt|cert/i;
+const HEADER_FLAG_RE = /^(?:-H|--header|-u|--user|-p|-k|-t)$/i;
+
+/** Scrubs opaque secret tokens embedded in URL path segments (e.g. /mcp/s/<token>/mcp). */
+function scrubUrlPathTokens(v) {
+  return v.replace(/(https?:\/\/[^\s"'`<>]+)/gi, (url) =>
+    url
+      .replace(
+        /(\/(?:s|t|token|key|secret|auth|api[-_]?key|hook|webhook)\/)([A-Za-z0-9._~-]{16,})(?=\/|$|[?#])/gi,
+        "$1[REDACTED]",
+      )
+      .replace(/(\/)([A-Za-z0-9_-]{24,})(?=\/|$|[?#])/g, (m, slash, seg) =>
+        /[A-Z]/.test(seg) && /[a-z]/.test(seg) && /\d/.test(seg) ? `${slash}[REDACTED]` : m,
+      ),
+  );
+}
+
+/** Copy of a server config that can be printed or written into a project: no secret values. */
+function shareableMcpConfig(raw) {
+  const text = (v) =>
+    scrubUrlPathTokens(
+      redactSecrets(v)
+        .replace(/(:\/\/)[^/\s@]+@/g, "$1[REDACTED]@")
+        .replace(/([?&][^=&\s]*=)[^&\s]+/g, "$1[REDACTED]"),
+    );
+  const isSensitiveValue = (name, v) =>
+    typeof v === "string" &&
+    !v.includes("${") &&
+    (SECRET_NAME_RE.test(name) || scanSecrets(v, "mcp").length > 0 || /:\/\/[^/\s@]+@/.test(v));
+  const visit = (value, parent) => {
+    if (typeof value === "string") return text(value);
+    if (Array.isArray(value)) {
+      return value.map((item, i) => {
+        const flag = String(value[i - 1] ?? "");
+        if (typeof item !== "string") return visit(item);
+        if (/^--?/.test(flag) && !flag.includes("=") && !item.startsWith("-")) {
+          if (SECRET_NAME_RE.test(flag) || (HEADER_FLAG_RE.test(flag) && !item.includes("${"))) {
+            return "[REDACTED]";
+          }
+        }
+        const eq = item.match(/^([^=\s]+)=(.+)$/s);
+        if (eq && isSensitiveValue(eq[1], eq[2])) return `${eq[1]}=[REDACTED]`;
+        const hdr = item.match(/^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.+)$/s);
+        if (hdr && !hdr[2].includes("${") && (SECRET_NAME_RE.test(hdr[1]) || scanSecrets(item, "mcp").length > 0)) {
+          return "[REDACTED]";
+        }
+        return text(item);
+      });
+    }
+    if (!value || typeof value !== "object") return value;
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => {
+        if (parent === "headers" || parent === "http_headers") {
+          if (typeof v === "string" && !v.includes("${")) return [k, "[REDACTED]"];
+          return [k, visit(v, k)];
+        }
+        if (parent === "env") {
+          return isSensitiveValue(k, v)
+            ? [k, `\${${k.toUpperCase().replace(/[^A-Z0-9_]/g, "_")}}`]
+            : [k, visit(v, k)];
+        }
+        return [k, visit(v, k)];
+      }),
+    );
+  };
+  return visit(raw);
 }
 
 function parseMcpServers(content, fileName, homeDir) {
@@ -739,7 +919,7 @@ function parseMcpServers(content, fileName, homeDir) {
           cleanKey: key,
           fileName,
           ...match,
-          rawConfig: JSON.parse(redactSensitiveText(JSON.stringify(raw), homeDir)),
+          rawConfig: shareableMcpConfig(raw),
         });
       }
     }
@@ -893,7 +1073,7 @@ export function scanProject(targetDir = ".", options = {}) {
 
     if (kind === "mcp_config") {
       const srvs = parseMcpServers(rf.content, rf.label, homeDir);
-      mcpServers.push(...srvs);
+      mcpServers.push(...srvs.map((m) => ({ ...m, scope: rf.scope ?? "project" })));
       files.push({
         name: rf.label,
         scope: rf.scope ?? "project",
@@ -1122,7 +1302,7 @@ export function scanProject(targetDir = ".", options = {}) {
       if (sim >= 0.72) {
         dupIds.add(j);
         dupTokens += b.tokens;
-        if (dupAffected.length < 5) dupAffected.push(`${b.file}: "${b.raw.slice(0, 44)}"`);
+        if (dupAffected.length < 5) dupAffected.push(`${b.file}: "${redactSecrets(b.raw).slice(0, 44)}"`);
       }
     }
   }
@@ -1258,8 +1438,11 @@ export function scanProject(targetDir = ".", options = {}) {
     keptMcps.reduce((s, m) => s + m.estimatedTokens, 0) *
       agentProfile.mcpStartupMultiplier,
   );
+  // For project files, exactly what `leakmeter fix --apply` would move.
+  const projectSavings = estimateInstructionSavings(targetDir, homeDir);
   const calcFileOffloadSaved = (f) => {
     if (f.loadMode !== "always") return 0;
+    if (f.scope === "project") return Math.min(f.startupTokens, projectSavings.get(f.name) ?? 0);
     const kept = f.sections.filter(
       (s) =>
         s.isProtectedCore ||
@@ -1399,18 +1582,17 @@ export function scanProject(targetDir = ".", options = {}) {
     findings: findings.slice(0, 12),
     afterTokens,
     afterGrade: afterInfo.grade,
-    ...(sessionTelemetry ? { sessionTelemetry } : {}),
+    // Skill and MCP names stay out of a link that may be shared.
+    ...(sessionTelemetry ? { sessionTelemetry: { ...sessionTelemetry, behaviorTelemetry: undefined } } : {}),
   };
 
   const hash = `report=${encodeBase64Url(JSON.stringify(payload))}`;
   const webUrl = baseUrl ? `${baseUrl}/#${hash}` : `#${hash}`;
 
-  const mcpProfiles = { "coding-mcp.json": { mcpServers: {} } };
-  for (const m of mcpServers) {
-    const file = `${m.recommendedProfile}-mcp.json`;
-    if (!mcpProfiles[file]) mcpProfiles[file] = { mcpServers: {} };
-    mcpProfiles[file].mcpServers[m.cleanKey] = m.rawConfig;
-  }
+  const mcpProfiles = buildMcpProfiles(mcpServers);
+  // Only the project's own servers: these may be written into the repository.
+  const ownServers = mcpServers.filter((m) => m.scope === "project" && /^\.?mcp\.json$/.test(m.fileName));
+  const projectMcpProfiles = ownServers.length > 0 ? buildMcpProfiles(ownServers) : {};
 
   return {
     targetDir: anonymizePath(path.resolve(targetDir), homeDir),
@@ -1468,6 +1650,7 @@ export function scanProject(targetDir = ".", options = {}) {
     findings,
     topCulprits,
     mcpProfiles,
+    projectMcpProfiles,
     sessionTelemetry,
     ...(sessionAuditByAgent ? { sessionAuditByAgent } : {}),
     hash,
@@ -1475,12 +1658,29 @@ export function scanProject(targetDir = ".", options = {}) {
   };
 }
 
+/** Role-scoped MCP configs. Servers whose URL or arguments hold a secret are left out: a masked one cannot run. */
+export function buildMcpProfiles(mcpServers) {
+  const profiles = { "coding-mcp.json": { mcpServers: {} } };
+  for (const m of mcpServers) {
+    if (JSON.stringify(m.rawConfig).includes("[REDACTED")) continue;
+    const file = `${m.recommendedProfile}-mcp.json`;
+    profiles[file] ??= { mcpServers: {} };
+    profiles[file].mcpServers[m.cleanKey] = m.rawConfig;
+  }
+  return profiles;
+}
+
 export function writeStrictMcpProfiles(scanResult, outDir) {
   fs.mkdirSync(outDir, { recursive: true });
   const written = [];
-  for (const [fileName, obj] of Object.entries(scanResult.mcpProfiles)) {
+  for (const [fileName, obj] of Object.entries(scanResult.projectMcpProfiles ?? {})) {
     const dest = path.join(outDir, fileName);
-    fs.writeFileSync(dest, `${JSON.stringify(obj, null, 2)}\n`, "utf8");
+    const text = `${JSON.stringify(obj, null, 2)}\n`;
+    if (fs.existsSync(dest) && fs.readFileSync(dest, "utf8") !== text) {
+      throw new Error(`${dest} already exists with other content; move it or choose another folder.`);
+    }
+    fs.writeFileSync(dest, text, { encoding: "utf8", mode: 0o600 });
+    fs.chmodSync(dest, 0o600);
     written.push(dest);
   }
   return written;

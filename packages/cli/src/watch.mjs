@@ -41,7 +41,7 @@ const FINDING_GUIDE = {
   PROMPT_CACHE_BREAKER: (a, f, L) => [L(`캐시를 깨는 시각/날짜 값 — ${a}`, `Time/date value that breaks the cache — ${a}`), L("날짜만이면 무시해도 됨, 시각이면 `leakmeter fix --apply`", "Date only: ignore · time of day: `leakmeter fix --apply`")],
   SKILL_ALWAYS_LOADED: (a, f, L) => [L(`항상 로드되는 스킬 — ${a}`, `Always-loaded skill — ${a}`), L("필요할 때만 불러오도록 설명을 짧게", "Shorten its description so it loads only when needed")],
   VERBOSE_EXAMPLES_INLINE: (a, f, L) => [L(`지침에 긴 코드 예시 — ${a}`, `Long code examples in instructions — ${a}`), L("예시는 별도 파일로 옮기기 (`leakmeter fix --apply`)", "Move examples to a separate file (`leakmeter fix --apply`)")],
-  DUPLICATE_RULES: (a, f, L) => [L(`중복 규칙 — ${a}`, `Duplicate rules — ${a}`), L("한 곳에만 남기기 (`leakmeter fix --apply`)", "Keep them in one place (`leakmeter fix --apply`)")],
+  DUPLICATE_RULES: (a, f, L) => [L(`중복 규칙 — ${a}`, `Duplicate rules — ${a}`), L("한 곳에만 남기기 (직접 고르기)", "Keep them in one place (your call which)")],
   MEMORY_TRUNCATION_RISK: (a, f, L) => [L(`메모리 파일이 잘릴 수 있음 — ${a}`, `Memory file may get truncated — ${a}`), L("200줄 아래로 줄이기 (`leakmeter fix --apply`)", "Trim below 200 lines (`leakmeter fix --apply`)")],
   MISSING_MODULAR_POINTERS: (a, f, L) => [L("지침이 한 파일에 몰려 있음", "All instructions in one file"), L("주제별 파일로 나누고 링크하기 (`leakmeter fix --apply`)", "Split by topic and link (`leakmeter fix --apply`)")],
 };
@@ -1033,9 +1033,9 @@ export async function runWatchDashboard(options = {}) {
           mode = "main";
           toast = `${L("원복 완료", "Undone")}: ${undone.snapshot}`;
           draw();
-        } catch {
+        } catch (err) {
           mode = "main";
-          toast = L("복원할 .leakmeter-backup 스냅샷 없음", "No .leakmeter-backup snapshot to restore");
+          toast = !/^No /.test(err?.message ?? "") ? `${L("원복 안 됨", "Undo")}: ${err.message}` : L("복원할 .leakmeter-backup 스냅샷 없음", "No .leakmeter-backup snapshot to restore");
           draw();
         }
         return;

@@ -268,6 +268,9 @@ export async function runInteractiveFix(options = {}) {
   const silent = Boolean(options.silent);
   const color = options.color ?? Boolean(stdout.isTTY && !process.env.NO_COLOR);
   const c = makeColors(color);
+  const cancelledText = options.showStepHeaders
+    ? L("취소됨 — 컨텍스트 다이어트는 적용되지 않음.", "Cancelled — no diet changes were applied.")
+    : L("취소됨 — 파일 수정 없음.", "Cancelled — 0 files modified.");
   const canPrompt = options.isInteractive ?? Boolean(stdin.isTTY && stdout.isTTY);
   const projectOnly = Boolean(options.projectOnly);
   const includeLowImpact = Boolean(options.includeLowImpact);
@@ -294,7 +297,7 @@ export async function runInteractiveFix(options = {}) {
       opencodeDir: options.opencodeDir,
       homeDir,
       scan: beforeScan,
-      hasGhCli: options.hasGhCli,
+      ghLogin: options.ghLogin,
     });
     plan = fixReport.remediationPlan;
   }
@@ -327,7 +330,7 @@ export async function runInteractiveFix(options = {}) {
 
   const manualProjectActions = projectActions.filter((a) => a.risk === "manual");
   const actionableProjectActions = projectActions.filter(
-    (a) => a.risk === "safe" || a.kind === "prune_unused_skills",
+    (a) => a.risk !== "manual",
   );
 
   if (actionableProjectActions.length === 0 && globalActions.length === 0) {
@@ -434,7 +437,7 @@ export async function runInteractiveFix(options = {}) {
           const ans = normalizePromptAnswer(await prompter.ask(prompt));
           if (ans === null || ans === "q" || ans === "quit") {
             writeOut(
-              `\n${c.yellow(L("취소됨 — 파일 수정 없음.", "Cancelled — 0 files modified."))}\n`,
+              `\n${c.yellow(cancelledText)}\n`,
             );
             return {
               status: "cancelled",
@@ -516,7 +519,7 @@ export async function runInteractiveFix(options = {}) {
             const ans = normalizePromptAnswer(await prompter.ask(prompt));
             if (ans === null || ans === "q" || ans === "quit") {
               writeOut(
-                `\n${c.yellow(L("취소됨 — 파일 수정 없음.", "Cancelled — 0 files modified."))}\n`,
+                `\n${c.yellow(cancelledText)}\n`,
               );
               return {
                 status: "cancelled",
@@ -579,7 +582,7 @@ export async function runInteractiveFix(options = {}) {
     pruneUnusedSkills:
       selectedProjectIds.includes("prune_unused_skills:project") ||
       selectedGlobalIds.includes("prune_unused_skills:global"),
-    hasGhCli: options.hasGhCli,
+    ghLogin: options.ghLogin,
     scan: beforeScan,
     plan,
     selectedActionIds: [...selectedProjectIds, ...selectedGlobalIds],
@@ -651,7 +654,7 @@ export async function runInitWizard(options = {}) {
       opencodeDir: options.opencodeDir,
       homeDir,
       scan: beforeScan,
-      hasGhCli: options.hasGhCli,
+      ghLogin: options.ghLogin,
     });
     const plan = fixReport.remediationPlan;
 
@@ -775,7 +778,7 @@ export async function runInitWizard(options = {}) {
           );
         } else {
           writeOut(
-            `  ${c.red("[err]")} ${L("settings.json 파싱 실패 (백업 저장됨)", "Could not parse settings.json (backup saved)")}: ${res.backupPath}\n`,
+            `  ${c.red("[err]")} ${L("settings.json 파싱 실패 (수정하지 않음)", "Could not parse settings.json (left unchanged)")}: ${res.settingsPath}\n`,
           );
         }
       } else {
@@ -852,7 +855,7 @@ export async function runInitWizard(options = {}) {
       opencodeDir: options.opencodeDir,
       homeDir,
       scan: beforeScan,
-      hasGhCli: options.hasGhCli,
+      ghLogin: options.ghLogin,
     });
 
     let dietResult;
@@ -895,6 +898,15 @@ export async function runInitWizard(options = {}) {
       });
     }
 
+    if (
+      integrations.statusline.status === "installed" ||
+      (integrations.doctorSkill.scope === "global" &&
+        ["installed", "updated"].includes(integrations.doctorSkill.status))
+    ) {
+      writeOut(
+        `\n${L("statusLine·스킬 원복 (한 번에 한 항목)", "Undo the statusLine / skill install (one item per run)")}: \`leakmeter fix --undo --global\`\n`,
+      );
+    }
     writeOut(
       `\n${c.dim(
         L(

@@ -34,3 +34,7 @@ export function scanProject(
     homeDir?: string;
   },
 ): Record<string, unknown>;
+export function writeStrictMcpProfiles(
+  scanResult: Record<string, unknown>,
+  outDir: string,
+): string[];

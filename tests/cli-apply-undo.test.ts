@@ -77,7 +77,7 @@ describe("CLI --apply and --undo safe backup/rollback", () => {
     }
   });
 
-  it("reads legacy .contextdiet-backup snapshots during --undo for backward compatibility", () => {
+  it("refuses to undo old snapshots that cannot tell whether files were edited since, and names the originals", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "leakmeter-legacy-undo-"));
     const cliBin = path.resolve(process.cwd(), "packages/cli/bin/leakmeter.mjs");
     const stamp = "2026-12-01T00-00-00-000Z";
@@ -99,14 +99,11 @@ describe("CLI --apply and --undo safe backup/rollback", () => {
         "utf8",
       );
 
-      execFileSync("node", [cliBin, tmpDir, "--undo", "--json"], {
-        encoding: "utf8",
-      });
-
-      expect(fs.readFileSync(path.join(tmpDir, "CLAUDE.md"), "utf8")).toBe(
-        "# Original Legacy\n",
-      );
-      expect(fs.existsSync(path.join(tmpDir, ".contextdiet-backup"))).toBe(false);
+      expect(() =>
+        execFileSync("node", [cliBin, tmpDir, "--undo", "--json"], { encoding: "utf8", stdio: "pipe" }),
+      ).toThrow(/Originals are in \.contextdiet-backup/);
+      expect(fs.readFileSync(path.join(tmpDir, "CLAUDE.md"), "utf8")).toBe("# Slimmed\n");
+      expect(fs.existsSync(path.join(filesDir, "CLAUDE.md"))).toBe(true);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

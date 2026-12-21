@@ -57,28 +57,36 @@ describe("project .mcp.json secret swap", () => {
     else process.env.ANTHROPIC_API_KEY = saved;
   });
 
-  it("is manual and not applied while the env var is unset (would break the server)", () => {
+  it("is manual while no env var holds the same value (would break the server)", () => {
     delete process.env.ANTHROPIC_API_KEY;
     const { home, repo } = makeRepo();
     fs.writeFileSync(path.join(repo, ".mcp.json"), mcp, "utf8");
     const plan = buildRemediationPlan(repo, { homeDir: home }) as {
-      projectActions: { kind: string; risk: string; missingEnv?: string[] }[];
+      projectActions: { kind: string; risk: string }[];
     };
     const act = plan.projectActions.find((a) => a.kind === "redact_project_mcp_secrets");
     expect(act?.risk).toBe("manual");
-    expect(act?.missingEnv).toEqual(["ANTHROPIC_API_KEY"]);
     applyRemediationPlan(repo, { homeDir: home });
     expect(fs.readFileSync(path.join(repo, ".mcp.json"), "utf8")).toBe(mcp);
   });
 
-  it("swaps to ${VAR} once the env var exists", () => {
-    process.env.ANTHROPIC_API_KEY = "set-in-shell";
+  it("is manual when the env var holds another value", () => {
+    process.env.ANTHROPIC_API_KEY = "another-value-entirely";
+    const { home, repo } = makeRepo();
+    fs.writeFileSync(path.join(repo, ".mcp.json"), mcp, "utf8");
+    applyRemediationPlan(repo, { homeDir: home, selectedActionIds: ["redact_project_mcp_secrets:.mcp.json", "redact_project_mcp_secrets:.mcp.json:manual"] });
+    expect(fs.readFileSync(path.join(repo, ".mcp.json"), "utf8")).toBe(mcp);
+  });
+
+  it("swaps only the token, only when picked, once an env var holds the same value", () => {
+    process.env.ANTHROPIC_API_KEY = token;
     const { home, repo } = makeRepo();
     fs.writeFileSync(path.join(repo, ".mcp.json"), mcp, "utf8");
     applyRemediationPlan(repo, { homeDir: home });
+    expect(fs.readFileSync(path.join(repo, ".mcp.json"), "utf8")).toBe(mcp);
+    applyRemediationPlan(repo, { homeDir: home, selectedActionIds: ["redact_project_mcp_secrets:.mcp.json"] });
     const after = fs.readFileSync(path.join(repo, ".mcp.json"), "utf8");
-    expect(after).not.toContain(token);
-    expect(after).toContain("${ANTHROPIC_API_KEY}");
+    expect(after).toBe(mcp.replace(token, "${ANTHROPIC_API_KEY}"));
   });
 });
 
