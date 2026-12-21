@@ -90,6 +90,7 @@ export function buildLeakmeterReport(options?: {
   nowMs?: number;
   agent?: string;
   cwd?: string;
+  hidePaths?: boolean;
   mode?: "subscriber" | "api";
   homeDir?: string;
   t3ClaudeCachePath?: string;

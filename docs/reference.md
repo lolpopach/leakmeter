@@ -70,7 +70,7 @@ Unknown or contradictory options stop the command with exit code 2 before anythi
 
 - `skills` lists skills, MCP servers and plugins with no recorded use in the last 14 days. `--init <template>` creates a small starter skill.
 - `doctor --install-skill` adds `/leakmeter-doctor` to Claude Code. `--project` installs it in the current project only.
-- `report --json` prints cache data per agent and project. `--cwd <path>` limits it to one project.
+- `report --json` prints cache data per agent and project. `--cwd <path>` limits it to one project. `--hide-paths` replaces project paths with `project 1`, `project 2` and so on, so you can share the output.
 
 ### Project scan
 
@@ -126,16 +126,18 @@ For the waitlist, create a KV namespace with `npx wrangler kv namespace create E
 
 ## Comparison details
 
-Checked 2026-12-19.
+Checked 2026-12-19. cacheburn checked 2026-12-21 by reading its source and running it on made-up logs.
 
-| | Claude Code `/usage` and status line | ccusage 20.1.3 | ccstatusline 2.2.34 | claude-powerline 1.34.0 | Leakmeter |
-| :-- | :-- | :-- | :-- | :-- | :-- |
-| 5h and 7d limits | Yes | Estimates the 5h block | Yes, with forecast | Yes, with pace | Yes |
-| Main cache hits and misses | Yes (2.1.251+) | No | Yes | Cache timer only | Yes |
-| Usage by day or week | Yes | Yes | Yes | Yes | 7-day cache trend |
-| Subagent cache hit rate | No | No | No | No | Yes |
-| Fixes with backup and undo | General tips and a prompt | No | No | No | Yes |
-| Limit change after a miss | No | No | No | No | Yes, observed only |
+| | Claude Code `/usage` and status line | ccusage 20.1.3 | ccstatusline 2.2.34 | claude-powerline 1.34.0 | cacheburn 0.2.6 | Leakmeter |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| 5h and 7d limits | Yes | Estimates the 5h block | Yes, with forecast | Yes, with pace | Yes | Yes |
+| Main cache hits and misses | Yes (2.1.251+) | No | Yes | Cache timer only | Yes | Yes |
+| Usage by day or week | Yes | Yes | Yes | Yes | Per day | 7-day cache trend |
+| Subagent cache hit rate | No | No | No | No | Tracks subagents, but shows one combined rate | Yes |
+| Fixes with backup and undo | General tips and a prompt | No | No | No | Preview, no backup or undo | Yes |
+| Limit change after a miss | No | No | No | No | No | Yes, observed only |
+
+cacheburn also reads logs from Gemini CLI, Antigravity and DeepSeek Harness, which Leakmeter does not.
 
 ## Sources
 
@@ -144,4 +146,4 @@ Checked 2026-12-19.
 - OpenAI: [pricing](https://developers.openai.com/api/docs/pricing), [prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)
 - Google: [pricing](https://aistudio.google.com/docs/pricing), [caching](https://aistudio.google.com/docs/caching)
 - xAI: [pricing](https://docs.grok.com/developers/pricing)
-- Other tools: [ccusage](https://github.com/ryoppippi/ccusage/blob/main/docs/guide/statusline.md), [ccstatusline](https://github.com/sirmalloc/ccstatusline), [claude-powerline](https://github.com/Owloops/claude-powerline)
+- Other tools: [ccusage](https://github.com/ryoppippi/ccusage/blob/main/docs/guide/statusline.md), [ccstatusline](https://github.com/sirmalloc/ccstatusline), [claude-powerline](https://github.com/Owloops/claude-powerline), [cacheburn](https://github.com/wojiaobulu/cacheburn)

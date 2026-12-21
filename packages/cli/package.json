@@ -1,6 +1,6 @@
 {
   "name": "leakmeter",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Zero-dependency Claude Code statusline meter & local prompt-cache leak X-Ray. Tracks cache hit rate, main vs subagent split, 5m/1h TTL countdown, and avoidable mid-session cache-bust cost with zero uploads.",
   "type": "module",
   "license": "MIT",

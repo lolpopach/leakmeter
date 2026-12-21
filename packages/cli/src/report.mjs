@@ -173,14 +173,14 @@ export function buildLeakmeterReport(options = {}) {
     serializeAgentMetrics(id, multiAudit.byAgent[id], { isSubscriber }),
   );
 
-  const worktrees = (multiAudit.worktrees ?? []).map((wt) => {
+  const worktrees = (multiAudit.worktrees ?? []).map((wt, i) => {
     const wtAgents = {};
     for (const [id, metrics] of Object.entries(wt.byAgent ?? {})) {
       wtAgents[id] = serializeAgentMetrics(id, metrics, { isSubscriber });
     }
     return {
-      label: wt.label,
-      path: wt.path,
+      label: options.hidePaths ? `project ${i + 1}` : wt.label,
+      path: options.hidePaths ? `project ${i + 1}` : wt.path,
       isCurrent: Boolean(wt.isCurrent),
       latestTs: wt.latestTs ?? null,
       totalTurns: wt.totalTurns ?? 0,
@@ -188,9 +188,11 @@ export function buildLeakmeterReport(options = {}) {
     };
   });
 
-  const anonymizedFilterCwd = filterCwdRaw
-    ? anonymizePath(path.resolve(filterCwdRaw), homeDir)
-    : null;
+  const anonymizedFilterCwd = !filterCwdRaw
+    ? null
+    : options.hidePaths
+      ? "(hidden)"
+      : anonymizePath(path.resolve(filterCwdRaw), homeDir);
 
   return {
     schemaVersion: 1,

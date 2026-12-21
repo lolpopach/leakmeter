@@ -96,7 +96,7 @@ Leakmeter measures your pauses and suggests the 1-hour cache only when many are 
 | `leakmeter fix` | Explain cache misses. Add `-i` to review fixes, `--undo` to revert |
 | `leakmeter skills` | Find skills and MCP servers you have not used lately |
 | `leakmeter doctor` | Print a checkup prompt for Claude. Add `--install-skill` to get `/leakmeter-doctor` |
-| `leakmeter report` | Cache report per agent and project. Add `--json` for scripts |
+| `leakmeter report` | Cache report per agent and project. Add `--json` for scripts, `--hide-paths` to share it |
 | `leakmeter .` | One-time scan of the current project |
 
 Output is in English. Add `--lang ko` for Korean. Every flag is in the [reference](docs/reference.md).
@@ -105,15 +105,15 @@ Output is in English. Add `--lang ko` for Korean. Every flag is in the [referenc
 
 These tools do different jobs. Claude Code shows one status line at a time, and `init` keeps yours if you already have one. `watch` and `fix` work either way.
 
-| | Claude Code built-in | [ccusage](https://github.com/ryoppippi/ccusage) | [ccstatusline](https://github.com/sirmalloc/ccstatusline) | Leakmeter |
-| :-- | :-: | :-: | :-: | :-: |
-| Subscription limits | ✅ | – | ✅ | ✅ |
-| Main conversation cache | ✅ | – | ✅ | ✅ |
-| **Subagent cache hit rate** | – | – | – | ✅ |
-| **Fixes with diff and undo** | – | – | – | ✅ |
-| Cost over time | ✅ | ✅ | ✅ | Basic |
+| | Claude Code built-in | [ccusage](https://github.com/ryoppippi/ccusage) | [ccstatusline](https://github.com/sirmalloc/ccstatusline) | [cacheburn](https://github.com/wojiaobulu/cacheburn) | Leakmeter |
+| :-- | :-: | :-: | :-: | :-: | :-: |
+| Subscription limits | ✅ | – | ✅ | ✅ | ✅ |
+| Main conversation cache | ✅ | – | ✅ | ✅ | ✅ |
+| **Subagent cache hit rate** | – | – | – | Combined with main | ✅ |
+| **Fixes with diff and undo** | – | – | – | Preview, no undo | ✅ |
+| Cost over time | ✅ | ✅ | ✅ | ✅ | Basic |
 
-<sub>Checked 2026-12-19. Versions and sources are in the <a href="docs/reference.md#comparison-details">reference</a>.</sub>
+<sub>Checked 2026-12-19, cacheburn 2026-12-21. Versions and sources are in the <a href="docs/reference.md#comparison-details">reference</a>.</sub>
 
 ## Privacy
 

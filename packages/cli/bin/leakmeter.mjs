@@ -7,7 +7,7 @@ import { checkArgs } from "../src/cliArgs.mjs";
 // Reuse V8 bytecode across runs (statusline runs every turn); no-op on Node < 22.1.
 module.enableCompileCache?.();
 
-const VERSION = "0.2.3";
+const VERSION = "0.2.4";
 
 function printHelp() {
   console.log(`Leakmeter CLI v${VERSION} (by ERA · Dec 2026 Edition)
@@ -20,7 +20,7 @@ Usage:
   leakmeter fix [path] [-i|--interactive] [--plan] [--apply] [--global] [--prune-unused-skills] [--undo] [--json]
   leakmeter skills [path] [--days 14] [--json] [--all] [--prune-dry-run] [--init <tpl>]
   leakmeter doctor [path] [--install-skill] [--project] [--json]
-  leakmeter report [--json] [--agent all|claude|codex|opencode] [--cwd <path>] [--days 7]
+  leakmeter report [--json] [--agent all|claude|codex|opencode] [--cwd <path>] [--days 7] [--hide-paths]
   leakmeter [path] [options]
 
 Init, Statusline, Watch, Fix, Skills, Doctor & Report Commands:
@@ -977,6 +977,7 @@ async function runReportSubcommand(argv) {
     else if (a.startsWith("--agent=")) opts.agent = a.split("=")[1];
     else if (a === "--cwd" && argv[i + 1]) opts.cwd = argv[++i];
     else if (a.startsWith("--cwd=")) opts.cwd = a.slice("--cwd=".length);
+    else if (a === "--hide-paths") opts.hidePaths = true;
     else if (a === "--days" && argv[i + 1]) opts.days = parseDaysArg(argv[++i]);
     else if (a.startsWith("--days=")) opts.days = parseDaysArg(a.split("=")[1]);
     else if (a === "--mode" && argv[i + 1]) opts.mode = argv[++i];
@@ -998,6 +999,7 @@ Options:
   --json                 Output sanitized machine-readable JSON (numbers & labels only, ~ home paths)
   --agent <id>           claude | codex | opencode | all (default: all)
   --cwd <path>           Filter sessions to project/worktree path
+  --hide-paths           Replace project paths with "project 1", "project 2"... for sharing
   --days <N>             Rolling window in days (default: 7)
   --mode <subscriber|api> Override display mode (default: auto from observed rate_limits)
   --opencode-dir <dir>   Override OpenCode data directory
@@ -1012,6 +1014,7 @@ Options:
   const report = buildLeakmeterReport({
     agent: opts.agent,
     cwd: opts.cwd,
+    hidePaths: opts.hidePaths,
     days: opts.days,
     mode: opts.mode === "api" || opts.mode === "subscriber" ? opts.mode : undefined,
     claudeProjectsDir: opts.claudeProjectsDir,

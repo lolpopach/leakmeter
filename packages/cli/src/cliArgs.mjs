@@ -33,7 +33,7 @@ const SPECS = {
     flags: `${COMMON.flags} --once --api`,
     values: `${COMMON.values} ${AGENT_VALUES} --interval`,
   },
-  report: { flags: COMMON.flags, values: `${COMMON.values} ${AGENT_VALUES} --cwd`, paths: 0 },
+  report: { flags: `${COMMON.flags} --hide-paths`, values: `${COMMON.values} ${AGENT_VALUES} --cwd`, paths: 0 },
   statusline: {
     flags: `${COMMON.flags} --install`,
     values: "--lang --transcript --session-id --command --home-dir --cache-dir",

@@ -332,6 +332,30 @@ describe("leakmeter report --json & cwd filtering", () => {
 });
 
 describe("subscriber mode hides $ in watch per-agent lines & fix summary", () => {
+  it("report --hide-paths prints no project path or folder name", () => {
+    const f = makeTempFixtures();
+    try {
+      // The CLI uses the real clock, so move the fixture's fixed dates to now.
+      const log = path.join(f.claudeRoot, encodeClaudeProjectDir(f.projA), "s1.jsonl");
+      const recent = `"timestamp":"${new Date(Date.now() - 60_000).toISOString()}"`;
+      fs.writeFileSync(log, fs.readFileSync(log, "utf8").replace(/"timestamp":"[^"]+"/g, recent));
+      const run = (...args: string[]) =>
+        execFileSync(
+          process.execPath,
+          ["packages/cli/bin/leakmeter.mjs", "report", "--home-dir", f.homeDir, "--cache-dir", f.cacheDir, ...args],
+          { encoding: "utf8", env: { ...process.env, HOME: f.homeDir } },
+        );
+      expect(run()).toContain("repo-alpha");
+      for (const args of [[], ["--json"], ["--cwd", f.projA], ["--json", "--cwd", f.projA]]) {
+        const out = run("--hide-paths", ...args);
+        expect(out).toContain("project 1");
+        expect(out).not.toMatch(/repo-|\/work|~\//);
+      }
+    } finally {
+      fs.rmSync(f.tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it("replaces missed/write $ with tokens in both watch and fix when rate_limits are observed", () => {
     const f = makeTempFixtures();
     try {
