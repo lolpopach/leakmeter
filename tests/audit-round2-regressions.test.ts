@@ -387,23 +387,24 @@ describe("Round 2 audit regressions — project files, masking, rules, and undo"
   });
 
   it("reports honest savings for >200-line .claude/note.md and skips already @-imported archives", () => {
-    put("CLAUDE.md", "# Proj\n\nNever break prod.\n");
+    put("CLAUDE.md", "# Proj\n\n@.claude/note.md\n\nNever break prod.\n");
     put(
       ".claude/note.md",
-      `# Notes\n\n## Deploy Workflow\n${filler(50, "release step")}\n\n## Core Rules\n${filler(180, "Never violate rule")}\n`,
+      `# Notes\n\n## Changelog\n${filler(50, "2026-11-01: release step")}\n\n## Core Rules\n${filler(180, "Never violate rule")}\n`,
     );
     const beforeScan = scanProject(repo, { homeDir: home, projectOnly: true }) as { instructionTokens: number };
     const plan = buildRemediationPlan(repo, { homeDir: home, projectOnly: true, ghLogin: null });
     const res = applyRemediationPlan(repo, { homeDir: home, projectOnly: true, ghLogin: null, plan });
     const afterScan = scanProject(repo, { homeDir: home, projectOnly: true }) as { instructionTokens: number };
     const actualDelta = Math.max(0, beforeScan.instructionTokens - afterScan.instructionTokens);
+    expect(actualDelta).toBeGreaterThan(300);
     expect(Math.abs(plan.estimatedSavedTokens - actualDelta)).toBeLessThanOrEqual(40);
     expect(Math.abs(res.totalSavedTokens - actualDelta)).toBeLessThanOrEqual(40);
 
     // @-imported docs/context-archive.md must not be offloaded into
     const repo2 = path.join(root, "repo2");
     fs.mkdirSync(repo2);
-    put("CLAUDE.md", `# Proj\n\n@docs/context-archive.md\n\n## Changelog\n${filler(50)}\n`, repo2);
+    put("CLAUDE.md", `# Proj\n\n@docs/context-archive.md\n\n## Changelog\n${filler(50, "2026-11-01: finished step")}\n`, repo2);
     put("docs/context-archive.md", "# Archive\n", repo2);
     const plan2 = buildRemediationPlan(repo2, { homeDir: home, projectOnly: true, ghLogin: null });
     expect(plan2.projectActions.some((a) => a.kind === "slim_instructions")).toBe(false);
@@ -418,7 +419,7 @@ describe("Round 2 audit regressions — project files, masking, rules, and undo"
     expect(fs.existsSync(path.join(repo, ".leakmeter-backup"))).toBe(false);
 
     // Pipe escaping + modeFrom on docs/INDEX.md
-    put("CLAUDE.md", `# Proj\n\n## Changelog | Prod | 2026\n${filler(40)}\n`);
+    put("CLAUDE.md", `# Proj\n\n## Changelog | Prod | 2026\n${filler(40, "2026-11-01: finished step")}\n`);
     fs.chmodSync(path.join(repo, "CLAUDE.md"), 0o600);
     const applied = applyDietToProject(repo);
     expect(applied.backupDir).not.toBeNull();
@@ -429,9 +430,9 @@ describe("Round 2 audit regressions — project files, masking, rules, and undo"
     // Mode tightening across two files appending to existing 0644 archive
     put("docs/context-archive.md", "# Existing\n");
     fs.chmodSync(path.join(repo, "docs/context-archive.md"), 0o644);
-    put("CLAUDE.md", `# Proj\n\n## Changelog\n${filler(45)}\n`);
+    put("CLAUDE.md", `# Proj\n\n@.claude/note.md\n\n## Changelog\n${filler(45, "2026-11-01: finished step")}\n`);
     fs.chmodSync(path.join(repo, "CLAUDE.md"), 0o644);
-    put(".claude/note.md", `# Note\n\n## Changelog\n${filler(45)}\n`);
+    put(".claude/note.md", `# Note\n\n## Changelog\n${filler(45, "2026-11-01: finished step")}\n`);
     fs.chmodSync(path.join(repo, ".claude/note.md"), 0o600);
     applyRemediationPlan(repo, { homeDir: home, projectOnly: true, ghLogin: null });
     expect(fs.statSync(path.join(repo, "docs/context-archive.md")).mode & 0o777).toBe(0o600);
@@ -457,16 +458,18 @@ describe("Round 2 audit regressions — project files, masking, rules, and undo"
     put("CLAUDE.md", `# Global\n\n## Deploy\n${filler(60, "step")}\n`, claudeHome);
     const planHome = buildRemediationPlan(claudeHome, { homeDir: home, projectOnly: true, ghLogin: null });
     expect(planHome.projectActions).toEqual([]);
+    put("CLAUDE.md", `# Nested\n\n## Changelog\n${filler(60, "2026-11-01: finished step")}\n`, path.join(claudeHome, "sub"));
+    expect(buildRemediationPlan(path.join(claudeHome, "sub"), { homeDir: home, projectOnly: true, ghLogin: null }).projectActions).toEqual([]);
     expect(() => scaffoldLocalSkill(home, "context-hygiene", { homeDir: home })).toThrow(/home folder/i);
     expect(() => installDoctorSkill({ targetDir: claudeHome, homeDir: home, project: true })).toThrow(/home folder/i);
 
     // 3. Stale plan rejected if CLAUDE.md changes after preview
     const repoStale = path.join(root, "repo-stale");
     fs.mkdirSync(repoStale);
-    put("CLAUDE.md", `# App\n\n## Alpha\n${filler(95)}\n`, repoStale);
+    put("CLAUDE.md", `# App\n\n## Changelog\n${filler(95, "2026-11-01: finished step")}\n`, repoStale);
     const plan = buildRemediationPlan(repoStale, { homeDir: home, projectOnly: true, ghLogin: null });
     expect(plan.projectActions.length).toBeGreaterThan(0);
-    put("CLAUDE.md", `# App\n\n## Alpha\n${filler(95)}\n\n## Beta\n${filler(95)}\n`, repoStale);
+    put("CLAUDE.md", `# App\n\n## Changelog\n${filler(95, "2026-11-01: finished step")}\n\n## Beta\n${filler(95)}\n`, repoStale);
     expect(() =>
       applyRemediationPlan(repoStale, { homeDir: home, projectOnly: true, ghLogin: null, plan }),
     ).toThrow(/changed since the plan/);
@@ -481,7 +484,7 @@ describe("Round 2 audit regressions — project files, masking, rules, and undo"
 
     const repoHard = path.join(root, "repo-hard");
     fs.mkdirSync(repoHard);
-    put("CLAUDE.md", `# App\n\n## Background\n${filler(95)}\n`, repoHard);
+    put("CLAUDE.md", `# App\n\n## Changelog\n${filler(95, "2026-11-01: finished step")}\n`, repoHard);
     fs.linkSync(path.join(repoHard, "CLAUDE.md"), path.join(repoHard, "AGENTS.md"));
     expect(() =>
       applyRemediationPlan(repoHard, { homeDir: home, projectOnly: true, ghLogin: null }),

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  CHANGELOG_HEADING_RE,
   estimateTokens,
   extractImports,
   findVolatileCacheBreakerLines,
@@ -93,10 +94,22 @@ export function toAnchor(heading) {
     .replace(/\s/g, "-");
 }
 
+const HISTORY_ENTRY_RE = /^\s*(?:[-*•]|#{2,6}|\d+\.)?\s*[[*`]*(?:20\d{2}[-/.]\d{1,2}|\d{1,2}\/\d{1,2}\b|v?\d+\.\d+\.\d+)/;
+
 export const isMovable = (sec) =>
   !sec.isProtectedCore &&
   sec.tokens > estimateTokens(archivePointer(sec)) + 25 && // the pointer that replaces it must be smaller
   (sec.looksLikeChangelog || sec.hasLargeCodeBlock || sec.tokens >= 500);
+
+/**
+ * A dated log under a history heading. Only these move without a person reading them first:
+ * no word list can tell "Tests live next to the source file" from background text.
+ */
+export const isHistory = (sec) => {
+  const lines = sec.text.split("\n").slice(1).filter((l) => l.trim());
+  const entries = lines.filter((l) => HISTORY_ENTRY_RE.test(l)).length;
+  return CHANGELOG_HEADING_RE.test(sec.heading) && entries >= 3;
+};
 
 /**
  * Sections as units that can move without breaking the outline: a heading takes its
@@ -193,13 +206,15 @@ function countLines(texts) {
   return counts;
 }
 
-/** ~/.claude is shared by every project: project fixes must not touch homeDir or ~/.claude. */
+/** ~/.claude is shared by every project: project fixes must not touch homeDir, ~/.claude or anything in it. */
 export function isHomeDir(absRoot, homeDir = os.homedir()) {
   if (!fs.existsSync(homeDir)) return false;
   const realHome = fs.realpathSync(homeDir);
   if (realHome === absRoot) return true;
   const claudeDir = path.join(realHome, ".claude");
-  return fs.existsSync(claudeDir) && fs.realpathSync(claudeDir) === absRoot;
+  if (!fs.existsSync(claudeDir)) return false;
+  const realClaude = fs.realpathSync(claudeDir);
+  return absRoot === realClaude || absRoot.startsWith(realClaude + path.sep);
 }
 
 export const archivePointer = (sec) =>
@@ -469,7 +484,7 @@ export function applyDietToProject(targetDir = ".", scanResult) {
       ),
     ),
   );
-  const movable = sections.filter(isMovable);
+  const movable = sections.filter((s) => isMovable(s) && isHistory(s));
   const offloadedSections =
     movable.length > 0 &&
     !imported.has(docsArchiveRel) &&
@@ -481,7 +496,7 @@ export function applyDietToProject(targetDir = ".", scanResult) {
       ? matchFormat(
           originalContent,
           joinWithPointers(
-            sections.filter((s) => !isMovable(s)).map((s) => s.text),
+            sections.filter((s) => !movable.includes(s)).map((s) => s.text),
             offloadedSections.map(archivePointer),
           ),
         )

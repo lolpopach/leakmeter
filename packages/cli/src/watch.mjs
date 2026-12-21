@@ -42,7 +42,6 @@ const FINDING_GUIDE = {
   SKILL_ALWAYS_LOADED: (a, f, L) => [L(`항상 로드되는 스킬 — ${a}`, `Always-loaded skill — ${a}`), L("필요할 때만 불러오도록 설명을 짧게", "Shorten its description so it loads only when needed")],
   VERBOSE_EXAMPLES_INLINE: (a, f, L) => [L(`지침에 긴 코드 예시 — ${a}`, `Long code examples in instructions — ${a}`), L("예시는 별도 파일로 옮기기 (`leakmeter fix --apply`)", "Move examples to a separate file (`leakmeter fix --apply`)")],
   DUPLICATE_RULES: (a, f, L) => [L(`중복 규칙 — ${a}`, `Duplicate rules — ${a}`), L("한 곳에만 남기기 (직접 고르기)", "Keep them in one place (your call which)")],
-  MEMORY_TRUNCATION_RISK: (a, f, L) => [L(`메모리 파일이 잘릴 수 있음 — ${a}`, `Memory file may get truncated — ${a}`), L("200줄 아래로 줄이기 (`leakmeter fix --apply`)", "Trim below 200 lines (`leakmeter fix --apply`)")],
   MISSING_MODULAR_POINTERS: (a, f, L) => [L("지침이 한 파일에 몰려 있음", "All instructions in one file"), L("주제별 파일로 나누고 링크하기 (`leakmeter fix --apply`)", "Split by topic and link (`leakmeter fix --apply`)")],
 };
 

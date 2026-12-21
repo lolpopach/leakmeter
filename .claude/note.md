@@ -6,7 +6,7 @@ Leakmeter by ERA — Claude Code·Codex·OpenCode의 프롬프트 캐시 누수(
 - `packages/orca-plugin/`: Orca v2 플러그인(trusted-worker가 `leakmeter report --json` 실행)
 - `src/`: Next.js 정적 웹(랜딩 + `#report=` 공유 카드 뷰어), `worker/`: Cloudflare Worker, `tests/`: Vitest
 - `.github/workflows/`: `publish.yml`(`v*` 태그 → npm Trusted Publishing), `ci.yml`(PR·main 테스트)
-- 문서: `README.md`(영어, 짧게) · `docs/reference.md`(상세) · `packages/cli/README.md`(npm용). 스크린샷은 `node scripts/readme-screens.mjs`로 데모 데이터에서 재생성
+- 문서: `README.md`(영어, 짧게) · `docs/reference.md`(상세) · `packages/cli/README.md`(npm용). 효과 수치는 `node scripts/benchmark-public.mjs`(인기 저장소 1,000개)로 재측정. 스크린샷은 `node scripts/readme-screens.mjs`로 데모 데이터에서 재생성
 
 ## 결정과 이유
 - 이름: npm `contextdiet` 선점 → `leakmeter`. 하위호환으로 `.contextdiet-backup`만 유지
@@ -17,12 +17,13 @@ Leakmeter by ERA — Claude Code·Codex·OpenCode의 프롬프트 캐시 누수(
 - 날짜만 있는 frontmatter는 INFO(낮은 영향), `fix --apply` 기본 제외
 - `DEFAULT_WEB_VIEWER_URL = ""`(개인 도메인 없음). 홈 디렉터리는 프로젝트로 걸지 않음
 - 디자인: 종이 `#F1ECE2`·잉크 `#16140F`·신호 빨강 `#D9412B`, 도면 격자, Instrument Serif + IBM Plex
-- 자동 보완 안전장치: 쓰기 전에 되돌리기 기록부터 저장(동일 ms 순번·전역 손상/오판 차단·매니페스트 해시 강제·잠금 경로 정규화), 한 줄이라도 사라지면 전체 롤백, 규칙·명령·`@import`·페어 마커·참조 링크·하위 섹션은 안 옮김, git check-ignore 실패 시 fail-closed(심볼릭/서브모듈 포함), `$HOME` 및 `~/.claude` 프로젝트 쓰기 차단, 미리보기 후 변경(stale plan) 차단, 하드링크/`AGENTS.md` 심볼릭 보호, `--undo`는 적용 뒤 바뀐 파일이 있으면 거부(전역 JSON은 leakmeter 키만·비정상 큰 정수/오버플로 거부), `.mcp.json` 시크릿 치환은 `fix -i` + env 값이 똑같을 때만(긴 값 우선), MCP 프로파일은 프로젝트 서버만·시크릿/URL토큰/헤더 마스킹·`0600`, 전역 수정은 `--global` 옵트인, 스킬 정리는 로그 스팬 30일 이상 + `SKILL.md` mtime + 심볼릭 루트 제외 + 다른 설정이 언급 안 할 때만
+- 자동 보완 안전장치: 쓰기 전에 되돌리기 기록부터 저장(동일 ms 순번·전역 손상/오판 차단·매니페스트 해시 강제·잠금 경로 정규화), 한 줄이라도 사라지면 전체 롤백, `--apply`는 날짜 붙은 변경 이력·시각 줄만 자동 이동(단어 목록으로는 규칙을 다 못 가려서) 나머지 긴 섹션·절차 스킬화는 `fix -i`에서 전문을 보고 승인, 저장소 `MEMORY.md`는 안 건드림(200줄 제한은 자동 메모리 전용), 규칙·명령·`@import`·페어 마커·참조 링크·하위 섹션은 안 옮김, git check-ignore 실패 시 fail-closed(심볼릭/서브모듈 포함), `$HOME`·`~/.claude`와 그 아래 프로젝트 쓰기 차단, 미리보기 후 변경(stale plan) 차단, 하드링크/`AGENTS.md` 심볼릭 보호, `--undo`는 적용 뒤 바뀐 파일이 있으면 거부(전역 JSON은 leakmeter 키만·비정상 큰 정수/오버플로 거부), `.mcp.json` 시크릿 치환은 `fix -i` + env 값이 똑같을 때만(긴 값 우선), MCP 프로파일은 프로젝트 서버만·시크릿/URL토큰/헤더 마스킹·`0600`, 전역 수정은 `--global` 옵트인, 스킬 정리는 로그 스팬 30일 이상 + `SKILL.md` mtime + 심볼릭 루트 제외 + 다른 설정이 언급 안 할 때만
 - 웹은 사용 통계를 받지 않음(`/api/stats` 삭제)
 - 메뉴바 앱 보류. T3 Code는 상태줄을 못 그려서 프로젝트 스크립트 버튼(`leakmeter watch .`)으로 연결
 
 ## 지금 상태
-- npm `leakmeter` 0.2.1 배포(CI). 1·2차 병렬 안전성 감사(10개 에이전트: Claude + Gemini 교차 점검) 결함 전량 수정, MVP 1단계(`init`·`fix -i`), T3 Code 구독자 텔레메트리(`~/.t3/caches/claudeAgent.json` 비-PII `usageLimits` 폴백 + JSONL `login` 인증 감지 + `message.diagnostics.cache_miss_reason`, 파싱 캐시 v7), 테스트 34개 파일 175/175 통과 포함
+- npm `leakmeter` 0.2.2 배포(CI). 1·2차 병렬 안전성 감사(10개 에이전트: Claude + Gemini 교차 점검) 결함 전량 수정, MVP 1단계(`init`·`fix -i`), T3 Code 구독자 텔레메트리(`~/.t3/caches/claudeAgent.json` 비-PII `usageLimits` 폴백 + JSONL `login` 인증 감지 + `message.diagnostics.cache_miss_reason`, 파싱 캐시 v7), 테스트 34개 파일 175/175 통과 포함. 0.2.2: 이력만 자동 이동(테스트 181개)
+- GitHub 기록은 2026-12-21에 개인정보를 지우고 다시 올림. 커밋은 GitHub noreply 주소로(이 저장소 git config에 설정). 다음 배포 때 npm Trusted Publishing이 새 저장소에서도 되는지 확인
 - `watch` 설정 진단은 항목마다 쉬운 설명 + "→ 할 일" 표시
 - T3 Code 실측 완료(2026-12-21): `claudeAgent`(`claude-haiku-5-5`) 라이브 1턴 기준 `5h 27% · 7d 7%`, 구독자 모드(`$` 숨김), 서버측 `messages_changed`(1건, 44,127t) 출력 확인
 - 미검증: 실제 Orca 앱 내 플러그인 로딩, 터미널 TUI `statusLine` 훅 직접 호출 수신(`rate_limits`/`prompt_cache`)

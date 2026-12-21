@@ -11,7 +11,7 @@
 [![node](https://img.shields.io/node/v/leakmeter)](https://nodejs.org)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[Quick start](#quick-start) · [What it does](#what-it-does) · [Commands](#commands) · [Privacy](#privacy) · [FAQ](#faq) · [Reference](docs/reference.md)
+[Quick start](#quick-start) · [What it does](#what-it-does) · [Does it help?](#how-much-does-it-help) · [Commands](#commands) · [Privacy](#privacy) · [FAQ](#faq) · [Reference](docs/reference.md)
 
 <img src="assets/statusline.svg" width="729" alt="Status line: 5h limit 42%, cache 94%, subagents 48%, 2 misses caused by tools, 47 minutes until the cache expires">
 
@@ -60,6 +60,42 @@ Finds long history sections in instruction files, timestamps that break the cach
 
 <sub>All screenshots are real CLI output on made-up demo data. Your numbers will differ. Regenerate them with <code>node scripts/readme-screens.mjs</code>.</sub>
 
+## How much does it help?
+
+Leakmeter itself saves nothing. It shows you what a miss costs, so you can avoid the next one.
+
+**What a miss costs.** Claude Opus 5.5 with 100,000 tokens of context, input price only:
+
+| The same 100,000 tokens | API price | Compared with a hit |
+| :-- | --: | --: |
+| Read from the cache | $0.02 | 1x |
+| Rebuilt with a 5-minute cache | $0.50 | 25x |
+| Rebuilt with a 1-hour cache | $0.80 | 40x |
+
+**Subagents that pause.** A subagent pauses for 5 to 60 minutes, then continues. Total cost of keeping its context cached, relative to the normal input price:
+
+| Long pauses | 5-minute cache (default) | 1-hour cache | Difference |
+| :-- | --: | --: | --: |
+| 0 | 1.25x | 2.00x | **60% more** |
+| 1 | 2.50x | 2.05x | 18% less |
+| 2 | 3.75x | 2.10x | 44% less |
+
+Leakmeter measures your pauses and suggests the 1-hour cache only when many are longer than 5 minutes.
+
+**Slimming instruction files.** Most projects have nothing to gain here. We checked the 1,000 most-starred GitHub repositories on 2026-12-21:
+
+| | Result |
+| :-- | --: |
+| Repositories with a `CLAUDE.md` or `AGENTS.md` | 398 |
+| Median size of that file | 1,594 tokens |
+| Files with a section Leakmeter offers to move | 19 (4.8%) |
+| Median reduction in those 19, if you approve every move | 10% |
+| Files changed by `--apply` without asking | 0 |
+
+Many of the offered sections were still useful guidance, so read each one before you approve it. Files that collect dated logs gain more: the made-up demo above drops 24%.
+
+<sub>Prices are from <a href="https://platform.claude.com/docs/en/about-claude/pricing">Anthropic's price list</a>, checked 2026-12-21. Subscribers pay with limits instead, and Anthropic does not publish how misses count toward them. Token counts are estimates. Repeat the check with <code>node scripts/benchmark-public.mjs</code>.</sub>
+
 ## Commands
 
 | Command | What it does |
@@ -102,7 +138,7 @@ Leakmeter makes no network requests.
 <details>
 <summary><b>Will this make my agent less accurate?</b></summary>
 
-Measuring changes nothing. Fixes can matter, because moving text out of `CLAUDE.md` means the agent no longer reads it at startup. Leakmeter only moves text that contains nothing that looks like a rule, keeps every line in `docs/` or a skill, leaves a pointer to it, and shows you the diff first. It can't judge meaning, so read the diff.
+Measuring changes nothing. Fixes can matter, because moving text out of `CLAUDE.md` means the agent no longer reads it at startup. Without asking, `--apply` moves only dated history and timestamps. Any other long section needs your yes in `fix -i`, where you can read all of it first. Every line is kept in `docs/` or a skill, with a pointer to moved sections.
 </details>
 
 <details>

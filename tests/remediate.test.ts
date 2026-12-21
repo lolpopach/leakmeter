@@ -88,7 +88,6 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
       expect(kinds).toContain("volatile_header");
       expect(kinds).toContain("promote_workflow_to_skill");
       expect(kinds).toContain("slim_instructions");
-      expect(kinds).toContain("memory_truncation_guard");
       expect(kinds).toContain("redact_project_mcp_secrets");
       expect(kinds).toContain("strict_mcp_profiles");
       expect(fs.readFileSync(path.join(repo, "CLAUDE.md"), "utf8")).toBe(originalClaude);
@@ -96,7 +95,12 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
       expect(JSON.stringify(plan)).not.toContain(rawToken);
 
       // 2. Apply atomically under ONE .leakmeter-backup snapshot
-      const applied = applyRemediationPlan(repo, { homeDir: home, projectOnly: true, ghLogin: null });
+      const applied = applyRemediationPlan(repo, {
+        homeDir: home,
+        projectOnly: true,
+        ghLogin: null,
+        selectedActionIds: ["volatile_header", "promote_workflow_to_skill", "slim_instructions", "strict_mcp_profiles"],
+      });
       expect(applied.status).toBe("applied");
       expect(applied.backupDir).toContain(".leakmeter-backup");
       expect(applied.movedLineNumbers).toEqual([2]);
@@ -109,11 +113,7 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
       expect(claudeAfter).toContain(".claude/skills/");
       expect(claudeAfter).toContain("@docs/context-archive.md");
 
-      const memAfter = fs.readFileSync(path.join(repo, "MEMORY.md"), "utf8");
-      expect(memAfter.split(/\r?\n/).length).toBeLessThanOrEqual(190);
-      expect(memAfter).toContain("MEM_CORE_KEEP");
-      expect(memAfter).toContain("RECENT_STATE_KEEP");
-      expect(fs.existsSync(path.join(repo, "docs/memory-archive.md"))).toBe(true);
+      expect(fs.readFileSync(path.join(repo, "MEMORY.md"), "utf8")).toBe(originalMemory);
 
       const mcpAfter = fs.readFileSync(path.join(repo, ".mcp.json"), "utf8");
       expect(mcpAfter).toBe(originalMcp); // opt-in: only when picked in `fix -i`
@@ -129,7 +129,6 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
       expect(fs.readFileSync(path.join(repo, ".mcp.json"), "utf8")).toBe(originalMcp);
       expect(fs.existsSync(path.join(repo, "docs/volatile-metadata.md"))).toBe(false);
       expect(fs.existsSync(path.join(repo, "docs/context-archive.md"))).toBe(false);
-      expect(fs.existsSync(path.join(repo, "docs/memory-archive.md"))).toBe(false);
       expect(fs.existsSync(skillPath)).toBe(false);
       expect(fs.existsSync(path.join(repo, ".leakmeter-backup"))).toBe(false);
     } finally {
@@ -304,7 +303,7 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
     }
   });
 
-  it("blocks symlink escapes for memory-archive.md and promoted skills", () => {
+  it("blocks symlink escapes for context-archive.md and promoted skills", () => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), "lm-remed-sym-"));
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "lm-remed-out-"));
     const victim = path.join(outside, "victim.md");
@@ -312,10 +311,10 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
 
     try {
       fs.mkdirSync(path.join(repo, "docs"), { recursive: true });
-      fs.symlinkSync(victim, path.join(repo, "docs/memory-archive.md"));
+      fs.symlinkSync(victim, path.join(repo, "docs/context-archive.md"));
       fs.writeFileSync(
-        path.join(repo, "MEMORY.md"),
-        `# Memory\n\n## Old notes\n${Array.from({ length: 220 }, (_, i) => `- Entry ${i}`).join("\n")}\n`,
+        path.join(repo, "CLAUDE.md"),
+        `# App\n\n## Changelog\n${Array.from({ length: 220 }, (_, i) => `- 2026-10-01: entry ${i}`).join("\n")}\n`,
       );
       expect(() => applyRemediationPlan(repo, { projectOnly: true })).toThrow(/symlink|outside/i);
       expect(fs.readFileSync(victim, "utf8")).toBe("KEEP_SAFE\n");

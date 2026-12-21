@@ -774,9 +774,9 @@ export function analyzeSkills(options = {}) {
     // 3. Diagnostic & behavior error / lookup matches
     const diagHits = (entry.diagnosticSignals ?? []).filter((d) => diagActive.has(d));
     if (diagHits.length > 0) {
-      if (diagHits.includes("CLAUDE_MD_BLOAT") || diagHits.includes("MEMORY_TRUNCATION_RISK")) {
+      if (diagHits.includes("CLAUDE_MD_BLOAT")) {
         score += 45;
-        reasonsKo.push("지침 비대화·잘림 위험 감지(CLAUDE.md/MEMORY.md)");
+        reasonsKo.push("지침 비대화 감지(CLAUDE.md)");
         reasonsEn.push("Detected instruction bloat or memory truncation risk");
       } else if (diagHits.includes("SECRET_EXPOSURE_RISK")) {
         score += 45;
