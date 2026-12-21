@@ -102,7 +102,7 @@ Leakmeter makes no network requests.
 <details>
 <summary><b>Will this make my agent less accurate?</b></summary>
 
-Measuring changes nothing. Fixes can matter, because moving text out of `CLAUDE.md` means the agent no longer reads it at startup. Leakmeter only moves text that contains nothing that looks like a rule, keeps every line in `docs/` or a skill, leaves a pointer to it, and shows you the diff first. It can't judge meaning, so read the diff.
+Measuring changes nothing. Fixes can matter, because moving text out of `CLAUDE.md` means the agent no longer reads it at startup. Without asking, `--apply` moves only dated history and timestamps. Any other long section needs your yes in `fix -i`, where you can read all of it first. Every line is kept in `docs/` or a skill, with a pointer to moved sections.
 </details>
 
 <details>

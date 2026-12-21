@@ -3,9 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { undoLastDiet } from "../packages/cli/src/applyDiet.mjs";
-import { applyRemediationPlan, buildRemediationPlan, undoGlobalFixes } from "../packages/cli/src/remediate.mjs";
-import { scanProject } from "../packages/cli/src/scanner.mjs";
+import { applyDietToProject, undoLastDiet } from "../packages/cli/src/applyDiet.mjs";
+import { applyRemediationPlan, buildRemediationPlan, previewRemediationAction, undoGlobalFixes } from "../packages/cli/src/remediate.mjs";
+import { estimateTokens, scanProject } from "../packages/cli/src/scanner.mjs";
 import { auditSessionsByAgent } from "../packages/cli/src/sessionAudit.mjs";
 
 const CLI = path.resolve("packages/cli/bin/leakmeter.mjs");
@@ -23,6 +23,14 @@ const put = (rel: string, text: string, base = repo) => {
 const read = (rel: string, base = repo) => fs.readFileSync(path.join(base, rel), "utf8");
 const exists = (rel: string, base = repo) => fs.existsSync(path.join(base, rel));
 const apply = (options = {}) => applyRemediationPlan(repo, { homeDir: home, ghLogin: null, ...options });
+/** As if every move offered by `fix -i` was approved. */
+const applyMoves = (options = {}) =>
+  apply({
+    ...options,
+    selectedActionIds: buildRemediationPlan(repo, { homeDir: home, ghLogin: null, ...options })
+      .projectActions.filter((a) => a.risk !== "manual")
+      .map((a) => a.id),
+  });
 
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lm-rules-")));
@@ -43,14 +51,14 @@ describe("what may leave an instruction file", () => {
   ])("keeps a section with %s", (_name, section) => {
     const text = `# App\n\n${section}\n`;
     put("CLAUDE.md", text);
-    apply();
+    applyMoves();
     expect(read("CLAUDE.md")).toBe(text);
   });
 
   it("does not read headings or dates inside nested code fences, comments or frontmatter", () => {
     const text = `---\nupdated: 2026-12-20T10:00:00Z\n---\n# Docs\n\`\`\`\`md\n\`\`\`md\nupdated: 2026-12-20T10:00:00Z\n## Changelog\n${filler(60)}\n\`\`\`\n\`\`\`\`\n<!--\n## Changelog\n${filler(60)}\n-->\n`;
     put("CLAUDE.md", text);
-    apply({ includeLowImpact: true });
+    applyMoves({ includeLowImpact: true });
     expect(read("CLAUDE.md")).toBe(text);
   });
 
@@ -58,7 +66,7 @@ describe("what may leave an instruction file", () => {
     const table = "| Method | Path | Description |\n|--------|------|-------------|";
     const steps = (t: string) => `## Deploy Guide\n${filler(70, `${t} step`)}\n### After ${t}\n- done ${t}`;
     put("CLAUDE.md", `# App\n\n## Endpoints\n${table}\n| GET | /a | A |\n\n${table}\n| POST | /b | B |\n\n${steps("ALPHA")}\n\n${steps("BRAVO")}\n`);
-    apply();
+    applyMoves();
     expect(read("CLAUDE.md").split("|--------|").length).toBe(3);
     expect(read(".claude/skills/deploy-guide/SKILL.md")).toContain("### After ALPHA");
     expect(read(".claude/skills/deploy-guide-2/SKILL.md")).toContain("### After BRAVO");
@@ -80,10 +88,10 @@ describe("what may leave an instruction file", () => {
     const long = `# App\n\n## Background\n${filler(80)}\n\n## Release workflow\n${filler(60, "step")}\n`;
     put("CLAUDE.md", long);
     put(".gitignore", "docs/\n.claude/\n");
-    apply();
+    applyMoves();
     expect(read("CLAUDE.md")).toBe(long);
     put(".gitignore", "CLAUDE.md\n");
-    apply();
+    applyMoves();
     expect(read("CLAUDE.md")).toBe(long);
   });
 
@@ -91,31 +99,54 @@ describe("what may leave an instruction file", () => {
     put("CLAUDE.md", `# App\n\n## Background\n${filler(80)}\n\n## Release workflow\n${filler(60, "step")}\n`);
     const scan = () => scanProject(repo, { homeDir: home, projectOnly: true }) as { instructionTokens: number };
     const before = scan().instructionTokens;
-    const res = apply({ projectOnly: true });
+    const res = applyMoves({ projectOnly: true });
     expect(res.totalSavedTokens).toBeGreaterThan(300);
     expect(Math.abs(before - scan().instructionTokens - res.totalSavedTokens)).toBeLessThanOrEqual(5);
   });
 });
 
-describe("memory files", () => {
-  it("moves whole old sections and loses no line", () => {
-    const part = (d: string) => `## 2026-0${d}-01\n${filler(120, `note ${d}`)}`;
-    const text = `# Memory\n\n${["1", "2", "3"].map(part).join("\n\n")}\n`;
-    put("MEMORY.md", text);
-    apply();
-    expect(read("MEMORY.md")).toContain("note 3 119");
-    expect(read("docs/memory-archive.md")).toContain("note 1 0\n");
-    const all = read("MEMORY.md") + read("docs/memory-archive.md");
-    expect(text.split("\n").filter((l) => !all.includes(l))).toEqual([]);
-    undoLastDiet(repo);
-    expect(read("MEMORY.md")).toBe(text);
+describe("what moves without asking", () => {
+  it.each([
+    "- Run the linter first",
+    "- Tests live next to the source file",
+    "- 들여쓰기는 탭으로 한다",
+    "- 배포 전에 담당자에게 물어본다",
+  ])("leaves plain guidance to a person: %s", (line) => {
+    const text = `# App\n\n## Web client\n${line}\n${filler(80)}\n\n## Release workflow\n${line}\n${filler(60, "open the release console page")}\n`;
+    put("CLAUDE.md", text);
+    const plan = buildRemediationPlan(repo, { homeDir: home, ghLogin: null });
+    expect(plan.projectActions.map((a) => [a.kind, a.risk])).toEqual([
+      ["promote_workflow_to_skill", "opt-in"],
+      ["move_sections", "opt-in"],
+    ]);
+    expect(plan.estimatedSavedTokens).toBe(0);
+    const preview = previewRemediationAction(repo, plan.projectActions[1], { homeDir: home });
+    expect(preview.diffLines.join("\n")).toContain("importer 79"); // the whole section, not an excerpt
+    expect(apply().status).toBe("noop");
+    applyDietToProject(repo);
+    expect(read("CLAUDE.md")).toBe(text);
   });
 
-  it("does nothing when only rules are left to cut", () => {
-    const text = `# Memory\n\n## Core Invariants\n${filler(230, "Never break rule")}\n`;
-    put("MEMORY.md", text);
-    expect(apply().status).toBe("no_claude_md");
-    expect(read("MEMORY.md")).toBe(text);
+  it("moves a dated history, but not undated lines under such a heading or dated lines elsewhere", () => {
+    const dated = Array.from({ length: 40 }, (_, i) => `- 2026-10-${10 + (i % 20)}: finished step ${i}`).join("\n");
+    put("CLAUDE.md", `# App\n\n## Changelog\n${dated}\n\n## History\n${filler(20)}\n\n## Lessons\n${dated}\n`);
+    expect(apply().actionsApplied).toEqual(["slim_instructions"]);
+    const left = read("CLAUDE.md");
+    expect(left).not.toContain("## Changelog");
+    expect(left).toContain("## History");
+    expect(left).toContain("## Lessons");
+  });
+
+  it("leaves a long imported MEMORY.md, a fixed branch name and rules in code alone", () => {
+    const memory = `# Memory\n\n## 2026-01-01\n${filler(150)}\n\n## 2026-02-01\n${filler(150)}\n`;
+    const text = `# App\nGit branch: develop\n@MEMORY.md\n\n## Data\n${filler(80)}\n\`\`\`ts\n// NEVER call fetch directly\n\`\`\`\n`;
+    put("CLAUDE.md", text);
+    put("MEMORY.md", memory);
+    expect(applyMoves().status).toBe("noop");
+    expect(read("CLAUDE.md")).toBe(text);
+    expect(read("MEMORY.md")).toBe(memory);
+    const scan = scanProject(repo, { homeDir: home, projectOnly: true }) as { files: { name: string; tokens: number }[] };
+    expect(scan.files.find((f) => f.name === "MEMORY.md")!.tokens).toBe(estimateTokens(memory)); // imports load in full
   });
 });
 
@@ -211,7 +242,7 @@ describe("undo", () => {
 
   it("refuses when a backup copy was damaged, and keeps edits made since", () => {
     put("CLAUDE.md", `# App\n\n## Background\n${filler(80)}\n`);
-    const { backupDir } = apply();
+    const { backupDir } = applyMoves();
     const after = read("CLAUDE.md");
     fs.appendFileSync(path.join(repo, backupDir!, "files/CLAUDE.md"), "x");
     expect(() => undoLastDiet(repo)).toThrow(/damaged/);

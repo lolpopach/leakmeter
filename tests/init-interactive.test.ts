@@ -183,7 +183,7 @@ function buildRichFixture() {
 }
 
 describe("previewRemediationAction", () => {
-  it("generates read-only, secret-redacted previews for all 9 action kinds and blocks symlink escapes", () => {
+  it("generates read-only, secret-redacted previews for all 8 action kinds and blocks symlink escapes", () => {
     const fx = buildRichFixture();
     const savedKey = process.env.ANTHROPIC_API_KEY;
     process.env.ANTHROPIC_API_KEY = fx.rawAnthropicToken;
@@ -201,7 +201,6 @@ describe("previewRemediationAction", () => {
           "volatile_header",
           "promote_workflow_to_skill",
           "slim_instructions",
-          "memory_truncation_guard",
           "redact_project_mcp_secrets",
           "strict_mcp_profiles",
           "prune_unused_skills",
@@ -266,13 +265,13 @@ describe("previewRemediationAction", () => {
         const victim = path.join(outside, "victim.md");
         fs.writeFileSync(victim, "SECRET\n");
         fs.mkdirSync(path.join(fx.repo, "docs"), { recursive: true });
-        fs.symlinkSync(victim, path.join(fx.repo, "docs", "memory-archive.md"));
-        const memAction = plan.projectActions.find(
-          (a) => a.kind === "memory_truncation_guard",
+        fs.symlinkSync(victim, path.join(fx.repo, "docs", "context-archive.md"));
+        const slimAction = plan.projectActions.find(
+          (a) => a.kind === "slim_instructions",
         );
-        expect(memAction).toBeTruthy();
+        expect(slimAction).toBeTruthy();
         expect(() =>
-          previewRemediationAction(fx.repo, memAction!, { homeDir: fx.home }),
+          previewRemediationAction(fx.repo, slimAction!, { homeDir: fx.home }),
         ).toThrow(/symlink|outside/i);
       } finally {
         fs.rmSync(outside, { recursive: true, force: true });
@@ -436,14 +435,13 @@ describe("runInteractiveFix", () => {
       // 1 volatile_header -> d, y
       // 2 promote_workflow_to_skill -> n
       // 3 slim_instructions -> n
-      // 4 memory_truncation_guard -> n
-      // 5 strict_mcp_profiles -> n
-      // 6 prune_unused_skills:project (opt-in) -> n
+      // 4 strict_mcp_profiles -> n
+      // 5 prune_unused_skills:project (opt-in) -> n
       // Global (default N on empty Enter):
-      // 7 prune_unused_skills:global -> ""
-      // 8 global_github_headers_helper -> ""
-      // 9 global_subagent_ttl -> ""
-      const stdin = makeInputStream(["d", "y", "n", "n", "n", "n", "n", "", "", ""]);
+      // 6 prune_unused_skills:global -> ""
+      // 7 global_github_headers_helper -> ""
+      // 8 global_subagent_ttl -> ""
+      const stdin = makeInputStream(["d", "y", "n", "n", "n", "n", "", "", ""]);
 
       const res = await runInteractiveFix({
         targetDir: fx.repo,
@@ -529,9 +527,9 @@ describe("runInteractiveFix", () => {
         ghLogin: GH_LOGIN,
       });
       // First safe item -> "a" (auto-approves all safe project items)
-      // Opt-in prune_unused_skills:project -> "" (default N)
+      // Opt-in promote_workflow_to_skill and prune_unused_skills:project -> "" (default N)
       // Global items (3) -> "", "", "" (default N)
-      const stdin = makeInputStream(["a", "", "", "", ""]);
+      const stdin = makeInputStream(["a", "", "", "", "", ""]);
       const res = await runInteractiveFix({
         targetDir: fx.repo,
         homeDir: fx.home,
@@ -545,11 +543,8 @@ describe("runInteractiveFix", () => {
 
       expect(res.status).toBe("applied");
       expect(res.selectedProjectIds).toContain("volatile_header");
-      expect(res.selectedProjectIds).toContain("promote_workflow_to_skill");
+      expect(res.selectedProjectIds).not.toContain("promote_workflow_to_skill");
       expect(res.selectedProjectIds).toContain("slim_instructions");
-      expect(res.selectedProjectIds).toContain(
-        "memory_truncation_guard:MEMORY.md",
-      );
       expect(res.selectedProjectIds).not.toContain(
         "prune_unused_skills:project",
       );

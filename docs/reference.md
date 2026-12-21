@@ -49,7 +49,7 @@ Useful flags: `--days <N>`, `--once` to print one frame and exit, `--mode subscr
 | :-- | :-- |
 | `-i` | Review each change with a diff |
 | `--plan` | Show the plan, change nothing |
-| `--apply` | Apply the safe project fixes. Never touches `.mcp.json` secrets; those need `-i` |
+| `--apply` | Apply the safe project fixes. Moving other long sections or `.mcp.json` secrets needs `-i` |
 | `--global` | Also allow changes under `~/.claude` and `~/.claude.json` |
 | `--prune-unused-skills` | Move skills with no use in 30 days of logs to `skills.disabled/`. New skills and skills that other config mentions stay |
 | `--include-low-impact` | Also move header lines that contain only a date |
@@ -60,7 +60,7 @@ Useful flags: `--days <N>`, `--once` to print one frame and exit, `--mode subscr
 What `--apply` guarantees:
 
 - Text is moved, never deleted. If any line would go missing, everything is rolled back.
-- A section stays where it is if any line in it looks like a rule, a command or an `@import`.
+- Only dated history sections and timestamps move. A history section stays if any line in it looks like a rule or an `@import`.
 - The undo record is saved before each change, so an interrupted run can be undone.
 - Text never moves from a file git ignores to one it tracks.
 

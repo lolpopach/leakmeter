@@ -11,7 +11,7 @@
 <text x="196.4" y="76" textLength="8.4" fill="#E9E3D6" opacity=".65">·</text>
 <text x="213.2" y="76" textLength="67.2" fill="#E9E3D6" opacity=".65">0-Upload</text>
 <text x="288.8" y="76" textLength="42.0" fill="#E9E3D6" opacity=".65">Local</text>
-<text x="624.8" y="76" textLength="67.2" fill="#E9E3D6" opacity=".65">09:35:29</text>
+<text x="624.8" y="76" textLength="67.2" fill="#E9E3D6" opacity=".65">10:10:11</text>
 <text x="20.0" y="96" textLength="672.0" fill="#E9E3D6" opacity=".65">────────────────────────────────────────────────────────────────────────────────</text>
 <text x="20.0" y="116" textLength="50.4" fill="#E9E3D6" font-weight="700">Limits</text>
 <text x="78.8" y="116" textLength="16.8" fill="#E9E3D6">5h</text>
@@ -117,56 +117,56 @@
 <text x="20.0" y="376" textLength="16.8" fill="#7CC7D6" font-weight="700">7d</text>
 <text x="45.2" y="376" textLength="42.0" fill="#7CC7D6" font-weight="700">trend</text>
 <text x="95.6" y="376" textLength="58.8" fill="#7CC7D6" font-weight="700">(zoomed</text>
-<text x="162.8" y="376" textLength="67.2" fill="#7CC7D6" font-weight="700">85–100%)</text>
-<text x="36.8" y="396" textLength="42.0" fill="#E9E3D6">12-14</text>
+<text x="162.8" y="376" textLength="67.2" fill="#7CC7D6" font-weight="700">80–100%)</text>
+<text x="36.8" y="396" textLength="42.0" fill="#E9E3D6">12-15</text>
 <text x="112.4" y="396" textLength="16.8" fill="#E9E3D6">61</text>
 <text x="137.6" y="396" textLength="42.0" fill="#E9E3D6">turns</text>
-<text x="196.4" y="396" textLength="100.8" fill="#8CCB7E">[███████░░░]</text>
+<text x="196.4" y="396" textLength="100.8" fill="#8CCB7E">[████████░░]</text>
 <text x="322.4" y="396" textLength="42.0" fill="#E9E3D6">96.0%</text>
 <text x="381.2" y="396" textLength="33.6" fill="#F0C25A">bust</text>
 <text x="431.6" y="396" textLength="16.8" fill="#F0C25A">1x</text>
-<text x="36.8" y="416" textLength="42.0" fill="#E9E3D6">12-15</text>
-<text x="112.4" y="416" textLength="16.8" fill="#E9E3D6">61</text>
+<text x="36.8" y="416" textLength="42.0" fill="#E9E3D6">12-16</text>
+<text x="112.4" y="416" textLength="16.8" fill="#E9E3D6">73</text>
 <text x="137.6" y="416" textLength="42.0" fill="#E9E3D6">turns</text>
-<text x="196.4" y="416" textLength="100.8" fill="#8CCB7E">[███████░░░]</text>
-<text x="322.4" y="416" textLength="42.0" fill="#E9E3D6">96.0%</text>
-<text x="381.2" y="416" textLength="33.6" fill="#F0C25A">bust</text>
-<text x="431.6" y="416" textLength="16.8" fill="#F0C25A">1x</text>
-<text x="36.8" y="436" textLength="42.0" fill="#E9E3D6">12-16</text>
-<text x="112.4" y="436" textLength="16.8" fill="#E9E3D6">61</text>
+<text x="196.4" y="416" textLength="100.8" fill="#8CCB7E">[█████████░]</text>
+<text x="322.4" y="416" textLength="42.0" fill="#E9E3D6">97.7%</text>
+<text x="381.2" y="416" textLength="33.6" fill="#E9E3D6" opacity=".65">bust</text>
+<text x="431.6" y="416" textLength="16.8" fill="#E9E3D6" opacity=".65">0x</text>
+<text x="36.8" y="436" textLength="42.0" fill="#E9E3D6">12-17</text>
+<text x="112.4" y="436" textLength="16.8" fill="#E9E3D6">49</text>
 <text x="137.6" y="436" textLength="42.0" fill="#E9E3D6">turns</text>
-<text x="196.4" y="436" textLength="100.8" fill="#8CCB7E">[████████░░]</text>
-<text x="322.4" y="436" textLength="42.0" fill="#E9E3D6">97.4%</text>
-<text x="381.2" y="436" textLength="33.6" fill="#E9E3D6" opacity=".65">bust</text>
-<text x="431.6" y="436" textLength="16.8" fill="#E9E3D6" opacity=".65">0x</text>
-<text x="36.8" y="456" textLength="42.0" fill="#E9E3D6">12-17</text>
+<text x="196.4" y="436" textLength="100.8" fill="#8CCB7E">[███████░░░]</text>
+<text x="322.4" y="436" textLength="42.0" fill="#E9E3D6">94.9%</text>
+<text x="381.2" y="436" textLength="33.6" fill="#F0C25A">bust</text>
+<text x="431.6" y="436" textLength="16.8" fill="#F0C25A">1x</text>
+<text x="36.8" y="456" textLength="42.0" fill="#E9E3D6">12-18</text>
 <text x="112.4" y="456" textLength="16.8" fill="#E9E3D6">61</text>
 <text x="137.6" y="456" textLength="42.0" fill="#E9E3D6">turns</text>
-<text x="196.4" y="456" textLength="100.8" fill="#8CCB7E">[███████░░░]</text>
+<text x="196.4" y="456" textLength="100.8" fill="#8CCB7E">[████████░░]</text>
 <text x="322.4" y="456" textLength="42.0" fill="#E9E3D6">96.0%</text>
 <text x="381.2" y="456" textLength="33.6" fill="#F0C25A">bust</text>
 <text x="431.6" y="456" textLength="16.8" fill="#F0C25A">1x</text>
-<text x="36.8" y="476" textLength="42.0" fill="#E9E3D6">12-18</text>
-<text x="112.4" y="476" textLength="16.8" fill="#E9E3D6">50</text>
+<text x="36.8" y="476" textLength="42.0" fill="#E9E3D6">12-19</text>
+<text x="112.4" y="476" textLength="16.8" fill="#E9E3D6">73</text>
 <text x="137.6" y="476" textLength="42.0" fill="#E9E3D6">turns</text>
-<text x="196.4" y="476" textLength="100.8" fill="#8CCB7E">[███████░░░]</text>
-<text x="322.4" y="476" textLength="42.0" fill="#E9E3D6">95.0%</text>
+<text x="196.4" y="476" textLength="100.8" fill="#8CCB7E">[████████░░]</text>
+<text x="322.4" y="476" textLength="42.0" fill="#E9E3D6">96.0%</text>
 <text x="381.2" y="476" textLength="33.6" fill="#F0C25A">bust</text>
 <text x="431.6" y="476" textLength="16.8" fill="#F0C25A">1x</text>
-<text x="36.8" y="496" textLength="42.0" fill="#E9E3D6">12-19</text>
-<text x="112.4" y="496" textLength="16.8" fill="#E9E3D6">72</text>
+<text x="36.8" y="496" textLength="42.0" fill="#E9E3D6">12-20</text>
+<text x="112.4" y="496" textLength="16.8" fill="#E9E3D6">70</text>
 <text x="137.6" y="496" textLength="42.0" fill="#E9E3D6">turns</text>
-<text x="196.4" y="496" textLength="100.8" fill="#8CCB7E">[███████░░░]</text>
-<text x="322.4" y="496" textLength="42.0" fill="#E9E3D6">96.0%</text>
+<text x="196.4" y="496" textLength="100.8" fill="#F0C25A">[███░░░░░░░]</text>
+<text x="322.4" y="496" textLength="42.0" fill="#E9E3D6">86.7%</text>
 <text x="381.2" y="496" textLength="33.6" fill="#F0C25A">bust</text>
-<text x="431.6" y="496" textLength="16.8" fill="#F0C25A">1x</text>
-<text x="36.8" y="516" textLength="42.0" fill="#E9E3D6">12-20</text>
-<text x="112.4" y="516" textLength="16.8" fill="#E9E3D6">82</text>
+<text x="423.2" y="496" textLength="25.2" fill="#F0C25A">10x</text>
+<text x="36.8" y="516" textLength="42.0" fill="#E9E3D6">12-21</text>
+<text x="112.4" y="516" textLength="16.8" fill="#E9E3D6">12</text>
 <text x="137.6" y="516" textLength="42.0" fill="#E9E3D6">turns</text>
-<text x="196.4" y="516" textLength="100.8" fill="#F0C25A">[███░░░░░░░]</text>
-<text x="322.4" y="516" textLength="42.0" fill="#E9E3D6">89.7%</text>
-<text x="381.2" y="516" textLength="33.6" fill="#F0C25A">bust</text>
-<text x="423.2" y="516" textLength="25.2" fill="#F0C25A">10x</text>
+<text x="196.4" y="516" textLength="100.8" fill="#8CCB7E">[█████████░]</text>
+<text x="322.4" y="516" textLength="42.0" fill="#E9E3D6">98.7%</text>
+<text x="381.2" y="516" textLength="33.6" fill="#E9E3D6" opacity=".65">bust</text>
+<text x="431.6" y="516" textLength="16.8" fill="#E9E3D6" opacity=".65">0x</text>
 <text x="20.0" y="536" textLength="672.0" fill="#E9E3D6" opacity=".65">────────────────────────────────────────────────────────────────────────────────</text>
 <text x="20.0" y="556" textLength="42.0" fill="#7CC7D6" font-weight="700">Worst</text>
 <text x="70.4" y="556" textLength="8.4" fill="#7CC7D6" font-weight="700">5</text>

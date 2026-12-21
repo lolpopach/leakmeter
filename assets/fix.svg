@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="906" height="542" viewBox="0 0 906 542" role="img" aria-label="Leakmeter fix showing a diff and asking before each change (demo data)">
-<rect x=".5" y=".5" width="905" height="541" rx="8" fill="#16140F" stroke="#4A463C"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="542" viewBox="0 0 830 542" role="img" aria-label="Leakmeter fix showing a diff and asking before each change (demo data)">
+<rect x=".5" y=".5" width="829" height="541" rx="8" fill="#16140F" stroke="#4A463C"/>
 <circle cx="20" cy="18" r="5" fill="#D9412B"/><circle cx="37" cy="18" r="5" fill="#6B6659"/><circle cx="54" cy="18" r="5" fill="#6B6659"/>
 <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="14">
 <text x="20.0" y="56" textLength="8.4" fill="#E9E3D6" opacity=".65">$</text>
@@ -97,27 +97,30 @@
 <text x="188.0" y="376" textLength="75.6" fill="#E9E3D6" font-weight="700">CLAUDE.md</text>
 <text x="272.0" y="376" textLength="42.0" fill="#E9E3D6" font-weight="700">(move</text>
 <text x="322.4" y="376" textLength="8.4" fill="#E9E3D6" font-weight="700">1</text>
-<text x="339.2" y="376" textLength="84.0" fill="#E9E3D6" font-weight="700">section(s)</text>
-<text x="431.6" y="376" textLength="16.8" fill="#E9E3D6" font-weight="700">to</text>
-<text x="456.8" y="376" textLength="201.6" fill="#E9E3D6" font-weight="700">docs/context-archive.md)</text>
-<text x="666.8" y="376" textLength="75.6" fill="#8CCB7E">(-1,111t)</text>
-<text x="62.0" y="396" textLength="67.2" fill="#E9E3D6" opacity=".65">Sections</text>
-<text x="137.6" y="396" textLength="33.6" fill="#E9E3D6" opacity=".65">with</text>
-<text x="179.6" y="396" textLength="25.2" fill="#E9E3D6" opacity=".65">any</text>
-<text x="213.2" y="396" textLength="75.6" fill="#E9E3D6" opacity=".65">rule-like</text>
-<text x="297.2" y="396" textLength="33.6" fill="#E9E3D6" opacity=".65">line</text>
-<text x="339.2" y="396" textLength="58.8" fill="#E9E3D6" opacity=".65">(never,</text>
-<text x="406.4" y="396" textLength="58.8" fill="#E9E3D6" opacity=".65">always,</text>
-<text x="473.6" y="396" textLength="42.0" fill="#E9E3D6" opacity=".65">must,</text>
-<text x="524.0" y="396" textLength="42.0" fill="#E9E3D6" opacity=".65">only,</text>
-<text x="574.4" y="396" textLength="50.4" fill="#E9E3D6" opacity=".65">avoid,</text>
-<text x="633.2" y="396" textLength="33.6" fill="#E9E3D6" opacity=".65">...)</text>
-<text x="675.2" y="396" textLength="33.6" fill="#E9E3D6" opacity=".65">stay</text>
-<text x="717.2" y="396" textLength="8.4" fill="#E9E3D6" opacity=".65">·</text>
-<text x="734.0" y="396" textLength="16.8" fill="#E9E3D6" opacity=".65">no</text>
-<text x="759.2" y="396" textLength="33.6" fill="#E9E3D6" opacity=".65">line</text>
-<text x="801.2" y="396" textLength="16.8" fill="#E9E3D6" opacity=".65">is</text>
-<text x="826.4" y="396" textLength="58.8" fill="#E9E3D6" opacity=".65">deleted</text>
+<text x="339.2" y="376" textLength="58.8" fill="#E9E3D6" font-weight="700">history</text>
+<text x="406.4" y="376" textLength="84.0" fill="#E9E3D6" font-weight="700">section(s)</text>
+<text x="498.8" y="376" textLength="16.8" fill="#E9E3D6" font-weight="700">to</text>
+<text x="524.0" y="376" textLength="201.6" fill="#E9E3D6" font-weight="700">docs/context-archive.md)</text>
+<text x="734.0" y="376" textLength="75.6" fill="#8CCB7E">(-1,111t)</text>
+<text x="62.0" y="396" textLength="33.6" fill="#E9E3D6" opacity=".65">Only</text>
+<text x="104.0" y="396" textLength="42.0" fill="#E9E3D6" opacity=".65">dated</text>
+<text x="154.4" y="396" textLength="58.8" fill="#E9E3D6" opacity=".65">history</text>
+<text x="221.6" y="396" textLength="42.0" fill="#E9E3D6" opacity=".65">moves</text>
+<text x="272.0" y="396" textLength="8.4" fill="#E9E3D6" opacity=".65">·</text>
+<text x="288.8" y="396" textLength="42.0" fill="#E9E3D6" opacity=".65">stays</text>
+<text x="339.2" y="396" textLength="25.2" fill="#E9E3D6" opacity=".65">put</text>
+<text x="372.8" y="396" textLength="16.8" fill="#E9E3D6" opacity=".65">if</text>
+<text x="398.0" y="396" textLength="25.2" fill="#E9E3D6" opacity=".65">any</text>
+<text x="431.6" y="396" textLength="33.6" fill="#E9E3D6" opacity=".65">line</text>
+<text x="473.6" y="396" textLength="42.0" fill="#E9E3D6" opacity=".65">reads</text>
+<text x="524.0" y="396" textLength="33.6" fill="#E9E3D6" opacity=".65">like</text>
+<text x="566.0" y="396" textLength="8.4" fill="#E9E3D6" opacity=".65">a</text>
+<text x="582.8" y="396" textLength="33.6" fill="#E9E3D6" opacity=".65">rule</text>
+<text x="624.8" y="396" textLength="8.4" fill="#E9E3D6" opacity=".65">·</text>
+<text x="641.6" y="396" textLength="16.8" fill="#E9E3D6" opacity=".65">no</text>
+<text x="666.8" y="396" textLength="33.6" fill="#E9E3D6" opacity=".65">line</text>
+<text x="708.8" y="396" textLength="16.8" fill="#E9E3D6" opacity=".65">is</text>
+<text x="734.0" y="396" textLength="58.8" fill="#E9E3D6" opacity=".65">deleted</text>
 <text x="62.0" y="416" textLength="50.4" fill="#E9E3D6">Apply?</text>
 <text x="120.8" y="416" textLength="42.0" fill="#E9E3D6">[y]es</text>
 <text x="171.2" y="416" textLength="8.4" fill="#E9E3D6">/</text>
@@ -152,7 +155,7 @@
 <text x="112.4" y="496" textLength="134.4" fill="#E9E3D6">volatile_header,</text>
 <text x="255.2" y="496" textLength="142.8" fill="#E9E3D6">slim_instructions</text>
 <text x="36.8" y="516" textLength="58.8" fill="#E9E3D6">Backup:</text>
-<text x="104.0" y="516" textLength="352.8" fill="#E9E3D6">.leakmeter-backup/2026-12-21T02-35-29-904Z</text>
+<text x="104.0" y="516" textLength="352.8" fill="#E9E3D6">.leakmeter-backup/2026-12-21T03-10-11-830Z</text>
 <text x="465.2" y="516" textLength="50.4" fill="#E9E3D6">(Undo:</text>
 <text x="524.0" y="516" textLength="84.0" fill="#E9E3D6">`leakmeter</text>
 <text x="616.4" y="516" textLength="25.2" fill="#E9E3D6">fix</text>

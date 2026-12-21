@@ -10,8 +10,6 @@ import {
 } from "./sessionAudit.mjs";
 
 export const SYSTEM_BASELINE_TOKENS = 3500;
-export const MEMORY_MAX_LINES = 200;
-export const MEMORY_MAX_BYTES = 25600;
 
 export const AGENT_PROFILES = {
   "claude-code-tool-search": {
@@ -458,9 +456,7 @@ function discoverFiles(targetDir, options = {}) {
   for (const rel of [
     "CLAUDE.md",
     ".claude/CLAUDE.md",
-    ".claude/note.md",
-    ".claude/MEMORY.md",
-    "MEMORY.md",
+    // Not .claude/note.md or MEMORY.md: Claude Code reads those only through an @import, found below.
     "AGENTS.md",
     "GEMINI.md",
     ".mcp.json",
@@ -568,7 +564,7 @@ function discoverFiles(targetDir, options = {}) {
 
 const POINTER_RE =
   /(?:@[a-zA-Z0-9_./-]+\.(?:md|txt|json|ya?ml|ts|tsx|js|py)|(?:\bdocs\/|\b\.claude\/)[a-zA-Z0-9_./-]+)/;
-const CHANGELOG_HEADING_RE =
+export const CHANGELOG_HEADING_RE =
   /\b(changelog|change\s*log|history|session\s*log|diary|recent\s*(?:changes|updates)|release\s*notes|progress\s*(?:log|notes|report|history))\b|^\s*(?:updates?|progress|logs?)\s*$|(?:^|\s)(?:변경\s*(?:이력|내역|사항|기록|로그)|(?:작업|개발|세션|진행)\s*(?:로그|일지|이력|기록)|일지|히스토리)/i;
 export const WORKFLOW_HEADING_RE =
   /\b(deploy|deployment|release|publish|testing|test\s+guide|workflow|runbook|migration|debug|debugging|ci\/cd|guide|how\s+to|checklist|playbook|procedure)\b|배포|릴리즈|테스트\s*가이드|워크플로|절차|가이드|체크리스트|마이그레이션|디버깅/i;
@@ -613,7 +609,7 @@ function classifyVolatileImpact(rawKey, rawValue) {
     /\b\d{1,2}:\d{2}(?::\d{2})?\b|T\d{2}:\d{2}|\b\d{9,13}\b|\$\(|\$\{|^`|%Y|%H|%M|now\(\)/i.test(cleaned);
   if (looksDynamic) return words <= 6 && !STRONG_RULE_RE.test(cleaned) ? "high" : null;
   // A bare branch name.
-  if (/branch/i.test(rawKey) && words === 1 && /^[\w./-]+$/.test(cleaned)) return "high";
+  if (/branch/i.test(rawKey) && words === 1 && /^[\w./-]+$/.test(cleaned)) return "low"; // may be a fixed convention
   return null;
 }
 
@@ -764,12 +760,11 @@ export function sectionsWithText(content, fileName) {
       inheritedCore ||
       hasPairedMarker ||
       // Even in a code block: with an unclosed fence, readers disagree on where the code ends.
-      own.some((l) => /^\s*@\S+\.(?:md|txt)\b/.test(l)) ||
+      own.some((l) => /^\s*@\S+\.(?:md|txt)\b/.test(l) || STRONG_RULE_RE.test(l)) ||
       prose.some(
         (l) =>
           IMPORT_LINE_RE.test(l) || // moving an @import would unload what it imports
           REF_LINK_DEF_RE.test(l) || // reference link definitions may be used by kept sections
-          STRONG_RULE_RE.test(l) ||
           RULE_RE.test(l),
       );
     sections.push({
@@ -955,30 +950,6 @@ function computeFileLoadProfile(kind, name, content, tokens, lines, frontmatter)
     return scoped
       ? { loadMode: "on_demand", startupTokens: 0, onDemandTokens: tokens, truncatedLines: 0 }
       : { loadMode: "always", startupTokens: tokens, onDemandTokens: 0, truncatedLines: 0 };
-  }
-  if (kind === "memory_md") {
-    const rawLines = content.split(/\r?\n/);
-    const activeLines = [];
-    let activeBytes = 0;
-    let truncatedLines = 0;
-    for (let i = 0; i < rawLines.length; i++) {
-      const lb = Buffer.byteLength(`${rawLines[i]}\n`, "utf8");
-      if (i < MEMORY_MAX_LINES && activeBytes + lb <= MEMORY_MAX_BYTES) {
-        activeLines.push(rawLines[i]);
-        activeBytes += lb;
-      } else {
-        truncatedLines = rawLines.length - i;
-        break;
-      }
-    }
-    const startupTokens =
-      truncatedLines > 0 ? estimateTokens(activeLines.join("\n")) : tokens;
-    return {
-      loadMode: "always",
-      startupTokens,
-      onDemandTokens: 0,
-      truncatedLines: Math.max(0, truncatedLines),
-    };
   }
   return {
     loadMode: "always",
@@ -1409,22 +1380,6 @@ export function scanProject(targetDir = ".", options = {}) {
       severity: hasHighImpactBreaker ? "warning" : "info",
       saveableTokens: 0,
       affected: prefixBreakers,
-    });
-  }
-
-  // Rule 12: MEMORY_TRUNCATION_RISK
-  const truncatedMemories = files.filter(
-    (f) => f.kind === "memory_md" && f.truncatedLines > 0,
-  );
-  if (truncatedMemories.length > 0) {
-    const w = truncatedMemories[0];
-    findings.push({
-      ruleId: "MEMORY_TRUNCATION_RISK",
-      severity: w.lines > 280 || w.bytes > 32000 ? "critical" : "warning",
-      saveableTokens: 0,
-      affected: truncatedMemories.map(
-        (m) => `${m.name} (${m.lines} lines, ${m.truncatedLines} dropped)`,
-      ),
     });
   }
 

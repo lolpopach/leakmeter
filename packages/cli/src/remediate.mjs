@@ -9,6 +9,7 @@ import {
   dropLines,
   fileHash,
   isHomeDir,
+  isHistory,
   isMovable,
   joinWithPointers,
   matchFormat,
@@ -31,8 +32,6 @@ import {
   estimateTokens,
   extractImports,
   findVolatileCacheBreakerLines,
-  MEMORY_MAX_BYTES,
-  MEMORY_MAX_LINES,
   redactSecrets,
   scanProject,
   scanSecrets,
@@ -48,7 +47,6 @@ const PRIMARY_FILES = ["CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"];
 const VOLATILE_REL = "docs/volatile-metadata.md";
 const ARCHIVE_REL = "docs/context-archive.md";
 const INDEX_REL = "docs/INDEX.md";
-const MEMORY_ARCHIVE_REL = "docs/memory-archive.md";
 const GITHUB_MCP_HOSTS = /^(?:api\.githubcopilot\.com|api\.github\.com)$/;
 const PRUNE_MIN_DAYS = 30;
 
@@ -121,58 +119,6 @@ export function detectPromotableWorkflowSections(units, absRoot, usedSlugs = new
       return { ...unit, slug, unit };
     });
 }
-
-/** What Claude Code reads of a memory file: the first 200 lines / 25 KB. */
-function loadedPart(content) {
-  const head = content.split("\n").slice(0, MEMORY_MAX_LINES).join("\n");
-  return Buffer.from(head).subarray(0, MEMORY_MAX_BYTES).toString("utf8");
-}
-
-const countTextLines = (text) => text.replace(/\n$/, "").split("\n").length;
-const MEMORY_POINTER = `- **Older entries** → \`@${MEMORY_ARCHIVE_REL}\``;
-
-/** Moves whole unprotected sections out of a memory file that is too long to be read in full. */
-export function planMemoryTruncationGuard(content, relPath) {
-  const beforeLines = countTextLines(content);
-  const beforeBytes = Buffer.byteLength(content, "utf8");
-  const none = { needed: false, beforeLines, afterLines: beforeLines, beforeBytes, afterBytes: beforeBytes };
-  if (beforeLines <= MEMORY_MAX_LINES && beforeBytes <= MEMORY_MAX_BYTES) return none;
-
-  const units = splitMarkdownSectionsWithText(content, relPath);
-  const candidates = units.filter((u) => !u.isProtectedCore);
-  const dateOf = (u) => u.heading.match(/20\d{2}-\d{2}-\d{2}/)?.[0];
-  // Oldest first when every section is dated. Otherwise from the end: that part is not read today either.
-  if (candidates.every(dateOf)) candidates.sort((a, b) => dateOf(a).localeCompare(dateOf(b)));
-  else candidates.reverse();
-
-  const moved = new Set();
-  const pointers = content.includes(MEMORY_POINTER) ? [] : [MEMORY_POINTER];
-  for (const unit of candidates) {
-    moved.add(unit);
-    const slimContent = matchFormat(
-      content,
-      joinWithPointers(units.filter((u) => !moved.has(u)).map((u) => u.text), pointers),
-    );
-    const afterLines = countTextLines(slimContent);
-    const afterBytes = Buffer.byteLength(slimContent, "utf8");
-    if (afterLines > MEMORY_MAX_LINES || afterBytes > MEMORY_MAX_BYTES) continue;
-    return {
-      needed: true,
-      beforeLines,
-      afterLines,
-      beforeBytes,
-      afterBytes,
-      savedTokens: Math.max(0, estimateTokens(loadedPart(content)) - estimateTokens(slimContent)),
-      slimContent,
-      archivedText: units.filter((u) => moved.has(u)).map((u) => tidyBlock(u.text)).join("\n\n"),
-    };
-  }
-  return none; // the rules alone are too long: only a person can shorten them
-}
-
-const isMemoryTruncatedRel = (rel) => /(?:^|\/)(?:memory|note)\.md$/i.test(rel);
-const loadedTokens = (rel, text) =>
-  estimateTokens(isMemoryTruncatedRel(rel) ? loadedPart(text) : text);
 
 /**
  * Plaintext secrets in .mcp.json that could become ${NAME}. Only when an environment variable
@@ -315,10 +261,10 @@ function planInstructionFiles(absRoot, includeLowImpact, homeDir = null) {
     if (volatile.length > 0 && !canMoveText(absRoot, rel, [VOLATILE_REL])) volatile = [];
     if (promoted.length > 0 && !canMoveText(absRoot, rel, [".claude/skills/x/SKILL.md"])) promoted = [];
     const promotedUnits = new Set(promoted.map((p) => p.unit));
-    let offloaded = startupImports.has(ARCHIVE_REL)
+    let movable = startupImports.has(ARCHIVE_REL)
       ? []
       : units.filter((u) => !promotedUnits.has(u) && isMovable(u));
-    if (offloaded.length > 0 && !canMoveText(absRoot, rel, [ARCHIVE_REL, INDEX_REL])) offloaded = [];
+    if (movable.length > 0 && !canMoveText(absRoot, rel, [ARCHIVE_REL, INDEX_REL])) movable = [];
     return {
       rel,
       isPrimary,
@@ -327,7 +273,8 @@ function planInstructionFiles(absRoot, includeLowImpact, homeDir = null) {
       volatile,
       skippedLowImpactCount: allVolatile.length - volatile.length,
       promoted,
-      offloaded,
+      history: movable.filter(isHistory),
+      background: movable.filter((u) => !isHistory(u)),
     };
   });
 }
@@ -359,18 +306,16 @@ function listInstructionFiles(absRoot) {
       path.relative(absRoot, path.resolve(dir, imp)).replace(/\\/g, "/"),
     ),
   );
-  for (const rel of [...imports, ".claude/note.md", "AGENTS.md"]) {
+  for (const rel of [...imports, "AGENTS.md"]) {
     // README, docs and other imports have readers besides the agent: leave them alone.
     // Scoped rules, skills, commands and agents are not loaded at startup.
     const isOurs =
       /^(?:AGENTS|CLAUDE)\.md$/.test(rel) ||
       /^\.claude\/(?!(?:rules|skills|skills\.disabled|\.disabled|commands|agents)\/).*\.md$/.test(rel);
-    if (isOurs && !MEMORY_FILES.includes(rel)) add(rel, false);
+    if (isOurs && path.basename(rel).toLowerCase() !== "memory.md") add(rel, false); // Claude writes that file itself
   }
   return out;
 }
-
-const MEMORY_FILES = ["MEMORY.md", ".claude/MEMORY.md"];
 
 function findPrimaryInstructionFile(absRoot) {
   const rel = PRIMARY_FILES.find((f) => fs.existsSync(path.join(absRoot, f)));
@@ -379,11 +324,9 @@ function findPrimaryInstructionFile(absRoot) {
 }
 
 function instructionActions(info) {
-  const { rel, isPrimary, volatile, promoted, offloaded } = info;
+  const { rel, isPrimary, volatile, promoted } = info;
   const suffix = isPrimary ? "" : `:${rel}`;
   const actions = [];
-  // The first moved section also costs the pointer list's own heading.
-  let headingCost = info.content.includes("## On-Demand Context") ? 0 : 15;
   const base = { targetFile: rel, scope: "project", risk: "safe" };
   if (volatile.length > 0) {
     actions.push({
@@ -399,23 +342,25 @@ function instructionActions(info) {
       detailEn: `Move top-35 volatile lines from ${rel} to ${VOLATILE_REL}`,
     });
   }
-  const promotedUnits = new Set(promoted.map((p) => p.unit));
-  const offloadedUnits = new Set(offloaded);
-  let baseText = info.content;
+  // Each saving is what this action alone would save: any of them can be declined.
+  const savedBy = (gone, pointers) =>
+    Math.max(
+      0,
+      estimateTokens(info.content) -
+        estimateTokens(
+          matchFormat(info.content, joinWithPointers(info.units.filter((u) => !gone.includes(u)).map((u) => u.text), pointers)),
+        ),
+    );
+  const needsReading = { ...base, risk: "opt-in", optInFlag: "fix -i" };
   if (promoted.length > 0) {
     const list = promoted.map((p) => `${p.heading}→.claude/skills/${p.slug}/SKILL.md`).join(", ");
-    const afterPromote = matchFormat(
-      info.content,
-      joinWithPointers(
-        info.units.filter((u) => !promotedUnits.has(u)).map((u) => u.text),
-        promoted.map(skillPointer),
-      ),
+    const promoSaved = Math.max(
+      0,
+      savedBy(promoted.map((p) => p.unit), promoted.map(skillPointer)) -
+        promoted.reduce((sum, p) => sum + skillL1Tokens(p, rel), 0),
     );
-    const promoL1 = promoted.reduce((sum, p) => sum + skillL1Tokens(p, rel), 0);
-    const promoSaved = Math.max(0, loadedTokens(rel, baseText) - loadedTokens(rel, afterPromote) - promoL1);
-    baseText = afterPromote;
     actions.push({
-      ...base,
+      ...needsReading,
       id: `promote_workflow_to_skill${suffix}`,
       kind: "promote_workflow_to_skill",
       files: [rel, ...promoted.map((p) => `.claude/skills/${p.slug}/SKILL.md`)],
@@ -426,28 +371,33 @@ function instructionActions(info) {
       detailKo: list,
       detailEn: list,
     });
-    headingCost = 0;
   }
-  if (offloaded.length > 0) {
-    const afterAll = matchFormat(
-      info.content,
-      joinWithPointers(
-        info.units.filter((u) => !promotedUnits.has(u) && !offloadedUnits.has(u)).map((u) => u.text),
-        [...promoted.map(skillPointer), ...offloaded.map(archivePointer)],
-      ),
-    );
-    const slimSaved = Math.max(0, loadedTokens(rel, baseText) - loadedTokens(rel, afterAll));
+  if (info.history.length > 0) {
     actions.push({
       ...base,
       id: `slim_instructions${suffix}`,
       kind: "slim_instructions",
       files: [rel, ARCHIVE_REL, INDEX_REL],
-      estimatedSavedTokens: slimSaved,
-      offloadedCount: offloaded.length,
-      titleKo: `${rel} 슬림화 (섹션 ${offloaded.length}개를 ${ARCHIVE_REL}로 이동)`,
-      titleEn: `Slim ${rel} (move ${offloaded.length} section(s) to ${ARCHIVE_REL})`,
-      detailKo: "규칙으로 읽히는 줄(Never/Always/Must/금지/필수 등)이 하나라도 있는 섹션은 옮기지 않음 · 줄 삭제 없음",
-      detailEn: "Sections with any rule-like line (never, always, must, only, avoid, ...) stay · no line is deleted",
+      estimatedSavedTokens: savedBy(info.history, info.history.map(archivePointer)),
+      offloadedCount: info.history.length,
+      titleKo: `${rel} 슬림화 (변경 이력 ${info.history.length}개를 ${ARCHIVE_REL}로 이동)`,
+      titleEn: `Slim ${rel} (move ${info.history.length} history section(s) to ${ARCHIVE_REL})`,
+      detailKo: "날짜가 붙은 변경 이력만 이동 · 규칙으로 읽히는 줄이 있으면 그대로 둠 · 줄 삭제 없음",
+      detailEn: "Only dated history moves · stays put if any line reads like a rule · no line is deleted",
+    });
+  }
+  if (info.background.length > 0) {
+    actions.push({
+      ...needsReading,
+      id: `move_sections${suffix}`,
+      kind: "move_sections",
+      files: [rel, ARCHIVE_REL, INDEX_REL],
+      estimatedSavedTokens: savedBy(info.background, info.background.map(archivePointer)),
+      offloadedCount: info.background.length,
+      titleKo: `${rel}의 긴 섹션 ${info.background.length}개를 ${ARCHIVE_REL}로 이동`,
+      titleEn: `Move ${info.background.length} long section(s) of ${rel} to ${ARCHIVE_REL}`,
+      detailKo: "규칙이 섞여 있을 수 있음 · d로 전체 내용을 읽고 결정 · 에이전트가 시작할 때 더는 읽지 않음",
+      detailEn: "May contain rules · press d to read all of it first · the agent no longer reads it at startup",
     });
   }
   return actions;
@@ -462,7 +412,7 @@ export function estimateInstructionSavings(targetDir, homeDir) {
       planInstructionFiles(absRoot, false, homeDir).map((info) => [
         info.rel,
         instructionActions(info)
-          .filter((a) => a.kind !== "volatile_header")
+          .filter((a) => a.risk === "safe" && a.kind !== "volatile_header")
           .reduce((sum, a) => sum + a.estimatedSavedTokens, 0),
       ]),
     );
@@ -471,7 +421,6 @@ export function estimateInstructionSavings(targetDir, homeDir) {
   }
 }
 
-const savedByMove = (unit, pointer) => Math.max(0, unit.tokens - estimateTokens(pointer));
 const skillL1Tokens = (sec, rel) =>
   estimateTokens(buildSkillContentFromSection(sec, rel).split("\n").slice(0, 4).join("\n"));
 
@@ -613,40 +562,6 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
   for (const info of infos) fileHashes[info.rel] = fileHash(path.join(absRoot, info.rel));
   const projectActions = infos.flatMap(instructionActions);
   const skippedLowImpactVolatileCount = infos.reduce((n, i) => n + i.skippedLowImpactCount, 0);
-
-  // 4. Memory files longer than Claude Code reads
-  const startupImports = isHome ? new Set() : collectStartupImports(absRoot, listInstructionFiles(absRoot));
-  const seenMemory = new Set();
-  for (const rel of isHome ? [] : MEMORY_FILES) {
-    let content;
-    try {
-      const real = assertInsideRoot(absRoot, path.join(absRoot, rel));
-      const { dev, ino } = fs.statSync(real);
-      if (seenMemory.has(`${dev}:${ino}`)) continue;
-      seenMemory.add(`${dev}:${ino}`);
-      content = fs.readFileSync(real, "utf8");
-    } catch {
-      continue;
-    }
-    const memPlan = planMemoryTruncationGuard(content, rel);
-    if (!memPlan.needed || startupImports.has(MEMORY_ARCHIVE_REL) || !canMoveText(absRoot, rel, [MEMORY_ARCHIVE_REL])) continue;
-    fileHashes[rel] = fileHash(path.join(absRoot, rel));
-    projectActions.push({
-      id: `memory_truncation_guard:${rel}`,
-      kind: "memory_truncation_guard",
-      targetFile: rel,
-      scope: "project",
-      risk: "safe",
-      files: [rel, MEMORY_ARCHIVE_REL],
-      estimatedSavedTokens: memPlan.savedTokens,
-      beforeLines: memPlan.beforeLines,
-      afterLines: memPlan.afterLines,
-      titleKo: `${rel} 잘림 방지 (${memPlan.beforeLines}→${memPlan.afterLines}줄)`,
-      titleEn: `Prevent truncation in ${rel} (${memPlan.beforeLines}→${memPlan.afterLines} lines)`,
-      detailKo: `규칙이 없는 섹션을 통째로 ${MEMORY_ARCHIVE_REL}로 이동 (200줄/25KB 이후는 원래 읽히지 않음)`,
-      detailEn: `Move whole rule-free sections to ${MEMORY_ARCHIVE_REL} (Claude Code stops reading at 200 lines / 25 KB)`,
-    });
-  }
 
   // 5. Project .mcp.json plaintext secrets
   for (const mp of isHome ? [] : planProjectMcpSecretRedaction(absRoot)) {
@@ -1051,10 +966,11 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
         volatile: "volatile_header",
         promote: `promote_workflow_to_skill${suffix}`,
         slim: `slim_instructions${suffix}`,
+        sections: `move_sections${suffix}`,
       };
       const volatile = info.isPrimary && has(ids.volatile) ? info.volatile : [];
       const promoted = has(ids.promote) ? info.promoted : [];
-      const offloaded = has(ids.slim) ? info.offloaded : [];
+      const offloaded = [...(has(ids.slim) ? info.history : []), ...(has(ids.sections) ? info.background : [])];
       if (volatile.length + promoted.length + offloaded.length === 0) continue;
 
       const volatileLines = new Set(volatile.map((m) => m.line));
@@ -1104,7 +1020,7 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
           ),
           { modeFrom: rel },
         );
-        actionsApplied.push(ids.slim);
+        actionsApplied.push(...[ids.slim, ids.sections].filter(has));
       }
 
       const moved = new Set([...promoted.map((p) => p.unit), ...offloaded]);
@@ -1119,22 +1035,9 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
               ]),
             );
       write(rel, next, { expected: content });
-      totalSavedTokens += Math.max(0, loadedTokens(rel, content) - loadedTokens(rel, next) - l1Tokens);
+      totalSavedTokens += Math.max(0, estimateTokens(content) - estimateTokens(next) - l1Tokens);
     }
 
-    for (const act of eligibleProjectActions.filter((a) => a.kind === "memory_truncation_guard")) {
-      const rel = act.files[0];
-      const original = readIfExists(absRoot, rel);
-      const memPlan = planMemoryTruncationGuard(original, rel);
-      if (!memPlan.needed) continue;
-      const header =
-        readIfExists(absRoot, MEMORY_ARCHIVE_REL).trimEnd() ||
-        "# Memory Archive (offloaded to stay under 200 lines / 25 KB)";
-      write(MEMORY_ARCHIVE_REL, `${header}\n\n${memPlan.archivedText}\n`, { modeFrom: rel });
-      write(rel, memPlan.slimContent, { expected: original });
-      totalSavedTokens += memPlan.savedTokens;
-      actionsApplied.push(act.id);
-    }
     snap.assertNothingLost();
 
     for (const mp of planProjectMcpSecretRedaction(absRoot)) {
@@ -1259,7 +1162,7 @@ export function previewRemediationAction(targetDir = ".", action, options = {}) 
   const diffLines = [];
   let summary = action.titleEn ?? action.titleKo ?? action.id;
 
-  const info = ["volatile_header", "promote_workflow_to_skill", "slim_instructions"].includes(action.kind)
+  const info = ["volatile_header", "promote_workflow_to_skill", "slim_instructions", "move_sections"].includes(action.kind)
     ? planInstructionFiles(absRoot, includeLowImpact, options.homeDir ?? null).find((i) =>
         action.targetFile ? i.rel === action.targetFile : i.isPrimary,
       )
@@ -1267,8 +1170,10 @@ export function previewRemediationAction(targetDir = ".", action, options = {}) 
   const show = (line) => diffLines.push(sanitizePreviewLine(line));
   const showMoved = (unit) => {
     const lines = unit.text.split("\n").filter((l) => l.trim());
-    for (const line of lines.slice(0, 6)) show(`- ${line}`);
-    if (lines.length > 6) diffLines.push(`  ... (+${lines.length - 6} more line(s) of this section)`);
+    // What a person has to judge is shown in full.
+    const shown = action.kind === "slim_instructions" ? lines.slice(0, 6) : lines;
+    for (const line of shown) show(`- ${line}`);
+    if (lines.length > shown.length) diffLines.push(`  ... (+${lines.length - shown.length} more line(s) of this section)`);
   };
 
   if (action.kind === "volatile_header" && info) {
@@ -1286,29 +1191,15 @@ export function previewRemediationAction(targetDir = ".", action, options = {}) 
       for (const line of buildSkillContentFromSection(sec, info.rel).split("\n").slice(0, 4)) show(`+ ${line}`);
     }
     summary = `Promote ${info.promoted.length} workflow section(s) from ${info.rel} into .claude/skills/`;
-  } else if (action.kind === "slim_instructions" && info) {
-    for (const sec of info.offloaded) {
+  } else if (["slim_instructions", "move_sections"].includes(action.kind) && info) {
+    const moving = action.kind === "slim_instructions" ? info.history : info.background;
+    for (const sec of moving) {
       diffLines.push(`--- ${info.rel} (${sec.tokens.toLocaleString()}t, ${sec.lines} lines)`);
       showMoved(sec);
       show(`+ ${archivePointer(sec)}`);
     }
     diffLines.push(`+++ ${ARCHIVE_REL} (append)`, `+++ ${INDEX_REL} (append)`);
-    summary = `Slim ${info.rel}: move ${info.offloaded.length} section(s) to ${ARCHIVE_REL}`;
-  } else if (action.kind === "memory_truncation_guard") {
-    const rel = action.files?.[0];
-    const memPlan = planMemoryTruncationGuard(rel ? readIfExists(absRoot, rel) : "", rel);
-    if (memPlan.needed) {
-      diffLines.push(
-        `--- ${rel} (${memPlan.beforeLines} lines)`,
-        `+++ ${rel} (${memPlan.afterLines} lines)`,
-        `+++ ${MEMORY_ARCHIVE_REL} (append)`,
-      );
-      const moved = memPlan.archivedText.split("\n").filter((l) => l.trim());
-      for (const line of moved.slice(0, 12)) show(`- ${line}`);
-      if (moved.length > 12) diffLines.push(`  ... (+${moved.length - 12} more moved line(s))`);
-      diffLines.push(`+ ${MEMORY_POINTER}`);
-      summary = `Move sections from ${rel} to ${MEMORY_ARCHIVE_REL} (${memPlan.beforeLines} -> ${memPlan.afterLines} lines)`;
-    }
+    summary = `Slim ${info.rel}: move ${moving.length} section(s) to ${ARCHIVE_REL}`;
   } else if (action.kind === "redact_project_mcp_secrets") {
     const rel = action.files?.[0] ?? ".mcp.json";
     diffLines.push(`--- ${rel}`);

@@ -200,11 +200,11 @@ describe("dogfood accuracy & credibility regressions", () => {
         "## Current Status",
         "- STATUS_KEEP: Currently testing v1.4 active-section preservation.",
         "",
-        "## Reference Details",
+        "## Progress History",
         ...Array.from(
           { length: 30 },
           (_, i) =>
-            `- Reference background note ${i + 1}: recording long implementation appendix and historical verification metrics across multiple subsystems.`,
+            `- 2026-10-${10 + (i % 20)}: Reference background note ${i + 1}, recording long implementation appendix and historical verification metrics across multiple subsystems.`,
         ),
         "",
         "## 이어받기",
