@@ -113,6 +113,8 @@ These tools do different jobs. Claude Code shows one status line at a time, and 
 | **Fixes with diff and undo** | – | – | – | Preview, no undo | ✅ |
 | Cost over time | ✅ | ✅ | ✅ | ✅ | Basic |
 
+[context-hygiene](https://github.com/epoko77-ai/context-hygiene) takes a different route: it archives unused skills and plugins to shrink the first turn, with a preview and rollback.
+
 <sub>Checked 2026-12-19, cacheburn 2026-12-21. Versions and sources are in the <a href="docs/reference.md#comparison-details">reference</a>.</sub>
 
 ## Privacy

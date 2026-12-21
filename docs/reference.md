@@ -137,7 +137,7 @@ Checked 2026-12-19. cacheburn checked 2026-12-21 by reading its source and runni
 | Fixes with backup and undo | General tips and a prompt | No | No | No | Preview, no backup or undo | Yes |
 | Limit change after a miss | No | No | No | No | No | Yes, observed only |
 
-cacheburn also reads logs from Gemini CLI, Antigravity and DeepSeek Harness, which Leakmeter does not.
+cacheburn also reads logs from Gemini CLI, Antigravity and DeepSeek Harness, which Leakmeter does not. context-hygiene (not in the table, described from its README on 2026-12-22) targets first-turn size and very long sessions, and has a preview and rollback.
 
 ## Sources
 
@@ -146,4 +146,4 @@ cacheburn also reads logs from Gemini CLI, Antigravity and DeepSeek Harness, whi
 - OpenAI: [pricing](https://developers.openai.com/api/docs/pricing), [prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)
 - Google: [pricing](https://aistudio.google.com/docs/pricing), [caching](https://aistudio.google.com/docs/caching)
 - xAI: [pricing](https://docs.grok.com/developers/pricing)
-- Other tools: [ccusage](https://github.com/ryoppippi/ccusage/blob/main/docs/guide/statusline.md), [ccstatusline](https://github.com/sirmalloc/ccstatusline), [claude-powerline](https://github.com/Owloops/claude-powerline), [cacheburn](https://github.com/wojiaobulu/cacheburn)
+- Other tools: [ccusage](https://github.com/ryoppippi/ccusage/blob/main/docs/guide/statusline.md), [ccstatusline](https://github.com/sirmalloc/ccstatusline), [claude-powerline](https://github.com/Owloops/claude-powerline), [cacheburn](https://github.com/wojiaobulu/cacheburn), [context-hygiene](https://github.com/epoko77-ai/context-hygiene)
