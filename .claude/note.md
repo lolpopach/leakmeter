@@ -23,7 +23,7 @@ Leakmeter by ERA — Claude Code·Codex·OpenCode의 프롬프트 캐시 누수(
 
 ## 지금 상태
 - npm `leakmeter` 0.2.2 배포(CI). 1·2차 병렬 안전성 감사(10개 에이전트: Claude + Gemini 교차 점검) 결함 전량 수정, MVP 1단계(`init`·`fix -i`), T3 Code 구독자 텔레메트리(`~/.t3/caches/claudeAgent.json` 비-PII `usageLimits` 폴백 + JSONL `login` 인증 감지 + `message.diagnostics.cache_miss_reason`, 파싱 캐시 v7), 테스트 34개 파일 175/175 통과 포함. 0.2.2: 이력만 자동 이동(테스트 181개)
-- GitHub 기록은 2026-12-21에 개인정보를 지우고 다시 올림. 커밋은 GitHub noreply 주소로(이 저장소 git config에 설정). 다음 배포 때 npm Trusted Publishing이 새 저장소에서도 되는지 확인
+- GitHub 기록은 2026-12-21에 개인정보를 지우고 새 저장소 `lolpopach/leakmeter`로 다시 올림(로컬 폴더 이름은 `era` 그대로). GitHub 병합 버튼은 병합 커밋에 개인 이메일을 남길 수 있으니 로컬에서 병합해 푸시. 커밋은 GitHub noreply 주소로(이 저장소 git config에 설정). 다음 배포 때 npm Trusted Publishing이 새 저장소에서도 되는지 확인
 - `watch` 설정 진단은 항목마다 쉬운 설명 + "→ 할 일" 표시
 - T3 Code 실측 완료(2026-12-21): `claudeAgent`(`claude-haiku-5-5`) 라이브 1턴 기준 `5h 27% · 7d 7%`, 구독자 모드(`$` 숨김), 서버측 `messages_changed`(1건, 44,127t) 출력 확인
 - 미검증: 실제 Orca 앱 내 플러그인 로딩, 터미널 TUI `statusLine` 훅 직접 호출 수신(`rate_limits`/`prompt_cache`)

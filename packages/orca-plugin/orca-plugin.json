@@ -8,9 +8,9 @@
   "description": "Cache-leak debugger across Orca worktrees and coding agents (Claude Code, Codex CLI, OpenCode). Shows Turn-1-excluded main vs subagent hit rates, miss causes, and missed savings.",
   "author": {
     "name": "ERA",
-    "url": "https://github.com/lolpopach/era"
+    "url": "https://github.com/lolpopach/leakmeter"
   },
-  "repository": "https://github.com/lolpopach/era",
+  "repository": "https://github.com/lolpopach/leakmeter",
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.246"

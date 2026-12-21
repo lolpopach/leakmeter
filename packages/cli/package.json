@@ -12,10 +12,10 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/lolpopach/era.git",
+    "url": "git+https://github.com/lolpopach/leakmeter.git",
     "directory": "packages/cli"
   },
-  "homepage": "https://github.com/lolpopach/era/tree/main/packages/cli#readme",
+  "homepage": "https://github.com/lolpopach/leakmeter/tree/main/packages/cli#readme",
   "bin": {
     "leakmeter": "bin/leakmeter.mjs"
   },

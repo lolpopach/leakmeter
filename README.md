@@ -7,7 +7,7 @@
 **See where your AI coding agent loses its prompt cache, and fix it.**
 
 [![npm](https://img.shields.io/npm/v/leakmeter?color=D9412B)](https://www.npmjs.com/package/leakmeter)
-[![CI](https://github.com/lolpopach/era/actions/workflows/ci.yml/badge.svg)](https://github.com/lolpopach/era/actions/workflows/ci.yml)
+[![CI](https://github.com/lolpopach/leakmeter/actions/workflows/ci.yml/badge.svg)](https://github.com/lolpopach/leakmeter/actions/workflows/ci.yml)
 [![node](https://img.shields.io/node/v/leakmeter)](https://nodejs.org)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -164,7 +164,7 @@ Delete the `statusLine` entry from `~/.claude/settings.json` and the `~/.claude/
 Bug reports and pull requests are welcome.
 
 ```bash
-git clone https://github.com/lolpopach/era && cd era
+git clone https://github.com/lolpopach/leakmeter && cd leakmeter
 npm install
 npm test && npm run typecheck
 npm run cli -- watch      # run the CLI from source

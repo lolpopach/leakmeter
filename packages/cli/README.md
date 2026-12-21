@@ -42,4 +42,4 @@ Leakmeter makes no network requests. It reads session logs and config files on y
 
 `fix` saves full copies of the files it changes in `.leakmeter-backup/`, which git ignores. If a file held a token, so does its backup.
 
-[Screenshots, FAQ and full reference on GitHub](https://github.com/lolpopach/era) · MIT
+[Screenshots, FAQ and full reference on GitHub](https://github.com/lolpopach/leakmeter) · MIT
