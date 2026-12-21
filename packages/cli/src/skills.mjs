@@ -2,12 +2,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  assertInsideRoot,
   BACKUP_ROOT,
-  backupFile,
-  createBackupSnapshotDir,
   splitMarkdownSectionsWithText,
   toSlug,
+  withSnapshot,
 } from "./applyDiet.mjs";
 import { estimateTokens, scanProject } from "./scanner.mjs";
 import { auditSessionsByAgent } from "./sessionAudit.mjs";
@@ -896,23 +894,6 @@ export function scaffoldLocalSkill(targetDir = ".", templateId = "") {
   const absRoot = fs.realpathSync(path.resolve(targetDir));
   const skillDirRel = path.join(".claude", "skills", tpl.id);
   const skillFileRel = path.join(skillDirRel, "SKILL.md");
-  const skillFileAbs = assertInsideRoot(absRoot, path.join(absRoot, skillFileRel));
-
-  const { backupRelDir, backupAbsDir, backupFilesDir } = createBackupSnapshotDir(absRoot);
-  const manifest = {
-    version: 1,
-    kind: "skill_scaffold",
-    createdAt: new Date().toISOString(),
-    backedUpFiles: [],
-    createdFiles: [],
-    createdDirs: [],
-  };
-
-  const existed = fs.existsSync(skillFileAbs);
-  backupFile(absRoot, skillFileRel, backupFilesDir, manifest);
-  if (!fs.existsSync(path.dirname(skillFileAbs))) {
-    manifest.createdDirs.push(skillDirRel);
-  }
 
   const content = [
     "---",
@@ -924,14 +905,10 @@ export function scaffoldLocalSkill(targetDir = ".", templateId = "") {
     "",
   ].join("\n");
 
-  fs.mkdirSync(path.dirname(skillFileAbs), { recursive: true });
-  fs.writeFileSync(skillFileAbs, content, "utf8");
-
-  fs.writeFileSync(
-    path.join(backupAbsDir, "manifest.json"),
-    `${JSON.stringify(manifest, null, 2)}\n`,
-    "utf8",
-  );
+  const { existed, backupRelDir } = withSnapshot(absRoot, "skill_scaffold", (snap) => ({
+    existed: snap.write(skillFileRel, content),
+    backupRelDir: snap.backupRelDir,
+  }));
 
   return {
     status: existed ? "updated" : "created",

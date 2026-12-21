@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,6 +11,8 @@ import {
 export const BACKUP_ROOT = ".leakmeter-backup";
 // Keep reading legacy backup directories created before the rename from contextdiet.
 const LEGACY_BACKUP_ROOT = ".contextdiet-backup";
+const TMP_MARK = ".leakmeter-tmp-";
+const INDEX_TITLE = "# docs/INDEX.md — On-Demand Context Map";
 
 export function assertInsideRoot(absRoot, candidatePath) {
   const absRootReal = fs.realpathSync(absRoot);
@@ -150,15 +153,114 @@ export function dedupeProseLinesPreservingCode(text) {
   return out.join("\n");
 }
 
-export function backupFile(absRoot, relPath, backupFilesDir, manifest) {
-  const absFile = assertInsideRoot(absRoot, path.join(absRoot, relPath));
-  if (fs.existsSync(absFile)) {
-    const dest = path.join(backupFilesDir, relPath);
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.copyFileSync(absFile, dest);
-    manifest.backedUpFiles.push(relPath);
-  } else {
-    manifest.createdFiles.push(relPath);
+/** Existing index files belong to the user: add rows, never replace. */
+export function mergeArchiveIndex(existing, rows) {
+  const last = existing.trimEnd().split(/\r?\n/).pop() ?? "";
+  if (existing.includes(INDEX_TITLE) && last.startsWith("| `")) {
+    return `${existing.trimEnd()}\n${rows.join("\n")}\n`;
+  }
+  const table = [
+    INDEX_TITLE,
+    "",
+    "| Source File | Original Section | Tokens |",
+    "|---|---|---:|",
+    ...rows,
+    "",
+  ].join("\n");
+  return existing.trim() ? `${existing.trimEnd()}\n\n${table}` : table;
+}
+
+/** Keep a CRLF file CRLF. */
+export function matchEol(original, text) {
+  return /\r\n/.test(original) && !/(^|[^\r])\n/.test(original)
+    ? text.replace(/\r?\n/g, "\r\n")
+    : text;
+}
+
+/**
+ * Runs `fn(snap)` with every project write going through a journal that is saved BEFORE the
+ * file changes, so `undoLastDiet` works even after a kill or power loss between two writes.
+ * If `fn` throws, everything it did is rolled back and the error is rethrown.
+ */
+export function withSnapshot(absRoot, kind, fn) {
+  const { backupRelDir, backupAbsDir, backupFilesDir } =
+    createBackupSnapshotDir(absRoot);
+  const manifest = {
+    version: 2,
+    kind,
+    createdAt: new Date().toISOString(),
+    backedUpFiles: [],
+    createdFiles: [],
+    createdDirs: [],
+    movedDirs: [],
+    afterHashes: {}, // rel -> every content leakmeter wrote; anything else is a user edit
+  };
+  const save = () =>
+    writeFileAtomic(
+      path.join(backupAbsDir, "manifest.json"),
+      `${JSON.stringify(manifest, null, 2)}\n`,
+    );
+  const planDirs = (absDir) => {
+    const missing = [];
+    for (let d = absDir; !fs.existsSync(d); d = path.dirname(d)) {
+      missing.unshift(path.relative(absRoot, d));
+    }
+    manifest.createdDirs.push(...missing);
+  };
+
+  const snap = {
+    backupRelDir,
+    /** Returns true when the file already existed before this snapshot. */
+    write(relPath, text) {
+      const rel = relPath.replace(/\\/g, "/");
+      const abs = assertInsideRoot(absRoot, path.join(absRoot, rel));
+      if (!manifest.afterHashes[rel]) {
+        if (fs.existsSync(abs)) {
+          const bytes = fs.readFileSync(abs);
+          if (!isUtf8(bytes)) {
+            throw new Error(`${rel} is not valid UTF-8; rewriting it would damage it.`);
+          }
+          const dest = path.join(backupFilesDir, rel);
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.copyFileSync(abs, dest);
+          manifest.backedUpFiles.push(rel);
+        } else {
+          manifest.createdFiles.push(rel);
+          planDirs(path.dirname(abs));
+        }
+        manifest.afterHashes[rel] = [];
+      }
+      manifest.afterHashes[rel].push(sha256(text));
+      save();
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      writeFileAtomic(abs, text);
+      return manifest.backedUpFiles.includes(rel);
+    },
+    moveDir(fromRel, toRel) {
+      const from = assertInsideRoot(absRoot, path.join(absRoot, fromRel));
+      const to = assertInsideRoot(absRoot, path.join(absRoot, toRel));
+      planDirs(path.dirname(to));
+      manifest.movedDirs.push({
+        from: fromRel.replace(/\\/g, "/"),
+        to: toRel.replace(/\\/g, "/"),
+      });
+      save();
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.renameSync(from, to);
+    },
+  };
+
+  try {
+    return fn(snap);
+  } catch (err) {
+    try {
+      undoLastDiet(absRoot);
+    } catch (undoErr) {
+      err.message += ` (automatic rollback failed: ${undoErr.message}; originals are in ${backupRelDir}/files)`;
+      throw err;
+    }
+    err.message += " (rolled back: no files were changed)";
+    throw err;
   }
 }
 
@@ -183,16 +285,6 @@ export function applyDietToProject(targetDir = ".", scanResult) {
   const originalContent = fs.readFileSync(primaryAbs, "utf8");
   const beforeTokens = estimateTokens(originalContent);
 
-  const { backupRelDir, backupAbsDir, backupFilesDir } =
-    createBackupSnapshotDir(absRoot);
-
-  const manifest = {
-    version: 1,
-    createdAt: new Date().toISOString(),
-    backedUpFiles: [],
-    createdFiles: [],
-  };
-
   const sections = splitMarkdownSectionsWithText(originalContent, primaryRel);
   const keptBlocks = [];
   const offloadedSections = [];
@@ -213,22 +305,6 @@ export function applyDietToProject(targetDir = ".", scanResult) {
 
   const docsIndexRel = "docs/INDEX.md";
   const docsArchiveRel = "docs/context-archive.md";
-  const archiveAbsPre =
-    offloadedSections.length > 0
-      ? assertInsideRoot(absRoot, path.join(absRoot, docsArchiveRel))
-      : null;
-  const indexAbsPre =
-    offloadedSections.length > 0
-      ? assertInsideRoot(absRoot, path.join(absRoot, docsIndexRel))
-      : null;
-  if (scanResult?.mcpProfiles && Object.keys(scanResult.mcpProfiles).length > 0) {
-    for (const profileName of Object.keys(scanResult.mcpProfiles)) {
-      assertInsideRoot(
-        absRoot,
-        path.join(absRoot, ".claude", "mcp-profiles", profileName),
-      );
-    }
-  }
   const pointerBlock =
     offloadedSections.length > 0
       ? [
@@ -250,69 +326,45 @@ export function applyDietToProject(targetDir = ".", scanResult) {
   const modifiedFiles = [];
   const createdFiles = [];
 
-  backupFile(absRoot, primaryRel, backupFilesDir, manifest);
-  fs.writeFileSync(primaryAbs, slimContent, "utf8");
-  modifiedFiles.push(primaryRel);
+  const backupDir = withSnapshot(absRoot, "legacy_apply", (snap) => {
+    const write = (rel, text) =>
+      (snap.write(rel, text) ? modifiedFiles : createdFiles).push(rel);
 
-  if (offloadedSections.length > 0) {
-    const archiveAbs = archiveAbsPre ?? assertInsideRoot(
-      absRoot,
-      path.join(absRoot, docsArchiveRel),
-    );
-    const indexAbs = indexAbsPre ?? assertInsideRoot(absRoot, path.join(absRoot, docsIndexRel));
-
-    const archiveExisted = fs.existsSync(archiveAbs);
-    const indexExisted = fs.existsSync(indexAbs);
-    backupFile(absRoot, docsArchiveRel, backupFilesDir, manifest);
-    backupFile(absRoot, docsIndexRel, backupFilesDir, manifest);
-
-    fs.mkdirSync(path.dirname(archiveAbs), { recursive: true });
-    fs.writeFileSync(
-      archiveAbs,
-      [
-        `# Context Archive (offloaded from ${primaryRel})`,
-        "",
-        ...offloadedSections.map((s) => s.text.trim()),
-        "",
-      ].join("\n\n"),
-      "utf8",
-    );
-    (archiveExisted ? modifiedFiles : createdFiles).push(docsArchiveRel);
-
-    fs.writeFileSync(
-      indexAbs,
-      [
-        "# docs/INDEX.md — On-Demand Context Map",
-        "",
-        "| File | Original Section | Tokens |",
-        "|---|---|---:|",
-        ...offloadedSections.map(
-          (s) =>
-            `| \`docs/context-archive.md\` | ${s.heading} | ${s.tokens.toLocaleString()} |`,
+    // Archive before slimming, so the text is never missing from both places.
+    if (offloadedSections.length > 0) {
+      const existingArchive = readIfExists(absRoot, docsArchiveRel);
+      write(
+        docsArchiveRel,
+        `${[
+          existingArchive.trimEnd() ||
+            `# Context Archive (offloaded from ${primaryRel})`,
+          ...offloadedSections.map((s) => s.text.trim()),
+        ].join("\n\n")}\n`,
+      );
+      write(
+        docsIndexRel,
+        mergeArchiveIndex(
+          readIfExists(absRoot, docsIndexRel),
+          offloadedSections.map(
+            (s) =>
+              `| \`${primaryRel}\` → \`docs/context-archive.md\` | ${s.heading} | ${s.tokens.toLocaleString()} |`,
+          ),
         ),
-        "",
-      ].join("\n"),
-      "utf8",
-    );
-    (indexExisted ? modifiedFiles : createdFiles).push(docsIndexRel);
-  }
-
-  if (scanResult?.mcpProfiles && Object.keys(scanResult.mcpProfiles).length > 0) {
-    for (const [profileName, obj] of Object.entries(scanResult.mcpProfiles)) {
-      const rel = path.join(".claude", "mcp-profiles", profileName);
-      const abs = assertInsideRoot(absRoot, path.join(absRoot, rel));
-      const existed = fs.existsSync(abs);
-      backupFile(absRoot, rel, backupFilesDir, manifest);
-      fs.mkdirSync(path.dirname(abs), { recursive: true });
-      fs.writeFileSync(abs, `${JSON.stringify(obj, null, 2)}\n`, "utf8");
-      (existed ? modifiedFiles : createdFiles).push(rel);
+      );
     }
-  }
+    write(primaryRel, matchEol(originalContent, slimContent));
 
-  writeSnapshotManifest(absRoot, backupAbsDir, manifest);
+    for (const [name, obj] of Object.entries(scanResult?.mcpProfiles ?? {})) {
+      write(
+        path.join(".claude", "mcp-profiles", name),
+        `${JSON.stringify(obj, null, 2)}\n`,
+      );
+    }
+    return snap.backupRelDir;
+  });
 
   return {
-    backupDir: backupRelDir,
+    backupDir,
     primaryFile: primaryRel,
     modifiedFiles: Array.from(new Set(modifiedFiles)),
     createdFiles: Array.from(new Set(createdFiles)),
@@ -343,6 +395,9 @@ export function undoLastDiet(targetDir = ".") {
   candidates.sort((a, b) => a.stamp.localeCompare(b.stamp));
   const latest = candidates.pop();
   if (!latest) {
+    for (const name of [BACKUP_ROOT, LEGACY_BACKUP_ROOT]) {
+      dropEmptyBackupRoot(path.join(absRoot, name));
+    }
     throw new Error(
       `No ${BACKUP_ROOT} (or legacy ${LEGACY_BACKUP_ROOT}) snapshots found in target directory.`,
     );
@@ -352,17 +407,46 @@ export function undoLastDiet(targetDir = ".") {
 
   const snapAbs = path.join(backupRootAbs, latestStamp);
   const manifestPath = path.join(snapAbs, "manifest.json");
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   const filesDir = path.join(snapAbs, "files");
+  const snapshot = path.join(activeRootName, latestStamp);
+  const dropSnapshot = () => {
+    // Manifest first: a half-removed snapshot must not look usable.
+    fs.rmSync(manifestPath, { force: true });
+    fs.rmSync(snapAbs, { recursive: true, force: true });
+    dropEmptyBackupRoot(backupRootAbs);
+  };
+
+  if (!fs.existsSync(manifestPath)) {
+    // The journal is saved before any change, so no journal means nothing changed.
+    // Versions up to 0.2.0 saved it last: check before dropping the only copies.
+    const stale = listFiles(filesDir).filter(
+      (rel) => fileHash(path.join(filesDir, rel)) !== fileHash(path.join(absRoot, rel)),
+    );
+    if (stale.length > 0) {
+      throw new Error(
+        `Snapshot ${snapshot} is incomplete (leakmeter was interrupted). ` +
+          `Original copies are in ${snapshot}/files: ${stale.join(", ")} — copy back what you need by hand.`,
+      );
+    }
+    dropSnapshot();
+    return { snapshot, restoredFiles: [], removedFiles: [] };
+  }
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 
   // Refuse before touching anything if a file was edited after apply: restoring would erase that work.
+  const created = new Set(manifest.createdFiles ?? []);
   const changed = Object.entries(manifest.afterHashes ?? {})
-    .filter(([rel, hash]) => fileHash(assertInsideRoot(absRoot, path.join(absRoot, rel))) !== hash)
+    .filter(([rel, written]) => {
+      const now = fileHash(assertInsideRoot(absRoot, path.join(absRoot, rel)));
+      if (now === null) return !created.has(rel);
+      // Still (or again) the original: an interrupted apply or undo.
+      return ![].concat(written).includes(now) && now !== fileHash(path.join(filesDir, rel));
+    })
     .map(([rel]) => rel);
   if (changed.length > 0) {
     throw new Error(
       `Not undone: changed after apply: ${changed.join(", ")}. ` +
-        `Snapshot kept at ${path.join(activeRootName, latestStamp)}/files — copy back what you need by hand.`,
+        `Snapshot kept at ${snapshot}/files — copy back what you need by hand.`,
     );
   }
 
@@ -374,13 +458,16 @@ export function undoLastDiet(targetDir = ".") {
     const dest = assertInsideRoot(absRoot, path.join(absRoot, rel));
     if (fs.existsSync(src)) {
       fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.copyFileSync(src, dest);
+      removeStaleTmp(dest);
+      if (fileHash(dest) === fileHash(src)) continue; // interrupted before this write
+      writeFileAtomic(dest, fs.readFileSync(src), fs.statSync(src).mode & 0o777);
       restoredFiles.push(rel);
     }
   }
 
   for (const rel of manifest.createdFiles ?? []) {
     const dest = assertInsideRoot(absRoot, path.join(absRoot, rel));
+    removeStaleTmp(dest);
     if (fs.existsSync(dest)) {
       fs.unlinkSync(dest);
       removedFiles.push(rel);
@@ -421,6 +508,8 @@ export function undoLastDiet(targetDir = ".") {
       }
       if (fs.readdirSync(cur).length === 0) {
         fs.rmdirSync(cur);
+        // Version 2 lists every created directory; older snapshots listed only the deepest.
+        if (manifest.version >= 2) break;
         cur = path.dirname(cur);
       } else {
         break;
@@ -428,20 +517,30 @@ export function undoLastDiet(targetDir = ".") {
     }
   }
 
-  fs.rmSync(snapAbs, { recursive: true, force: true });
-  const remaining = fs.readdirSync(backupRootAbs).filter((n) => n !== ".gitignore");
-  if (remaining.length === 0) {
-    fs.rmSync(backupRootAbs, { recursive: true, force: true });
-  }
-
-  return {
-    snapshot: path.join(activeRootName, latestStamp),
-    restoredFiles,
-    removedFiles,
-  };
+  dropSnapshot();
+  return { snapshot, restoredFiles, removedFiles };
 }
 
-export function createBackupSnapshotDir(absRoot) {
+function dropEmptyBackupRoot(dir) {
+  if (fs.existsSync(dir) && fs.readdirSync(dir).every((n) => n === ".gitignore")) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function listFiles(dir) {
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => path.relative(dir, path.join(e.parentPath, e.name)));
+}
+
+export function readIfExists(absRoot, rel) {
+  const abs = assertInsideRoot(absRoot, path.join(absRoot, rel));
+  return fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : "";
+}
+
+function createBackupSnapshotDir(absRoot) {
   const baseStamp = new Date().toISOString().replace(/[:.]/g, "-");
   let stamp = baseStamp;
   let suffix = 1;
@@ -451,10 +550,17 @@ export function createBackupSnapshotDir(absRoot) {
   const backupRelDir = path.join(BACKUP_ROOT, stamp);
   const backupAbsDir = assertInsideRoot(absRoot, path.join(absRoot, backupRelDir));
   const backupFilesDir = path.join(backupAbsDir, "files");
-  fs.mkdirSync(backupFilesDir, { recursive: true });
-  // Snapshots hold original contents (possibly secrets): keep them out of git.
-  const ignorePath = path.join(absRoot, BACKUP_ROOT, ".gitignore");
-  if (!fs.existsSync(ignorePath)) fs.writeFileSync(ignorePath, "*\n", "utf8");
+  // Snapshots hold original contents (possibly secrets): keep them out of git from the start.
+  const rootAbs = path.join(absRoot, BACKUP_ROOT);
+  const ignorePath = path.join(rootAbs, ".gitignore");
+  try {
+    fs.mkdirSync(rootAbs, { recursive: true });
+    if (!fs.existsSync(ignorePath)) fs.writeFileSync(ignorePath, "*\n", "utf8");
+    fs.mkdirSync(backupFilesDir, { recursive: true });
+  } catch (err) {
+    dropEmptyBackupRoot(rootAbs);
+    throw err;
+  }
   return { backupRelDir, backupAbsDir, backupFilesDir };
 }
 
@@ -463,31 +569,40 @@ export function createBackupSnapshotDir(absRoot) {
 export function writeFileAtomic(file, text, mode) {
   const real = fs.existsSync(file) ? fs.realpathSync(file) : file;
   const finalMode = mode ?? (fs.existsSync(real) ? fs.statSync(real).mode & 0o777 : undefined);
-  const tmp = `${real}.leakmeter-tmp-${process.pid}`;
-  fs.writeFileSync(tmp, text, "utf8");
-  if (finalMode) fs.chmodSync(tmp, finalMode);
-  fs.renameSync(tmp, real);
+  // rename() would silently replace a file the user made read-only.
+  if (fs.existsSync(real)) fs.accessSync(real, fs.constants.W_OK);
+  const tmp = `${real}${TMP_MARK}${process.pid}`;
+  try {
+    fs.writeFileSync(tmp, text, { mode: finalMode ?? 0o666, flush: true });
+    if (finalMode) fs.chmodSync(tmp, finalMode);
+    fs.renameSync(tmp, real);
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
+/** A killed process can leave its temp file next to the target. */
+export function removeStaleTmp(file) {
+  const dir = path.dirname(file);
+  if (!fs.existsSync(dir)) return;
+  for (const name of fs.readdirSync(dir)) {
+    if (name.startsWith(path.basename(file) + TMP_MARK)) {
+      fs.rmSync(path.join(dir, name), { force: true });
+    }
+  }
+}
+
+function sha256(data) {
+  return crypto.createHash("sha256").update(data).digest("hex");
 }
 
 export function fileHash(absPath) {
   try {
-    return crypto.createHash("sha256").update(fs.readFileSync(absPath)).digest("hex");
+    return sha256(fs.readFileSync(absPath));
   } catch {
     return null;
   }
-}
-
-/** Writes the snapshot manifest with each touched file's post-apply hash, so undo can detect later edits. */
-export function writeSnapshotManifest(absRoot, backupAbsDir, manifest) {
-  manifest.afterHashes = {};
-  for (const rel of [...(manifest.backedUpFiles ?? []), ...(manifest.createdFiles ?? [])]) {
-    manifest.afterHashes[rel] = fileHash(path.join(absRoot, rel));
-  }
-  fs.writeFileSync(
-    path.join(backupAbsDir, "manifest.json"),
-    `${JSON.stringify(manifest, null, 2)}\n`,
-    "utf8",
-  );
 }
 
 /**
@@ -555,35 +670,14 @@ export function applyVolatileHeaderFix(targetDir = ".", options = {}) {
   }
 
   const archiveRel = "docs/volatile-metadata.md";
-  // Validate archive destination BEFORE creating backup/modifying primary file.
-  const archiveAbs = assertInsideRoot(absRoot, path.join(absRoot, archiveRel));
-
-  const { backupRelDir, backupAbsDir, backupFilesDir } =
-    createBackupSnapshotDir(absRoot);
-  const manifest = {
-    version: 1,
-    kind: "volatile_header_fix",
-    createdAt: new Date().toISOString(),
-    backedUpFiles: [],
-    createdFiles: [],
-  };
-
-  backupFile(absRoot, primaryRel, backupFilesDir, manifest);
-  backupFile(absRoot, archiveRel, backupFilesDir, manifest);
-
-  fs.writeFileSync(primaryAbs, keptLines.join(newline), "utf8");
-
-  fs.mkdirSync(path.dirname(archiveAbs), { recursive: true });
-  const header = fs.existsSync(archiveAbs)
-    ? `${fs.readFileSync(archiveAbs, "utf8").trimEnd()}\n\n`
-    : `# Volatile Metadata (moved from ${primaryRel})\n\n`;
-  fs.writeFileSync(
-    archiveAbs,
-    `${header}${movedLines.join("\n")}\n`,
-    "utf8",
-  );
-
-  writeSnapshotManifest(absRoot, backupAbsDir, manifest);
+  const backupRelDir = withSnapshot(absRoot, "volatile_header_fix", (snap) => {
+    const header =
+      readIfExists(absRoot, archiveRel).trimEnd() ||
+      `# Volatile Metadata (moved from ${primaryRel})`;
+    snap.write(archiveRel, `${header}\n\n${movedLines.join("\n")}\n`);
+    snap.write(primaryRel, keptLines.join(newline));
+    return snap.backupRelDir;
+  });
 
   return {
     status: "applied",

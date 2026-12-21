@@ -644,6 +644,7 @@ export function parseSections(content, fileName) {
     let fenceLen = 0;
     let maxFence = 0;
     let bulletDateLines = 0;
+    let hasImport = false;
     for (const l of curLines) {
       if (/^(?:```|~~~)/.test(l.trim())) {
         if (fence) {
@@ -656,6 +657,8 @@ export function parseSections(content, fileName) {
         }
       } else if (fence) {
         fenceLen++;
+      } else if (/(?:^|\s)@[~\w.][\w./~-]*/.test(l)) {
+        hasImport = true;
       } else if (BULLET_DATE_LINE_RE.test(l)) {
         bulletDateLines++;
       }
@@ -671,8 +674,9 @@ export function parseSections(content, fileName) {
       hasLargeCodeBlock: maxFence > 20,
       looksLikeChangelog,
       isProtectedCore:
-        !looksLikeChangelog &&
-        (CORE_HEADING_RE.test(heading) || invariantMatches >= 2),
+        hasImport || // moving an @import out of the file would unload what it imports
+        (!looksLikeChangelog &&
+          (CORE_HEADING_RE.test(heading) || invariantMatches >= 2)),
     });
   };
 

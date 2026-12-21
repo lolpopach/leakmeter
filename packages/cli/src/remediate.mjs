@@ -1,17 +1,20 @@
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
   assertInsideRoot,
-  backupFile,
-  createBackupSnapshotDir,
-  fileHash,
   dedupeProseLinesPreservingCode,
+  fileHash,
+  matchEol,
+  mergeArchiveIndex,
+  readIfExists,
+  removeStaleTmp,
   splitMarkdownSectionsWithText,
   toSlug,
+  withSnapshot,
   writeFileAtomic,
-  writeSnapshotManifest,
 } from "./applyDiet.mjs";
 import {
   estimateTokens,
@@ -68,13 +71,16 @@ function inferEnvPlaceholder(rawSecret, fieldKey = "") {
   return "API_TOKEN";
 }
 
-function uniqueSlugs(sections) {
+function uniqueSlugs(sections, absRoot) {
   const used = new Set();
   return sections.map((sec) => {
     const base = toSlug(sec.heading);
     let slug = base;
     let n = 2;
-    while (used.has(slug)) {
+    while (
+      used.has(slug) ||
+      fs.existsSync(path.join(absRoot, ".claude", "skills", slug))
+    ) {
       slug = `${base.slice(0, 36)}-${n++}`;
     }
     used.add(slug);
@@ -99,7 +105,7 @@ function buildSkillContentFromSection(sec, sourceRel) {
   ].join("\n");
 }
 
-export function detectPromotableWorkflowSections(content, fileName) {
+export function detectPromotableWorkflowSections(content, fileName, absRoot) {
   if (!content || typeof content !== "string") return [];
   const sections = splitMarkdownSectionsWithText(content, fileName);
   const picked = sections.filter(
@@ -109,7 +115,7 @@ export function detectPromotableWorkflowSections(content, fileName) {
       ((WORKFLOW_HEADING_RE.test(sec.heading) && sec.tokens >= 300) ||
         (sec.hasLargeCodeBlock && sec.tokens >= 350)),
   );
-  return uniqueSlugs(picked);
+  return uniqueSlugs(picked, absRoot);
 }
 
 export function planMemoryTruncationGuard(content, relPath) {
@@ -446,9 +452,10 @@ function computePrimaryInstructionPlan(
   const promotable = detectPromotableWorkflowSections(
     afterVolatileLines,
     primaryRel,
+    absRoot,
   );
   const promotableHeadings = new Set(
-    promotable.map((p) => `${p.heading}::${p.tokens}`),
+    promotable.map((p) => p.text),
   );
 
   const sections = splitMarkdownSectionsWithText(
@@ -459,7 +466,7 @@ function computePrimaryInstructionPlan(
   let dedupeReducedTokens = 0;
 
   for (const sec of sections) {
-    if (promotableHeadings.has(`${sec.heading}::${sec.tokens}`)) continue;
+    if (promotableHeadings.has(sec.text)) continue;
     if (sec.isProtectedCore) continue;
     if (sec.looksLikeChangelog || sec.hasLargeCodeBlock || sec.tokens >= 500) {
       offloadedSections.push(sec);
@@ -1016,6 +1023,13 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
   };
 }
 
+/** Folders on the way to `dir` that do not exist yet, outermost first. */
+function missingDirs(dir) {
+  const out = [];
+  for (let d = dir; !fs.existsSync(d); d = path.dirname(d)) out.unshift(d);
+  return out;
+}
+
 function writeJsonAtomic(file, obj, mode) {
   writeFileAtomic(file, `${JSON.stringify(obj, null, 2)}\n`, mode);
 }
@@ -1079,54 +1093,64 @@ function applyGlobalFixesInternal({
   });
   if (actionsToRun.length === 0) return null;
 
-  const stamp = makeStamp();
   const backupDir = path.join(homeDir, ".claude", GLOBAL_BACKUP_DIRNAME);
+  const createdDirs = missingDirs(backupDir);
   fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+  let stamp = makeStamp();
+  for (let n = 2; fs.existsSync(path.join(backupDir, `${stamp}.json`)); n++) {
+    stamp = `${makeStamp()}-${n}`;
+  }
+  const recordPath = path.join(backupDir, `${stamp}.json`);
   const record = {
-    version: 1,
+    version: 2,
     createdAt: new Date().toISOString(),
-    backups: [], // { target, backupPath, tag }
+    backups: [], // { target, backupPath, tag, beforeHash, afterHash }
     createdFiles: [],
     createdTags: {},
+    createdHashes: {},
+    createdDirs: createdDirs.filter((d) => d !== backupDir),
     movedDirs: [], // { from, to }
     actionsApplied: [],
   };
+  // Journal: saved before every change, so undo works even after a kill or power loss.
+  const save = () => writeJsonAtomic(recordPath, record, 0o600);
+  const planDirs = (dir) => record.createdDirs.push(...missingDirs(dir));
 
-  const backupGlobalFile = (targetPath, tag) => {
-    if (!fs.existsSync(targetPath)) {
-      record.createdFiles.push(targetPath);
-      record.createdTags[targetPath] = tag;
-      return null;
+  const writeGlobalFile = (target, tag, text, mode) => {
+    const hash = crypto.createHash("sha256").update(text).digest("hex");
+    if (fs.existsSync(target)) {
+      const backupPath = `${target}.leakmeter-backup-${stamp}-${tag}.json`;
+      record.backups.push({
+        target,
+        backupPath,
+        tag,
+        beforeHash: fileHash(target),
+        beforeMode: fs.statSync(target).mode & 0o777,
+        afterHash: hash,
+      });
+      save(); // before the copy, which may hold a token: undo must know to delete it
+      fs.writeFileSync(backupPath, "", { mode: 0o600 });
+      fs.writeFileSync(backupPath, fs.readFileSync(target), { flush: true });
+    } else {
+      planDirs(path.dirname(target));
+      record.createdFiles.push(target);
+      record.createdTags[target] = tag;
+      record.createdHashes[target] = hash;
+      save();
+      fs.mkdirSync(path.dirname(target), { recursive: true });
     }
-    const backupPath = `${targetPath}.leakmeter-backup-${stamp}-${tag}.json`;
-    fs.copyFileSync(targetPath, backupPath);
-    try {
-      fs.chmodSync(backupPath, 0o600);
-    } catch {
-      // ignore chmod errors
-    }
-    record.backups.push({ target: targetPath, backupPath, tag });
-    return backupPath;
+    writeFileAtomic(target, text, mode);
   };
 
-  const recordPath = path.join(backupDir, `${stamp}.json`);
-  // Save the undo record even if a later action throws.
   try {
     for (const act of actionsToRun) {
       if (act.kind === "global_github_headers_helper") {
         const ghPlan = planGlobalGithubHeadersHelper(homeDir, hasGhCli);
         if (!ghPlan || !ghPlan.hasGhCli) continue;
-        backupGlobalFile(ghPlan.claudeJsonPath, "claude-json");
-        const helperDir = path.dirname(ghPlan.helperScriptPath);
-        fs.mkdirSync(helperDir, { recursive: true, mode: 0o700 });
-        const helperExisted = fs.existsSync(ghPlan.helperScriptPath);
-        if (helperExisted) {
-          backupGlobalFile(ghPlan.helperScriptPath, "gh-helper");
-        } else {
-          record.createdFiles.push(ghPlan.helperScriptPath);
-        }
-        fs.writeFileSync(
+        record.helperScriptPath = ghPlan.helperScriptPath;
+        writeGlobalFile(
           ghPlan.helperScriptPath,
+          "gh-helper",
           [
             "#!/bin/sh",
             'TOKEN="$(gh auth token 2>/dev/null)" || exit 1',
@@ -1134,10 +1158,9 @@ function applyGlobalFixesInternal({
             `printf '{"Authorization":"Bearer %s"}\\n' "$TOKEN"`,
             "",
           ].join("\n"),
-          { mode: 0o700 },
+          0o700,
         );
 
-        record.helperScriptPath = ghPlan.helperScriptPath;
         const obj = JSON.parse(fs.readFileSync(ghPlan.claudeJsonPath, "utf8"));
         const patchMap = (map) => {
           if (!map || typeof map !== "object") return;
@@ -1156,19 +1179,24 @@ function applyGlobalFixesInternal({
           }
         };
         forEachMcpMap(obj, patchMap);
-        writeJsonAtomic(ghPlan.claudeJsonPath, obj, 0o600);
+        writeGlobalFile(
+          ghPlan.claudeJsonPath,
+          "claude-json",
+          `${JSON.stringify(obj, null, 2)}\n`,
+          0o600,
+        );
         record.actionsApplied.push("global_github_headers_helper");
       } else if (act.kind === "global_subagent_ttl") {
         const settingsPath = path.join(homeDir, ".claude", "settings.json");
-        backupGlobalFile(settingsPath, "settings");
-        let obj = {};
-        if (fs.existsSync(settingsPath)) {
-          obj = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-        } else {
-          fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-        }
+        const obj = fs.existsSync(settingsPath)
+          ? JSON.parse(fs.readFileSync(settingsPath, "utf8"))
+          : {};
         obj.subagentPromptCacheTtl = "1h";
-        writeJsonAtomic(settingsPath, obj);
+        writeGlobalFile(
+          settingsPath,
+          "settings",
+          `${JSON.stringify(obj, null, 2)}\n`,
+        );
         record.actionsApplied.push("global_subagent_ttl");
       } else if (
         act.kind === "prune_unused_skills" &&
@@ -1181,13 +1209,15 @@ function applyGlobalFixesInternal({
           ".claude",
           DISABLED_SKILLS_DIRNAME,
         );
-        fs.mkdirSync(disabledRoot, { recursive: true });
+        planDirs(disabledRoot);
         for (const sk of act.skills ?? []) {
           const from = path.join(skillsRoot, sk.dirName);
           const to = path.join(disabledRoot, sk.dirName);
           if (fs.existsSync(from) && !fs.existsSync(to)) {
-            fs.renameSync(from, to);
             record.movedDirs.push({ from, to });
+            save();
+            fs.mkdirSync(disabledRoot, { recursive: true });
+            fs.renameSync(from, to);
           }
         }
         if (record.movedDirs.length > 0) {
@@ -1195,20 +1225,10 @@ function applyGlobalFixesInternal({
         }
       }
     }
-  } finally {
-    if (
-      record.backups.length > 0 ||
-      record.createdFiles.length > 0 ||
-      record.movedDirs.length > 0
-    ) {
-      for (const b of record.backups) b.afterHash = fileHash(b.target);
-      record.createdHashes = Object.fromEntries(
-        record.createdFiles.map((f) => [f, fileHash(f)]),
-      );
-      fs.writeFileSync(recordPath, `${JSON.stringify(record, null, 2)}\n`, {
-        mode: 0o600,
-      });
-    }
+  } catch (err) {
+    if (fs.existsSync(recordPath)) undoGlobalFixes(homeDir);
+    else if (fs.existsSync(backupDir)) globalRecords(backupDir);
+    throw err;
   }
   if (record.actionsApplied.length === 0) return null;
   return {
@@ -1219,15 +1239,23 @@ function applyGlobalFixesInternal({
   };
 }
 
+/** Undo records, oldest first. Also clears what an interrupted run left in the folder. */
+function globalRecords(backupDir) {
+  const names = fs.readdirSync(backupDir).sort();
+  const records = names.filter((f) => f.endsWith(".json"));
+  for (const f of names.filter((f) => f.includes(".json.leakmeter-tmp-"))) {
+    fs.rmSync(path.join(backupDir, f), { force: true });
+  }
+  if (fs.readdirSync(backupDir).length === 0) fs.rmdirSync(backupDir);
+  return records;
+}
+
 export function undoGlobalFixes(homeDir = os.homedir()) {
   const backupDir = path.join(homeDir, ".claude", GLOBAL_BACKUP_DIRNAME);
   if (!fs.existsSync(backupDir)) {
     throw new Error(`No global backup snapshots found in ${backupDir}`);
   }
-  const files = fs
-    .readdirSync(backupDir)
-    .filter((f) => f.endsWith(".json"))
-    .sort();
+  const files = globalRecords(backupDir);
   const latest = files.pop();
   if (!latest) {
     throw new Error(`No global backup snapshots found in ${backupDir}`);
@@ -1241,13 +1269,26 @@ export function undoGlobalFixes(homeDir = os.homedir()) {
   const canRevertKeys = (tag) =>
     tag === "settings" || (tag === "claude-json" && record.helperScriptPath);
   const isChanged = (f, h) => h !== undefined && fileHash(f) !== h;
+  // Interrupted before the write (still the original, or its backup copy never finished).
+  const isUntouched = (b) =>
+    b.beforeHash !== undefined &&
+    (fileHash(b.target) === b.beforeHash ||
+      (fs.existsSync(b.backupPath) && fileHash(b.backupPath) !== b.beforeHash));
   const changed = [
     ...(record.backups ?? [])
-      .filter((b) => isChanged(b.target, b.afterHash) && !canRevertKeys(b.tag))
+      .filter(
+        (b) =>
+          !isUntouched(b) &&
+          isChanged(b.target, b.afterHash) &&
+          !canRevertKeys(b.tag),
+      )
       .map((b) => `${b.target} (backup: ${b.backupPath})`),
     ...Object.entries(record.createdHashes ?? {})
       .filter(
-        ([f, h]) => isChanged(f, h) && !canRevertKeys(record.createdTags?.[f]),
+        ([f, h]) =>
+          fs.existsSync(f) &&
+          isChanged(f, h) &&
+          !canRevertKeys(record.createdTags?.[f]),
       )
       .map(([f]) => f),
   ];
@@ -1258,6 +1299,11 @@ export function undoGlobalFixes(homeDir = os.homedir()) {
   }
 
   for (const b of record.backups ?? []) {
+    removeStaleTmp(b.target);
+    if (isUntouched(b)) {
+      fs.rmSync(b.backupPath, { force: true });
+      continue;
+    }
     if (isChanged(b.target, b.afterHash)) {
       if (revertOwnKeys(b.tag, b.target, b.backupPath, record))
         restoredFiles.push(b.target);
@@ -1267,12 +1313,13 @@ export function undoGlobalFixes(homeDir = os.homedir()) {
     }
     if (b?.backupPath && fs.existsSync(b.backupPath)) {
       fs.mkdirSync(path.dirname(b.target), { recursive: true });
-      fs.copyFileSync(b.backupPath, b.target);
+      writeFileAtomic(b.target, fs.readFileSync(b.backupPath), b.beforeMode);
       fs.unlinkSync(b.backupPath);
       restoredFiles.push(b.target);
     }
   }
   for (const f of record.createdFiles ?? []) {
+    removeStaleTmp(f);
     if (isChanged(f, record.createdHashes?.[f])) {
       if (revertOwnKeys(record.createdTags?.[f], f, null, record))
         restoredFiles.push(f);
@@ -1298,10 +1345,15 @@ export function undoGlobalFixes(homeDir = os.homedir()) {
       }
     }
   }
+  const dropCreatedDirs = () => {
+    for (const d of [...(record.createdDirs ?? [])].reverse()) {
+      if (fs.existsSync(d) && fs.readdirSync(d).length === 0) fs.rmdirSync(d);
+    }
+  };
+  dropCreatedDirs();
   fs.unlinkSync(recordPath);
-  if (fs.readdirSync(backupDir).length === 0) {
-    fs.rmdirSync(backupDir);
-  }
+  globalRecords(backupDir);
+  dropCreatedDirs(); // ~/.claude itself, when apply created it for the record
   return {
     snapshot: latest,
     restoredFiles,
@@ -1401,19 +1453,6 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
     };
   }
 
-  const { backupRelDir, backupAbsDir, backupFilesDir } =
-    createBackupSnapshotDir(absRoot);
-  const manifest = {
-    version: 1,
-    kind: "remediation_apply",
-    createdAt: new Date().toISOString(),
-    backedUpFiles: [],
-    createdFiles: [],
-    createdDirs: [],
-    movedDirs: [],
-  };
-
-  const backedUpSet = new Set();
   const modifiedFiles = new Set();
   const createdFiles = new Set();
   const actionsApplied = [];
@@ -1424,353 +1463,291 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
   let volatileArchiveFile = null;
   let totalSavedTokens = 0;
 
-  const trackBackup = (rel) => {
-    if (backedUpSet.has(rel)) return false;
-    backedUpSet.add(rel);
-    const existed = fs.existsSync(
-      assertInsideRoot(absRoot, path.join(absRoot, rel)),
-    );
-    backupFile(absRoot, rel, backupFilesDir, manifest);
-    return existed;
-  };
+  const applyProject = (snap) => {
+    const write = (relPath, text) => {
+      const rel = relPath.replace(/\\/g, "/");
+      (snap.write(rel, text) ? modifiedFiles : createdFiles).add(rel);
+    };
 
-  // Primary and secondary instruction files unified transformation
-  const allArchivedEntries = [];
-  const applyInstructionFile = (
-    fileRel,
-    { runVolatile, runPromote, runSlim, promoteActionId, slimActionId },
-  ) => {
-    const fileAbs = assertInsideRoot(absRoot, path.join(absRoot, fileRel));
-    if (!fs.existsSync(fileAbs)) return;
-    const originalContent = fs.readFileSync(fileAbs, "utf8");
-    const beforeTokens = estimateTokens(originalContent);
-    const isClaudeMd =
-      fileRel === "CLAUDE.md" || fileRel === ".claude/CLAUDE.md";
-    const info = computePrimaryInstructionPlan(
-      absRoot,
+    // Primary and secondary instruction files unified transformation
+    // Written last: moved text must exist at its new home before it leaves the old one.
+    const pendingInstructionWrites = [];
+    const allArchivedEntries = [];
+    const applyInstructionFile = (
       fileRel,
-      originalContent,
-      includeLowImpact,
-    );
-
-    const newline = originalContent.includes("\r\n") ? "\r\n" : "\n";
-    let workingContent = originalContent;
-
-    trackBackup(fileRel);
-
-    // 1. Volatile header move (primary CLAUDE.md only)
-    if (runVolatile && isClaudeMd && info.volatileToMove.length > 0) {
-      const movedSet = new Set(info.volatileToMove.map((m) => m.line));
-      const allLines = originalContent.split(/\r?\n/);
-      const keptLines = [];
-      const movedLines = [];
-      for (let i = 0; i < allLines.length; i++) {
-        if (movedSet.has(i + 1)) movedLines.push(allLines[i]);
-        else keptLines.push(allLines[i]);
-      }
-      workingContent = keptLines.join(newline);
-      const archiveRel = "docs/volatile-metadata.md";
-      const archiveAbs = assertInsideRoot(
+      { runVolatile, runPromote, runSlim, promoteActionId, slimActionId },
+    ) => {
+      const fileAbs = assertInsideRoot(absRoot, path.join(absRoot, fileRel));
+      if (!fs.existsSync(fileAbs)) return;
+      const originalContent = fs.readFileSync(fileAbs, "utf8");
+      const beforeTokens = estimateTokens(originalContent);
+      const isClaudeMd =
+        fileRel === "CLAUDE.md" || fileRel === ".claude/CLAUDE.md";
+      const info = computePrimaryInstructionPlan(
         absRoot,
-        path.join(absRoot, archiveRel),
-      );
-      const existed = trackBackup(archiveRel);
-      fs.mkdirSync(path.dirname(archiveAbs), { recursive: true });
-      const header = fs.existsSync(archiveAbs)
-        ? `${fs.readFileSync(archiveAbs, "utf8").trimEnd()}\n\n`
-        : `# Volatile Metadata (moved from ${fileRel})\n\n`;
-      fs.writeFileSync(
-        archiveAbs,
-        `${header}${movedLines.join("\n")}\n`,
-        "utf8",
-      );
-      (existed ? modifiedFiles : createdFiles).add(archiveRel);
-      volatileArchiveFile = archiveRel;
-      movedLineNumbers = info.volatileToMove.map((m) => m.line);
-      movedKeys = info.volatileToMove.map((m) => m.key);
-      actionsApplied.push("volatile_header");
-    }
-
-    // 2. Promote workflow sections & slim remaining sections
-    if (runPromote || runSlim) {
-      const promotableAll = detectPromotableWorkflowSections(
-        workingContent,
         fileRel,
+        originalContent,
+        includeLowImpact,
       );
-      const promotableByKey = new Map(
-        promotableAll.map((p) => [`${p.heading}::${p.tokens}`, p]),
-      );
-      const sections = splitMarkdownSectionsWithText(workingContent, fileRel);
-      const keptBlocks = [];
-      const skillPointers = [];
-      const archivePointers = [];
-      let fileArchivedCount = 0;
-      let didDedupe = false;
 
-      for (const sec of sections) {
-        const key = `${sec.heading}::${sec.tokens}`;
-        if (runPromote && promotableByKey.has(key)) {
-          const p = promotableByKey.get(key);
-          const skillDirRel = path.join(".claude", "skills", p.slug);
-          const skillRel = path.join(skillDirRel, "SKILL.md");
-          const skillAbs = assertInsideRoot(
-            absRoot,
-            path.join(absRoot, skillRel),
-          );
-          const existed = trackBackup(skillRel);
-          if (!fs.existsSync(path.dirname(skillAbs))) {
-            manifest.createdDirs.push(skillDirRel);
-          }
-          fs.mkdirSync(path.dirname(skillAbs), { recursive: true });
-          fs.writeFileSync(
-            skillAbs,
-            buildSkillContentFromSection(p, fileRel),
-            "utf8",
-          );
-          (existed ? modifiedFiles : createdFiles).add(
-            skillRel.replace(/\\/g, "/"),
-          );
-          promotedSkills.push(skillRel.replace(/\\/g, "/"));
-          skillPointers.push(
-            `- **${p.heading}** (${p.tokens.toLocaleString()}t → skill) → \`.claude/skills/${p.slug}/SKILL.md\``,
-          );
-        } else if (!runPromote && promotableByKey.has(key)) {
-          // Declining workflow promotion must not silently archive it under slim_instructions.
-          keptBlocks.push(sec.text.trim());
-        } else if (
-          runSlim &&
-          !sec.isProtectedCore &&
-          (sec.looksLikeChangelog || sec.hasLargeCodeBlock || sec.tokens >= 500)
-        ) {
-          allArchivedEntries.push({ sourceRel: fileRel, sec });
-          fileArchivedCount++;
-          archivePointers.push(
-            `- **${sec.heading}** (${sec.tokens.toLocaleString()}t archived) → \`@docs/context-archive.md#${toSlug(sec.heading)}\``,
-          );
-        } else if (runSlim && !sec.isProtectedCore) {
-          const trimmed = sec.text.trim();
-          const deduped = dedupeProseLinesPreservingCode(trimmed);
-          if (deduped !== trimmed) didDedupe = true;
-          keptBlocks.push(deduped);
-        } else {
-          keptBlocks.push(sec.text.trim());
+      const newline = originalContent.includes("\r\n") ? "\r\n" : "\n";
+      let workingContent = originalContent;
+
+      // 1. Volatile header move (primary CLAUDE.md only)
+      if (runVolatile && isClaudeMd && info.volatileToMove.length > 0) {
+        const movedSet = new Set(info.volatileToMove.map((m) => m.line));
+        const allLines = originalContent.split(/\r?\n/);
+        const keptLines = [];
+        const movedLines = [];
+        for (let i = 0; i < allLines.length; i++) {
+          if (movedSet.has(i + 1)) movedLines.push(allLines[i]);
+          else keptLines.push(allLines[i]);
         }
+        workingContent = keptLines.join(newline);
+        const archiveRel = "docs/volatile-metadata.md";
+        const header =
+          readIfExists(absRoot, archiveRel).trimEnd() ||
+          `# Volatile Metadata (moved from ${fileRel})`;
+        write(archiveRel, `${header}\n\n${movedLines.join("\n")}\n`);
+        volatileArchiveFile = archiveRel;
+        movedLineNumbers = info.volatileToMove.map((m) => m.line);
+        movedKeys = info.volatileToMove.map((m) => m.key);
+        actionsApplied.push("volatile_header");
       }
 
-      if (skillPointers.length > 0 && promoteActionId) {
-        actionsApplied.push(promoteActionId);
-      }
-      if ((fileArchivedCount > 0 || didDedupe) && slimActionId) {
-        actionsApplied.push(slimActionId);
+      // 2. Promote workflow sections & slim remaining sections
+      if (runPromote || runSlim) {
+        const promotableAll = detectPromotableWorkflowSections(
+          workingContent,
+          fileRel,
+          absRoot,
+        );
+        const promotableByKey = new Map(
+          promotableAll.map((p) => [p.text, p]),
+        );
+        const sections = splitMarkdownSectionsWithText(workingContent, fileRel);
+        const keptBlocks = [];
+        const skillPointers = [];
+        const archivePointers = [];
+        let fileArchivedCount = 0;
+        let didDedupe = false;
+
+        for (const sec of sections) {
+          const key = sec.text;
+          if (runPromote && promotableByKey.has(key)) {
+            const p = promotableByKey.get(key);
+            const skillRel = path.join(".claude", "skills", p.slug, "SKILL.md");
+            write(skillRel, buildSkillContentFromSection(p, fileRel));
+            promotedSkills.push(skillRel.replace(/\\/g, "/"));
+            skillPointers.push(
+              `- **${p.heading}** (${p.tokens.toLocaleString()}t → skill) → \`.claude/skills/${p.slug}/SKILL.md\``,
+            );
+          } else if (!runPromote && promotableByKey.has(key)) {
+            // Declining workflow promotion must not silently archive it under slim_instructions.
+            keptBlocks.push(sec.text.trim());
+          } else if (
+            runSlim &&
+            !sec.isProtectedCore &&
+            (sec.looksLikeChangelog || sec.hasLargeCodeBlock || sec.tokens >= 500)
+          ) {
+            allArchivedEntries.push({ sourceRel: fileRel, sec });
+            fileArchivedCount++;
+            archivePointers.push(
+              `- **${sec.heading}** (${sec.tokens.toLocaleString()}t archived) → \`@docs/context-archive.md#${toSlug(sec.heading)}\``,
+            );
+          } else if (runSlim && !sec.isProtectedCore) {
+            const trimmed = sec.text.trim();
+            const deduped = dedupeProseLinesPreservingCode(trimmed);
+            if (deduped !== trimmed) didDedupe = true;
+            keptBlocks.push(deduped);
+          } else {
+            keptBlocks.push(sec.text.trim());
+          }
+        }
+
+        if (skillPointers.length > 0 && promoteActionId) {
+          actionsApplied.push(promoteActionId);
+        }
+        if ((fileArchivedCount > 0 || didDedupe) && slimActionId) {
+          actionsApplied.push(slimActionId);
+        }
+
+        const pointerLines = [...skillPointers, ...archivePointers];
+        const pointerBlock =
+          pointerLines.length > 0
+            ? [
+                "## On-Demand Context (`@docs/` / `.claude/skills/`)",
+                ...pointerLines,
+              ].join("\n")
+            : "";
+        workingContent = `${[...keptBlocks, pointerBlock].filter(Boolean).join("\n\n").trim()}\n`;
       }
 
-      const pointerLines = [...skillPointers, ...archivePointers];
-      const pointerBlock =
-        pointerLines.length > 0
-          ? [
-              "## On-Demand Context (`@docs/` / `.claude/skills/`)",
-              ...pointerLines,
-            ].join("\n")
-          : "";
-      workingContent = `${[...keptBlocks, pointerBlock].filter(Boolean).join("\n\n").trim()}\n`;
+      pendingInstructionWrites.push([fileRel, matchEol(originalContent, workingContent)]);
+      const afterTokens = estimateTokens(workingContent);
+      totalSavedTokens += Math.max(0, beforeTokens - afterTokens);
+    };
+
+    const runVolatile = eligibleProjectActions.some(
+      (a) => a.kind === "volatile_header",
+    );
+    const primaryPromoteAct = eligibleProjectActions.find(
+      (a) =>
+        a.id === "promote_workflow_to_skill" ||
+        (a.kind === "promote_workflow_to_skill" &&
+          a.targetFile === primaryRel),
+    );
+    const primarySlimAct = eligibleProjectActions.find(
+      (a) =>
+        a.id === "slim_instructions" ||
+        (a.kind === "slim_instructions" && a.targetFile === primaryRel),
+    );
+    if (primaryRel && (runVolatile || primaryPromoteAct || primarySlimAct)) {
+      applyInstructionFile(primaryRel, {
+        runVolatile,
+        runPromote: Boolean(primaryPromoteAct),
+        runSlim: Boolean(primarySlimAct),
+        promoteActionId: primaryPromoteAct?.id ?? null,
+        slimActionId: primarySlimAct?.id ?? null,
+      });
     }
 
-    fs.writeFileSync(fileAbs, workingContent, "utf8");
-    modifiedFiles.add(fileRel);
-    const afterTokens = estimateTokens(workingContent);
-    totalSavedTokens += Math.max(0, beforeTokens - afterTokens);
+    const secondaryTargets = new Set();
+    for (const act of eligibleProjectActions) {
+      if (
+        (act.kind === "promote_workflow_to_skill" ||
+          act.kind === "slim_instructions") &&
+        act.targetFile &&
+        act.targetFile !== primaryRel
+      ) {
+        secondaryTargets.add(act.targetFile);
+      }
+    }
+    for (const secRel of secondaryTargets) {
+      const promoteAct = eligibleProjectActions.find(
+        (a) =>
+          a.kind === "promote_workflow_to_skill" && a.targetFile === secRel,
+      );
+      const slimAct = eligibleProjectActions.find(
+        (a) => a.kind === "slim_instructions" && a.targetFile === secRel,
+      );
+      applyInstructionFile(secRel, {
+        runVolatile: false,
+        runPromote: Boolean(promoteAct),
+        runSlim: Boolean(slimAct),
+        promoteActionId: promoteAct?.id ?? null,
+        slimActionId: slimAct?.id ?? null,
+      });
+    }
+
+    if (allArchivedEntries.length > 0) {
+      const docsArchiveRel = "docs/context-archive.md";
+      const docsIndexRel = "docs/INDEX.md";
+      write(
+        docsArchiveRel,
+        `${[
+          readIfExists(absRoot, docsArchiveRel).trimEnd() ||
+            "# Context Archive (offloaded by Leakmeter)",
+          ...allArchivedEntries.map(
+            ({ sourceRel, sec }) =>
+              `<!-- source: ${sourceRel} -->\n\n${sec.text.trim()}`,
+          ),
+        ].join("\n\n")}\n`,
+      );
+      write(
+        docsIndexRel,
+        mergeArchiveIndex(
+          readIfExists(absRoot, docsIndexRel),
+          allArchivedEntries.map(
+            ({ sourceRel, sec }) =>
+              `| \`${sourceRel}\` → \`docs/context-archive.md\` | ${sec.heading} | ${sec.tokens.toLocaleString()} |`,
+          ),
+        ),
+      );
+    }
+    for (const [rel, text] of pendingInstructionWrites) write(rel, text);
+
+    // Memory truncation guards
+    for (const act of eligibleProjectActions.filter(
+      (a) => a.kind === "memory_truncation_guard",
+    )) {
+      const rel = act.files[0];
+      const absFile = assertInsideRoot(absRoot, path.join(absRoot, rel));
+      const original = fs.readFileSync(absFile, "utf8");
+      const memPlan = planMemoryTruncationGuard(original, rel);
+      if (!memPlan.needed) continue;
+      const archRel = "docs/memory-archive.md";
+      const header =
+        readIfExists(absRoot, archRel).trimEnd() ||
+        "# Memory Archive (offloaded to stay under 200 lines / 25 KB)";
+      write(archRel, `${header}\n\n${memPlan.archivedText}\n`);
+      write(rel, matchEol(original, memPlan.slimContent));
+      totalSavedTokens += Math.max(0, Math.round(memPlan.savedBytes / 4));
+      actionsApplied.push(`memory_truncation_guard:${rel}`);
+    }
+
+    // Project .mcp.json secret redactions
+    for (const mp of planProjectMcpSecretRedaction(absRoot)) {
+      if (
+        !eligibleProjectActions.some(
+          (a) => a.id === `redact_project_mcp_secrets:${mp.file}`,
+        )
+      ) {
+        continue;
+      }
+      // Swapping in ${VAR} before VAR exists would break the MCP server.
+      if (mp.missingEnv.length > 0) continue;
+      write(mp.file, mp.nextJson);
+      actionsApplied.push(`redact_project_mcp_secrets:${mp.file}`);
+    }
+
+    // Strict MCP profiles
+    if (
+      eligibleProjectActions.some((a) => a.kind === "strict_mcp_profiles") &&
+      scan?.mcpProfiles
+    ) {
+      for (const [profileName, obj] of Object.entries(scan.mcpProfiles)) {
+        write(
+          path.join(".claude", "mcp-profiles", profileName),
+          `${JSON.stringify(obj, null, 2)}\n`,
+        );
+      }
+      actionsApplied.push("strict_mcp_profiles");
+    }
+
+    // Opt-in project skill pruning
+    if (pruneUnusedSkills || selectedSet?.has("prune_unused_skills:project")) {
+      const pruneAct = eligibleProjectActions.find(
+        (a) => a.kind === "prune_unused_skills" && a.scope === "project",
+      );
+      if (pruneAct) {
+        const disabledRelDir = path.join(".claude", DISABLED_SKILLS_DIRNAME);
+        for (const sk of pruneAct.skills ?? []) {
+          const fromRel = path.join(".claude", "skills", sk.dirName);
+          const toRel = path.join(disabledRelDir, sk.dirName);
+          const fromAbs = assertInsideRoot(absRoot, path.join(absRoot, fromRel));
+          const toAbs = assertInsideRoot(absRoot, path.join(absRoot, toRel));
+          if (fs.existsSync(fromAbs) && !fs.existsSync(toAbs)) {
+            snap.moveDir(fromRel, toRel);
+            prunedSkills.push(fromRel.replace(/\\/g, "/"));
+            totalSavedTokens += sk.l1Tokens ?? 0;
+          }
+        }
+        if (prunedSkills.length > 0)
+          actionsApplied.push("prune_unused_skills:project");
+      }
+    }
+
+    return snap.backupRelDir;
   };
 
-  const runVolatile = eligibleProjectActions.some(
-    (a) => a.kind === "volatile_header",
-  );
-  const primaryPromoteAct = eligibleProjectActions.find(
-    (a) =>
-      a.id === "promote_workflow_to_skill" ||
-      (a.kind === "promote_workflow_to_skill" &&
-        a.targetFile === primaryRel),
-  );
-  const primarySlimAct = eligibleProjectActions.find(
-    (a) =>
-      a.id === "slim_instructions" ||
-      (a.kind === "slim_instructions" && a.targetFile === primaryRel),
-  );
-  if (primaryRel && (runVolatile || primaryPromoteAct || primarySlimAct)) {
-    applyInstructionFile(primaryRel, {
-      runVolatile,
-      runPromote: Boolean(primaryPromoteAct),
-      runSlim: Boolean(primarySlimAct),
-      promoteActionId: primaryPromoteAct?.id ?? null,
-      slimActionId: primarySlimAct?.id ?? null,
-    });
+  let backupRelDir;
+  try {
+    backupRelDir = withSnapshot(absRoot, "remediation_apply", applyProject);
+  } catch (err) {
+    if (globalResult) undoGlobalFixes(homeDir);
+    throw err;
   }
-
-  const secondaryTargets = new Set();
-  for (const act of eligibleProjectActions) {
-    if (
-      (act.kind === "promote_workflow_to_skill" ||
-        act.kind === "slim_instructions") &&
-      act.targetFile &&
-      act.targetFile !== primaryRel
-    ) {
-      secondaryTargets.add(act.targetFile);
-    }
-  }
-  for (const secRel of secondaryTargets) {
-    const promoteAct = eligibleProjectActions.find(
-      (a) =>
-        a.kind === "promote_workflow_to_skill" && a.targetFile === secRel,
-    );
-    const slimAct = eligibleProjectActions.find(
-      (a) => a.kind === "slim_instructions" && a.targetFile === secRel,
-    );
-    applyInstructionFile(secRel, {
-      runVolatile: false,
-      runPromote: Boolean(promoteAct),
-      runSlim: Boolean(slimAct),
-      promoteActionId: promoteAct?.id ?? null,
-      slimActionId: slimAct?.id ?? null,
-    });
-  }
-
-  if (allArchivedEntries.length > 0) {
-    const docsArchiveRel = "docs/context-archive.md";
-    const docsIndexRel = "docs/INDEX.md";
-    const archiveAbs = assertInsideRoot(
-      absRoot,
-      path.join(absRoot, docsArchiveRel),
-    );
-    const indexAbs = assertInsideRoot(
-      absRoot,
-      path.join(absRoot, docsIndexRel),
-    );
-    const archExisted = trackBackup(docsArchiveRel);
-    const idxExisted = trackBackup(docsIndexRel);
-    fs.mkdirSync(path.dirname(archiveAbs), { recursive: true });
-    const existingArchive =
-      archExisted && fs.existsSync(archiveAbs)
-        ? `${fs.readFileSync(archiveAbs, "utf8").trimEnd()}\n\n`
-        : `# Context Archive (offloaded by Leakmeter)\n\n`;
-    const newArchiveChunks = allArchivedEntries.map(
-      ({ sourceRel, sec }) => `<!-- source: ${sourceRel} -->\n\n${sec.text.trim()}`,
-    );
-    fs.writeFileSync(
-      archiveAbs,
-      `${existingArchive}${newArchiveChunks.join("\n\n")}\n`,
-      "utf8",
-    );
-    (archExisted ? modifiedFiles : createdFiles).add(docsArchiveRel);
-    fs.writeFileSync(
-      indexAbs,
-      [
-        "# docs/INDEX.md — On-Demand Context Map",
-        "",
-        "| Source File | Original Section | Tokens |",
-        "|---|---|---:|",
-        ...allArchivedEntries.map(
-          ({ sourceRel, sec }) =>
-            `| \`${sourceRel}\` → \`docs/context-archive.md\` | ${sec.heading} | ${sec.tokens.toLocaleString()} |`,
-        ),
-        "",
-      ].join("\n"),
-      "utf8",
-    );
-    (idxExisted ? modifiedFiles : createdFiles).add(docsIndexRel);
-  }
-
-  // Memory truncation guards
-  for (const act of eligibleProjectActions.filter(
-    (a) => a.kind === "memory_truncation_guard",
-  )) {
-    const rel = act.files[0];
-    const absFile = assertInsideRoot(absRoot, path.join(absRoot, rel));
-    const original = fs.readFileSync(absFile, "utf8");
-    const memPlan = planMemoryTruncationGuard(original, rel);
-    if (!memPlan.needed) continue;
-    trackBackup(rel);
-    fs.writeFileSync(absFile, memPlan.slimContent, "utf8");
-    modifiedFiles.add(rel);
-
-    const archRel = "docs/memory-archive.md";
-    const archAbs = assertInsideRoot(absRoot, path.join(absRoot, archRel));
-    const archExisted = trackBackup(archRel);
-    fs.mkdirSync(path.dirname(archAbs), { recursive: true });
-    const prefix = fs.existsSync(archAbs)
-      ? `${fs.readFileSync(archAbs, "utf8").trimEnd()}\n\n`
-      : `# Memory Archive (offloaded to stay under 200 lines / 25 KB)\n\n`;
-    fs.writeFileSync(archAbs, `${prefix}${memPlan.archivedText}\n`, "utf8");
-    (archExisted ? modifiedFiles : createdFiles).add(archRel);
-    totalSavedTokens += Math.max(0, Math.round(memPlan.savedBytes / 4));
-    actionsApplied.push(`memory_truncation_guard:${rel}`);
-  }
-
-  // Project .mcp.json secret redactions
-  for (const mp of planProjectMcpSecretRedaction(absRoot)) {
-    if (
-      !eligibleProjectActions.some(
-        (a) => a.id === `redact_project_mcp_secrets:${mp.file}`,
-      )
-    ) {
-      continue;
-    }
-    // Swapping in ${VAR} before VAR exists would break the MCP server.
-    if (mp.missingEnv.length > 0) continue;
-    const absFile = assertInsideRoot(absRoot, path.join(absRoot, mp.file));
-    trackBackup(mp.file);
-    fs.writeFileSync(absFile, mp.nextJson, "utf8");
-    modifiedFiles.add(mp.file);
-    actionsApplied.push(`redact_project_mcp_secrets:${mp.file}`);
-  }
-
-  // Strict MCP profiles
-  if (
-    eligibleProjectActions.some((a) => a.kind === "strict_mcp_profiles") &&
-    scan?.mcpProfiles
-  ) {
-    for (const [profileName, obj] of Object.entries(scan.mcpProfiles)) {
-      const rel = path.join(".claude", "mcp-profiles", profileName);
-      const abs = assertInsideRoot(absRoot, path.join(absRoot, rel));
-      const existed = trackBackup(rel);
-      fs.mkdirSync(path.dirname(abs), { recursive: true });
-      fs.writeFileSync(abs, `${JSON.stringify(obj, null, 2)}\n`, "utf8");
-      (existed ? modifiedFiles : createdFiles).add(rel.replace(/\\/g, "/"));
-    }
-    actionsApplied.push("strict_mcp_profiles");
-  }
-
-  // Opt-in project skill pruning
-  if (pruneUnusedSkills || selectedSet?.has("prune_unused_skills:project")) {
-    const pruneAct = eligibleProjectActions.find(
-      (a) => a.kind === "prune_unused_skills" && a.scope === "project",
-    );
-    if (pruneAct) {
-      const disabledRelDir = path.join(".claude", DISABLED_SKILLS_DIRNAME);
-      const disabledAbsDir = assertInsideRoot(
-        absRoot,
-        path.join(absRoot, disabledRelDir),
-      );
-      fs.mkdirSync(disabledAbsDir, { recursive: true });
-      for (const sk of pruneAct.skills ?? []) {
-        const fromRel = path.join(".claude", "skills", sk.dirName);
-        const toRel = path.join(disabledRelDir, sk.dirName);
-        const fromAbs = assertInsideRoot(absRoot, path.join(absRoot, fromRel));
-        const toAbs = assertInsideRoot(absRoot, path.join(absRoot, toRel));
-        if (fs.existsSync(fromAbs) && !fs.existsSync(toAbs)) {
-          fs.renameSync(fromAbs, toAbs);
-          manifest.movedDirs.push({
-            from: fromRel.replace(/\\/g, "/"),
-            to: toRel.replace(/\\/g, "/"),
-          });
-          prunedSkills.push(fromRel.replace(/\\/g, "/"));
-          totalSavedTokens += sk.l1Tokens ?? 0;
-        }
-      }
-      if (prunedSkills.length > 0)
-        actionsApplied.push("prune_unused_skills:project");
-    }
-  }
-
-  writeSnapshotManifest(absRoot, backupAbsDir, manifest);
 
   return {
     status: "applied",
@@ -1815,7 +1792,7 @@ function findPrimaryInstructionFile(absRoot) {
 function collectRemovedDuplicateLines(sections, promotableKeys, offloadedKeys) {
   const removed = [];
   for (const sec of sections) {
-    const key = `${sec.heading}::${sec.tokens}`;
+    const key = sec.text;
     if (sec.isProtectedCore || promotableKeys.has(key) || offloadedKeys.has(key)) {
       continue;
     }
@@ -1927,7 +1904,7 @@ export function previewRemediationAction(targetDir = ".", action, options = {}) 
         const sections =
           info.promotable.length > 0
             ? info.promotable
-            : detectPromotableWorkflowSections(content, primaryRel);
+            : detectPromotableWorkflowSections(content, primaryRel, absRoot);
         diffLines.push(`--- ${primaryRel}`);
         for (const sec of sections) {
           diffLines.push(
@@ -1977,10 +1954,10 @@ export function previewRemediationAction(targetDir = ".", action, options = {}) 
             .join(nl);
         })();
         const promotableKeys = new Set(
-          info.promotable.map((p) => `${p.heading}::${p.tokens}`),
+          info.promotable.map((p) => p.text),
         );
         const offloadedKeys = new Set(
-          info.offloadedSections.map((o) => `${o.heading}::${o.tokens}`),
+          info.offloadedSections.map((o) => o.text),
         );
         const allSections = splitMarkdownSectionsWithText(
           afterVolatileLines,
@@ -2147,26 +2124,15 @@ export function installDoctorSkill({
 
   if (project) {
     const absRoot = fs.realpathSync(path.resolve(targetDir));
-    const dirRel = path.join(".claude", "skills", "leakmeter-doctor");
-    const fileRel = path.join(dirRel, "SKILL.md");
-    const fileAbs = assertInsideRoot(absRoot, path.join(absRoot, fileRel));
-    const { backupRelDir, backupAbsDir, backupFilesDir } =
-      createBackupSnapshotDir(absRoot);
-    const manifest = {
-      version: 1,
-      kind: "doctor_skill_install",
-      createdAt: new Date().toISOString(),
-      backedUpFiles: [],
-      createdFiles: [],
-      createdDirs: [],
-    };
-    const existed = fs.existsSync(fileAbs);
-    backupFile(absRoot, fileRel, backupFilesDir, manifest);
-    if (!fs.existsSync(path.dirname(fileAbs)))
-      manifest.createdDirs.push(dirRel);
-    fs.mkdirSync(path.dirname(fileAbs), { recursive: true });
-    fs.writeFileSync(fileAbs, skillBody, "utf8");
-    writeSnapshotManifest(absRoot, backupAbsDir, manifest);
+    const fileRel = path.join(".claude", "skills", "leakmeter-doctor", "SKILL.md");
+    const { existed, backupRelDir } = withSnapshot(
+      absRoot,
+      "doctor_skill_install",
+      (snap) => ({
+        existed: snap.write(fileRel, skillBody),
+        backupRelDir: snap.backupRelDir,
+      }),
+    );
     return {
       status: existed ? "updated" : "installed",
       scope: "project",
@@ -2189,7 +2155,7 @@ export function installDoctorSkill({
     fs.copyFileSync(dest, backupPath);
   }
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.writeFileSync(dest, skillBody, "utf8");
+  writeFileAtomic(dest, skillBody);
   return {
     status: existed ? "updated" : "installed",
     scope: "global",
