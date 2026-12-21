@@ -36,10 +36,6 @@ leakmeter init
 
 `init` connects the Claude Code status line, then walks you through suggested fixes one at a time. Nothing changes until you say yes.
 
-> [!NOTE]
-> `init`, `fix -i`, `skills` and `doctor` arrive in the next npm release, after 0.1.4. To use them now, install from source:
-> `git clone https://github.com/lolpopach/era && npm i -g ./era/packages/cli`
-
 ## What it does
 
 ### Watch your cache live
