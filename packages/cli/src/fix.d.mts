@@ -1,4 +1,5 @@
 import type { LimitObservationEntry, LimitObservationSummary } from "./limitLog.mjs";
+import type { RemediationPlan } from "./remediate.mjs";
 import type { MultiAgentSessionAudit, SessionAgentFilter, SessionAgentId } from "./sessionAudit.mjs";
 
 export interface VolatileHeaderHit {
@@ -14,6 +15,8 @@ export interface FixPrescription {
   cause:
     | "system_prompt_changed"
     | "tools_changed"
+    | "messages_changed"
+    | "model_changed"
     | "ttl_expired_5m"
     | "subagent_low_hit"
     | "likely_server_side"
@@ -42,6 +45,7 @@ export interface FixReport {
   volatileHits: VolatileHeaderHit[];
   sessionAudit?: MultiAgentSessionAudit;
   prescriptions: FixPrescription[];
+  remediationPlan?: RemediationPlan;
 }
 
 export const DOC_URLS: {
@@ -62,7 +66,10 @@ export function buildFixReport(options?: {
   codexSessionsDir?: string;
   opencodeDir?: string;
   agent?: string;
+  mode?: "subscriber" | "api";
   apiMode?: boolean;
+  t3ClaudeCachePath?: string;
+  recordObservation?: boolean;
   projectOnly?: boolean;
   scan?: Record<string, unknown>;
   telemetry?: Record<string, unknown>;
@@ -77,7 +84,17 @@ export function formatFixReport(
 
 export function applyFixToProject(
   targetDir?: string,
-  options?: { includeLowImpact?: boolean },
+  options?: {
+    includeLowImpact?: boolean;
+    global?: boolean;
+    pruneUnusedSkills?: boolean;
+    homeDir?: string;
+    projectOnly?: boolean;
+    days?: number;
+    claudeProjectsDir?: string;
+    plan?: RemediationPlan;
+    selectedActionIds?: string[] | Set<string> | null;
+  },
 ): {
   status: "applied" | "noop" | "no_claude_md";
   primaryFile: string | null;

@@ -38,23 +38,6 @@ function jsonResponse(
   });
 }
 
-async function readInt(kv: KVStore | undefined, key: string): Promise<number> {
-  if (!kv) return 0;
-  const raw = await kv.get(key);
-  if (!raw) return 0;
-  const num = Number.parseInt(raw, 10);
-  return Number.isFinite(num) && num >= 0 ? num : 0;
-}
-
-async function getStats(env: Env) {
-  const [auditsCount, tokensSavedTotal, waitlistCount] = await Promise.all([
-    readInt(env.ERA_KV, "audits_count"),
-    readInt(env.ERA_KV, "tokens_saved_total"),
-    readInt(env.ERA_KV, "waitlist_count"),
-  ]);
-  return { auditsCount, tokensSavedTotal, waitlistCount };
-}
-
 async function sha256Hex(input: string): Promise<string> {
   const bytes = new TextEncoder().encode(input);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -66,60 +49,6 @@ async function sha256Hex(input: string): Promise<string> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-
-    if (url.pathname === "/api/stats") {
-      if (request.method === "GET") {
-        const stats = await getStats(env);
-        return jsonResponse(stats);
-      }
-
-      if (request.method === "POST") {
-        let body: unknown;
-        try {
-          body = await request.json();
-        } catch {
-          return jsonResponse({ error: "Invalid JSON body" }, 400);
-        }
-        if (!body || typeof body !== "object" || Array.isArray(body)) {
-          return jsonResponse({ error: "Expected JSON object" }, 400);
-        }
-
-        const rawSaved = (body as Record<string, unknown>).tokensSaved;
-        if (
-          rawSaved !== undefined &&
-          (typeof rawSaved !== "number" || !Number.isFinite(rawSaved))
-        ) {
-          return jsonResponse({ error: "Invalid tokensSaved value" }, 400);
-        }
-        const deltaSaved =
-          typeof rawSaved === "number"
-            ? Math.max(0, Math.min(500_000, Math.round(rawSaved)))
-            : 0;
-
-        const current = await getStats(env);
-        const next = {
-          auditsCount: current.auditsCount + 1,
-          tokensSavedTotal: current.tokensSavedTotal + deltaSaved,
-          waitlistCount: current.waitlistCount,
-        };
-
-        if (env.ERA_KV) {
-          await Promise.all([
-            env.ERA_KV.put("audits_count", String(next.auditsCount)),
-            env.ERA_KV.put(
-              "tokens_saved_total",
-              String(next.tokensSavedTotal),
-            ),
-          ]);
-        }
-
-        return jsonResponse(next);
-      }
-
-      return jsonResponse({ error: "Method Not Allowed" }, 405, {
-        Allow: "GET, POST",
-      });
-    }
 
     if (url.pathname === "/api/waitlist") {
       if (request.method !== "POST") {
@@ -174,11 +103,7 @@ export default {
           grade: grade ?? null,
           createdAt: new Date().toISOString(),
         };
-        const currentCount = await readInt(env.ERA_KV, "waitlist_count");
-        await Promise.all([
-          env.ERA_KV.put(kvKey, JSON.stringify(record)),
-          env.ERA_KV.put("waitlist_count", String(currentCount + 1)),
-        ]);
+        await env.ERA_KV.put(kvKey, JSON.stringify(record));
       }
 
       return jsonResponse({ ok: true, status: "created" }, 201);

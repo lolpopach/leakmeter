@@ -37,6 +37,16 @@ export interface ReportAgentMetrics {
     modelSwitch: number;
     evictionPossible: number;
   };
+  serverCacheDiagnostics?: {
+    byReason: Record<
+      string,
+      { count: number; sidechainCount: number; missedTokens: number }
+    >;
+    totalEvents: number;
+    totalMissedTokens: number;
+    coldOrNotFoundEvents: number;
+    unavailableEvents: number;
+  };
 }
 
 export interface ReportWorktreeRow {
@@ -66,6 +76,7 @@ export interface LeakmeterReport {
     | "totalEntries"
     | "latestFiveHour"
     | "latestSevenDay"
+    | "limitSource"
     | "missWindowDeltaPct"
     | "missEvents"
     | "missCauses"
@@ -81,6 +92,8 @@ export function buildLeakmeterReport(options?: {
   cwd?: string;
   mode?: "subscriber" | "api";
   homeDir?: string;
+  t3ClaudeCachePath?: string;
+  recordObservation?: boolean;
   cacheDir?: string;
   claudeProjectsDir?: string;
   codexSessionsDir?: string;
@@ -89,4 +102,7 @@ export function buildLeakmeterReport(options?: {
   observations?: unknown[];
 }): LeakmeterReport;
 
-export function formatLeakmeterReportText(report: LeakmeterReport): string;
+export function formatLeakmeterReportText(
+  report: LeakmeterReport,
+  options?: { lang?: "en" | "ko" },
+): string;

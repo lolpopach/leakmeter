@@ -98,6 +98,9 @@ export function formatResetCountdown(resetsAtEpochSec: number | null | undefined
 export function analyzeTranscriptForStatusline(options?: {
   transcriptPath?: string | null;
   sessionId?: string | null;
+  homeDir?: string;
+  t3ClaudeCachePath?: string;
+  useT3Fallback?: boolean;
   modelId?: string | null;
   promptCache?: Record<string, unknown> | null;
   rateLimits?: RateLimitsData | null;

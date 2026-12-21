@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -6,11 +7,11 @@ import {
   parseSections,
 } from "./scanner.mjs";
 
-const BACKUP_ROOT = ".leakmeter-backup";
+export const BACKUP_ROOT = ".leakmeter-backup";
 // Keep reading legacy backup directories created before the rename from contextdiet.
 const LEGACY_BACKUP_ROOT = ".contextdiet-backup";
 
-function assertInsideRoot(absRoot, candidatePath) {
+export function assertInsideRoot(absRoot, candidatePath) {
   const absRootReal = fs.realpathSync(absRoot);
   const resolved = path.resolve(candidatePath);
   const rootWithSep = absRootReal.endsWith(path.sep)
@@ -65,7 +66,7 @@ function assertInsideRoot(absRoot, candidatePath) {
   return resolved;
 }
 
-function toSlug(input) {
+export function toSlug(input) {
   return (
     String(input || "section")
       .toLowerCase()
@@ -76,7 +77,7 @@ function toSlug(input) {
   );
 }
 
-function splitMarkdownSectionsWithText(content, fileName) {
+export function splitMarkdownSectionsWithText(content, fileName) {
   const parsedMeta = parseSections(content, fileName);
   const lines = content.split(/\r?\n/);
   const blocks = [];
@@ -125,7 +126,7 @@ function splitMarkdownSectionsWithText(content, fileName) {
  * Deduplicate repeated non-code prose lines (>=24 chars) while NEVER deleting fenced code blocks
  * or emitting dangling archive pointers for content that was not actually archived.
  */
-function dedupeProseLinesPreservingCode(text) {
+export function dedupeProseLinesPreservingCode(text) {
   const out = [];
   const seenNorm = new Set();
   let inFence = false;
@@ -149,7 +150,7 @@ function dedupeProseLinesPreservingCode(text) {
   return out.join("\n");
 }
 
-function backupFile(absRoot, relPath, backupFilesDir, manifest) {
+export function backupFile(absRoot, relPath, backupFilesDir, manifest) {
   const absFile = assertInsideRoot(absRoot, path.join(absRoot, relPath));
   if (fs.existsSync(absFile)) {
     const dest = path.join(backupFilesDir, relPath);
@@ -182,14 +183,8 @@ export function applyDietToProject(targetDir = ".", scanResult) {
   const originalContent = fs.readFileSync(primaryAbs, "utf8");
   const beforeTokens = estimateTokens(originalContent);
 
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const backupRelDir = path.join(BACKUP_ROOT, stamp);
-  const backupAbsDir = assertInsideRoot(
-    absRoot,
-    path.join(absRoot, backupRelDir),
-  );
-  const backupFilesDir = path.join(backupAbsDir, "files");
-  fs.mkdirSync(backupFilesDir, { recursive: true });
+  const { backupRelDir, backupAbsDir, backupFilesDir } =
+    createBackupSnapshotDir(absRoot);
 
   const manifest = {
     version: 1,
@@ -314,11 +309,7 @@ export function applyDietToProject(targetDir = ".", scanResult) {
     }
   }
 
-  fs.writeFileSync(
-    path.join(backupAbsDir, "manifest.json"),
-    `${JSON.stringify(manifest, null, 2)}\n`,
-    "utf8",
-  );
+  writeSnapshotManifest(absRoot, backupAbsDir, manifest);
 
   return {
     backupDir: backupRelDir,
@@ -364,6 +355,17 @@ export function undoLastDiet(targetDir = ".") {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   const filesDir = path.join(snapAbs, "files");
 
+  // Refuse before touching anything if a file was edited after apply: restoring would erase that work.
+  const changed = Object.entries(manifest.afterHashes ?? {})
+    .filter(([rel, hash]) => fileHash(assertInsideRoot(absRoot, path.join(absRoot, rel))) !== hash)
+    .map(([rel]) => rel);
+  if (changed.length > 0) {
+    throw new Error(
+      `Not undone: changed after apply: ${changed.join(", ")}. ` +
+        `Snapshot kept at ${path.join(activeRootName, latestStamp)}/files — copy back what you need by hand.`,
+    );
+  }
+
   const restoredFiles = [];
   const removedFiles = [];
 
@@ -385,8 +387,49 @@ export function undoLastDiet(targetDir = ".") {
     }
   }
 
+  // Restore any moved directories (e.g. pruned skills moved into skills.disabled/) in reverse order.
+  const movedDirs = Array.isArray(manifest.movedDirs) ? [...manifest.movedDirs].reverse() : [];
+  for (const item of movedDirs) {
+    if (!item || typeof item.from !== "string" || typeof item.to !== "string") continue;
+    const fromAbs = assertInsideRoot(absRoot, path.join(absRoot, item.from));
+    const toAbs = assertInsideRoot(absRoot, path.join(absRoot, item.to));
+    if (fs.existsSync(toAbs) && !fs.existsSync(fromAbs)) {
+      fs.mkdirSync(path.dirname(fromAbs), { recursive: true });
+      fs.renameSync(toAbs, fromAbs);
+      restoredFiles.push(item.from);
+      const disabledParent = path.dirname(toAbs);
+      if (
+        disabledParent !== absRoot &&
+        fs.existsSync(disabledParent) &&
+        (path.basename(disabledParent) === ".disabled" || path.basename(disabledParent) === "skills.disabled") &&
+        fs.readdirSync(disabledParent).length === 0
+      ) {
+        fs.rmdirSync(disabledParent);
+      }
+    }
+  }
+
+  // Clean up empty directories created during skill promotion / scaffolding.
+  const createdDirs = Array.isArray(manifest.createdDirs) ? [...manifest.createdDirs].reverse() : [];
+  for (const relDir of createdDirs) {
+    if (typeof relDir !== "string" || !relDir) continue;
+    let cur = assertInsideRoot(absRoot, path.join(absRoot, relDir));
+    while (cur !== absRoot && cur !== path.dirname(cur)) {
+      if (!fs.existsSync(cur)) {
+        cur = path.dirname(cur);
+        continue;
+      }
+      if (fs.readdirSync(cur).length === 0) {
+        fs.rmdirSync(cur);
+        cur = path.dirname(cur);
+      } else {
+        break;
+      }
+    }
+  }
+
   fs.rmSync(snapAbs, { recursive: true, force: true });
-  const remaining = fs.readdirSync(backupRootAbs);
+  const remaining = fs.readdirSync(backupRootAbs).filter((n) => n !== ".gitignore");
   if (remaining.length === 0) {
     fs.rmSync(backupRootAbs, { recursive: true, force: true });
   }
@@ -398,7 +441,7 @@ export function undoLastDiet(targetDir = ".") {
   };
 }
 
-function createBackupSnapshotDir(absRoot) {
+export function createBackupSnapshotDir(absRoot) {
   const baseStamp = new Date().toISOString().replace(/[:.]/g, "-");
   let stamp = baseStamp;
   let suffix = 1;
@@ -409,7 +452,42 @@ function createBackupSnapshotDir(absRoot) {
   const backupAbsDir = assertInsideRoot(absRoot, path.join(absRoot, backupRelDir));
   const backupFilesDir = path.join(backupAbsDir, "files");
   fs.mkdirSync(backupFilesDir, { recursive: true });
+  // Snapshots hold original contents (possibly secrets): keep them out of git.
+  const ignorePath = path.join(absRoot, BACKUP_ROOT, ".gitignore");
+  if (!fs.existsSync(ignorePath)) fs.writeFileSync(ignorePath, "*\n", "utf8");
   return { backupRelDir, backupAbsDir, backupFilesDir };
+}
+
+// tmp + rename so a running Claude Code never reads a half-written file. Writes through
+// symlinks (dotfiles repos) and keeps the existing mode unless one is given.
+export function writeFileAtomic(file, text, mode) {
+  const real = fs.existsSync(file) ? fs.realpathSync(file) : file;
+  const finalMode = mode ?? (fs.existsSync(real) ? fs.statSync(real).mode & 0o777 : undefined);
+  const tmp = `${real}.leakmeter-tmp-${process.pid}`;
+  fs.writeFileSync(tmp, text, "utf8");
+  if (finalMode) fs.chmodSync(tmp, finalMode);
+  fs.renameSync(tmp, real);
+}
+
+export function fileHash(absPath) {
+  try {
+    return crypto.createHash("sha256").update(fs.readFileSync(absPath)).digest("hex");
+  } catch {
+    return null;
+  }
+}
+
+/** Writes the snapshot manifest with each touched file's post-apply hash, so undo can detect later edits. */
+export function writeSnapshotManifest(absRoot, backupAbsDir, manifest) {
+  manifest.afterHashes = {};
+  for (const rel of [...(manifest.backedUpFiles ?? []), ...(manifest.createdFiles ?? [])]) {
+    manifest.afterHashes[rel] = fileHash(path.join(absRoot, rel));
+  }
+  fs.writeFileSync(
+    path.join(backupAbsDir, "manifest.json"),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+    "utf8",
+  );
 }
 
 /**
@@ -505,11 +583,7 @@ export function applyVolatileHeaderFix(targetDir = ".", options = {}) {
     "utf8",
   );
 
-  fs.writeFileSync(
-    path.join(backupAbsDir, "manifest.json"),
-    `${JSON.stringify(manifest, null, 2)}\n`,
-    "utf8",
-  );
+  writeSnapshotManifest(absRoot, backupAbsDir, manifest);
 
   return {
     status: "applied",

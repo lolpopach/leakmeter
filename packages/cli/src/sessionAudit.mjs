@@ -1,8 +1,10 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { defaultStatuslineCacheDir, isPathInsideTmpDir } from "./limitLog.mjs";
 import {
   computeCacheWriteSurchargeUsd,
   computeLayerWriteSurchargeUsd,
@@ -48,14 +50,24 @@ function normalizeCwdPath(inputPath) {
   }
 }
 
-function resolveCwdCandidates(filterCwd) {
+function shortHash(value) {
+  return crypto.createHash("sha256").update(String(value)).digest("hex").slice(0, 16);
+}
+
+function resolveCwdCandidates(filterCwd, homeDir = os.homedir()) {
   const norm = normalizeCwdPath(filterCwd);
   if (!norm) return null;
   const set = new Set([norm]);
+  const anonNorm = anonymizeCwd(norm, homeDir);
+  if (anonNorm) set.add(anonNorm);
   try {
     if (fs.existsSync(filterCwd)) {
       const real = normalizeCwdPath(fs.realpathSync(filterCwd));
-      if (real) set.add(real);
+      if (real) {
+        set.add(real);
+        const anonReal = anonymizeCwd(real, homeDir);
+        if (anonReal) set.add(anonReal);
+      }
     }
   } catch {
     // ignore realpath errors
@@ -84,28 +96,48 @@ function anonymizeCwd(inputPath, homeDir = os.homedir()) {
     .replace(/[A-Za-z]:\/Users\/[^/\s"'`]+/g, "~");
 }
 
-function matchesCwdFilter(candidateCwd, filterCandidates) {
+function matchesCwdFilter(candidateCwd, filterCandidates, homeDir = os.homedir(), memo = null) {
   if (!filterCandidates || filterCandidates.length === 0) return true;
   if (!candidateCwd) return false;
-  const candNorm = normalizeCwdPath(candidateCwd);
-  if (!candNorm) return false;
-  let candReal = null;
-  for (const target of filterCandidates) {
-    if (candNorm === target || candNorm.startsWith(`${target}/`)) return true;
-  }
-  try {
-    if (fs.existsSync(candidateCwd)) {
-      candReal = normalizeCwdPath(fs.realpathSync(candidateCwd));
-      if (candReal) {
-        for (const target of filterCandidates) {
-          if (candReal === target || candReal.startsWith(`${target}/`)) return true;
+  if (memo && memo.has(candidateCwd)) return memo.get(candidateCwd);
+  const res = (() => {
+    const trimmed = String(candidateCwd).trim();
+    if (!trimmed) return false;
+    const expanded =
+      trimmed === "~" || trimmed.startsWith("~/")
+        ? homeDir
+          ? `${homeDir.replace(/\\/g, "/").replace(/\/+$/, "")}${trimmed.slice(1)}`
+          : trimmed
+        : trimmed;
+    const candNorm =
+      trimmed.startsWith("~/") || trimmed === "~"
+        ? trimmed.replace(/\/+$/, "") || "~"
+        : normalizeCwdPath(trimmed);
+    const expandedNorm = normalizeCwdPath(expanded);
+    const candAnon = anonymizeCwd(expandedNorm ?? trimmed, homeDir);
+    for (const target of filterCandidates) {
+      if (candNorm && (candNorm === target || candNorm.startsWith(`${target}/`))) return true;
+      if (expandedNorm && (expandedNorm === target || expandedNorm.startsWith(`${target}/`))) return true;
+      if (candAnon && (candAnon === target || candAnon.startsWith(`${target}/`))) return true;
+    }
+    try {
+      if (expandedNorm && fs.existsSync(expandedNorm)) {
+        const candReal = normalizeCwdPath(fs.realpathSync(expandedNorm));
+        if (candReal) {
+          const candRealAnon = anonymizeCwd(candReal, homeDir);
+          for (const target of filterCandidates) {
+            if (candReal === target || candReal.startsWith(`${target}/`)) return true;
+            if (candRealAnon && (candRealAnon === target || candRealAnon.startsWith(`${target}/`))) return true;
+          }
         }
       }
+    } catch {
+      // ignore
     }
-  } catch {
-    // ignore
-  }
-  return false;
+    return false;
+  })();
+  if (memo) memo.set(candidateCwd, res);
+  return res;
 }
 
 function claudeDirMatchesFilter(filePath, claudeProjectsDir, filterCandidates) {
@@ -154,15 +186,17 @@ function collectJsonlFiles(rootDir, maxDepth = 3, depth = 0, out = []) {
   return out;
 }
 
-function streamLinesSync(filePath, onLine) {
+function streamLinesSync(filePath, onLine, fileSizeHint = 0) {
   const fd = fs.openSync(filePath, "r");
-  const buf = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+  const size = fileSizeHint > 0 ? fileSizeHint : fs.fstatSync(fd).size;
+  const chunkBytes = Math.min(READ_CHUNK_BYTES, Math.max(4096, size));
+  const buf = Buffer.allocUnsafe(chunkBytes);
   const decoder = new StringDecoder("utf8");
   let carry = "";
 
   try {
     let bytesRead;
-    while ((bytesRead = fs.readSync(fd, buf, 0, READ_CHUNK_BYTES, null)) > 0) {
+    while ((bytesRead = fs.readSync(fd, buf, 0, chunkBytes, null)) > 0) {
       const chunkStr = decoder.write(buf.subarray(0, bytesRead));
       const combined = carry + chunkStr;
       const lines = combined.split(/\r?\n/);
@@ -309,10 +343,10 @@ function buildPrescriptions({
  */
 // Per-file parse cache: numeric usage rows only (no prompt text). Unchanged files are not reread;
 // growing (append-only) session files are read from the last consumed byte offset.
-const CLAUDE_PARSE_CACHE_VERSION = 3;
+const CLAUDE_PARSE_CACHE_VERSION = 7;
 
 function claudeParseCachePath(claudeProjectsDir, cacheDir) {
-  const dir = cacheDir ?? path.join(os.tmpdir(), "leakmeter-statusline-cache");
+  const dir = cacheDir ?? defaultStatuslineCacheDir();
   let h = 0;
   for (const ch of path.resolve(claudeProjectsDir)) h = (Math.imul(h, 31) + ch.charCodeAt(0)) | 0;
   return path.join(dir, `claude-parse-v${CLAUDE_PARSE_CACHE_VERSION}-${(h >>> 0).toString(36)}.json`);
@@ -354,29 +388,34 @@ function readTailFingerprint(filePath, offset) {
     spans.push([at, Math.min(PROBE, offset - at)]);
   }
   spans.push([Math.max(0, offset - 256), Math.min(256, offset)]);
+  const hash = crypto.createHash("sha256");
+  hash.update(`len:${offset}|`);
   const fd = fs.openSync(filePath, "r");
   try {
-    return spans
-      .map(([at, len]) => {
-        const buf = Buffer.alloc(len);
-        fs.readSync(fd, buf, 0, len, at);
-        return buf.toString("base64");
-      })
-      .join(".");
+    for (const [at, len] of spans) {
+      const buf = Buffer.alloc(len);
+      const read = fs.readSync(fd, buf, 0, len, at);
+      hash.update(`${at}:${read}:`);
+      hash.update(buf.subarray(0, read));
+    }
+    return hash.digest("hex");
   } finally {
     fs.closeSync(fd);
   }
 }
 
 /** Streams complete lines from byte `start`; returns the offset just past the last newline. */
-function streamLinesFromOffset(filePath, start, onLine) {
+function streamLinesFromOffset(filePath, start, onLine, fileSizeHint = 0) {
   const fd = fs.openSync(filePath, "r");
-  const buf = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+  const size = fileSizeHint > 0 ? fileSizeHint : fs.fstatSync(fd).size;
+  const bytesToRead = Math.max(4096, size - start);
+  const chunkBytes = Math.min(READ_CHUNK_BYTES, bytesToRead);
+  const buf = Buffer.allocUnsafe(chunkBytes);
   let pos = start;
   let carry = null;
   try {
     let n;
-    while ((n = fs.readSync(fd, buf, 0, READ_CHUNK_BYTES, pos)) > 0) {
+    while ((n = fs.readSync(fd, buf, 0, chunkBytes, pos)) > 0) {
       pos += n;
       const data = carry ? Buffer.concat([carry, buf.subarray(0, n)]) : buf.subarray(0, n);
       let s = 0;
@@ -396,22 +435,234 @@ function streamLinesFromOffset(filePath, start, onLine) {
   }
 }
 
+const ALLOWED_BASH_VERBS = new Set([
+  "git",
+  "gh",
+  "npm",
+  "pnpm",
+  "yarn",
+  "bun",
+  "npx",
+  "vitest",
+  "jest",
+  "playwright",
+  "tsc",
+  "eslint",
+  "biome",
+  "wrangler",
+  "supabase",
+  "vercel",
+  "docker",
+  "pytest",
+  "python",
+  "python3",
+  "uv",
+  "cargo",
+  "rustc",
+  "swift",
+  "xcodebuild",
+  "go",
+  "make",
+  "kubectl",
+  "terraform",
+]);
+
+function extractAllowlistedBashVerb(cmd) {
+  if (typeof cmd !== "string") return null;
+  let rest = cmd.trim();
+  // Strip optional leading `cd <dir> &&` / `;` prefixes
+  for (let i = 0; i < 4; i++) {
+    const cdMatch = rest.match(/^cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:&&|;)\s*/);
+    if (cdMatch) {
+      rest = rest.slice(cdMatch[0].length);
+      continue;
+    }
+    const envMatch = rest.match(/^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]*)\s+/);
+    if (envMatch) {
+      rest = rest.slice(envMatch[0].length);
+      continue;
+    }
+    break;
+  }
+  const token = rest.split(/[\s;&|]/)[0]?.replace(/^["']|["']$/g, "") ?? "";
+  const base = path.basename(token).toLowerCase();
+  return ALLOWED_BASH_VERBS.has(base) ? base : null;
+}
+
+function sortCountMap(map) {
+  const out = {};
+  for (const key of Array.from(map.keys()).sort()) {
+    out[key] = map.get(key);
+  }
+  return out;
+}
+
 // Row layout: [key, sessionId, cwd|null, isSidechain(0/1), rawAgentId, ts, model, uncachedInput, cacheRead, cacheWrite, eph5m, eph1h, output]
+// bRow layout: [bKey, ts, rowCwd|null, toolName|null (slash command), skillName|null, mcpServer|null, editedExt|null, bashVerb|null]
+// rRow layout: [rKey, ts, rowCwd|null, isError(0/1)]
+// dRow layout: [dKey, ts, rowCwd|null, isSidechain(0/1), reasonType, missedTokens]
 function parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry) {
   let lastKnownCwd = entry.lastCwd ?? null;
   let anon = entry.anon ?? 0;
+  let lineIndex = entry.lineIndex ?? 0;
   const rows = entry.rows;
+  entry.bRows = Array.isArray(entry.bRows) ? entry.bRows : [];
+  entry.rRows = Array.isArray(entry.rRows) ? entry.rRows : [];
+  entry.dRows = Array.isArray(entry.dRows) ? entry.dRows : [];
+  entry.sawLoginAuth = Boolean(entry.sawLoginAuth);
+  entry.sawApiKeyAuth = Boolean(entry.sawApiKeyAuth);
+  const bRows = entry.bRows;
+  const rRows = entry.rRows;
+  const dRows = entry.dRows;
   // Claude writes one line per content block with the same message id: keep the heaviest row per key.
   const rowIdx = new Map(rows.map((r, i) => [r[0], i]));
+  const bRowIdx = new Map(bRows.map((r, i) => [r[0], i]));
+  const rRowIdx = new Map(rRows.map((r, i) => [r[0], i]));
+  const dRowIdx = new Map(dRows.map((r, i) => [r[0], i]));
   entry.offset = streamLinesFromOffset(filePath, entry.offset ?? 0, (line) => {
-    if (!line || !line.includes('"usage"')) return;
+    const curLine = lineIndex++;
+    if (
+      !line ||
+      (!line.includes('"usage"') &&
+        !line.includes('"tool_use"') &&
+        !line.includes('"tool_result"') &&
+        !line.includes("<command-name>/") &&
+        !line.includes('"api-request-route"') &&
+        !line.includes('"session-owner"') &&
+        !line.includes('"diagnostics"'))
+    ) {
+      return;
+    }
     let obj;
     try {
       obj = JSON.parse(line);
     } catch {
       return;
     }
+    if (obj.type === "api-request-route") {
+      if (obj.credential === "login" || obj.credential === "oauth") {
+        entry.sawLoginAuth = true;
+      } else if (obj.credential === "api_key" || obj.credential === "apiKey") {
+        entry.sawApiKeyAuth = true;
+      }
+      return;
+    }
+    if (obj.type === "session-owner") {
+      if (obj.via === "login") entry.sawLoginAuth = true;
+      return;
+    }
     if (typeof obj.cwd === "string" && obj.cwd.trim()) lastKnownCwd = obj.cwd.trim();
+    const rowCwd =
+      typeof obj.cwd === "string" && obj.cwd.trim() ? obj.cwd.trim() : lastKnownCwd;
+    const ts = obj.timestamp !== undefined ? Math.max(0, parseTimestampMs(obj.timestamp)) : 0;
+
+    // Server-side Anthropic cache miss reason (no prompt text or IDs retained beyond dedupe key).
+    const cmr = obj?.message?.diagnostics?.cache_miss_reason;
+    if (
+      cmr &&
+      typeof cmr === "object" &&
+      typeof cmr.type === "string" &&
+      /^[a-z0-9_.-]{1,48}$/i.test(cmr.type)
+    ) {
+      const dKey = obj.message?.id
+        ? `msg:${obj.message.id}`
+        : obj.uuid
+          ? `uuid:${obj.uuid}`
+          : `diag:${fileKey}:${curLine}`;
+      const missedTokens = Math.max(0, Number(cmr.cache_missed_input_tokens ?? 0) || 0);
+      const dRow = [dKey, ts, rowCwd, obj.isSidechain ? 1 : 0, cmr.type, missedTokens];
+      const prevD = dRowIdx.get(dKey);
+      if (prevD === undefined) {
+        dRowIdx.set(dKey, dRows.length);
+        dRows.push(dRow);
+      } else if (missedTokens >= dRows[prevD][5]) {
+        dRows[prevD] = dRow;
+      }
+    }
+
+    // Metadata-only behavior extraction (0 bytes of prompt text, file paths, or command args retained).
+    const content = obj?.message?.content;
+    // A typed `/name` is logged as a user line, not a Skill tool call; count it as that skill's use (name only, never args).
+    if (obj?.type === "user") {
+      const text =
+        typeof content === "string"
+          ? content
+          : Array.isArray(content) && typeof content[0]?.text === "string"
+            ? content[0].text
+            : "";
+      const cmd = /^\s*<command-name>\/([A-Za-z0-9][\w.:-]{0,79})<\/command-name>/.exec(text);
+      if (cmd) {
+        const cKey = `cmd:${obj.uuid ?? `${fileKey}:${curLine}`}`;
+        if (!bRowIdx.has(cKey)) {
+          bRowIdx.set(cKey, bRows.length);
+          bRows.push([cKey, ts, rowCwd, null, cmd[1], null, null, null]);
+        }
+      }
+    }
+    if (Array.isArray(content)) {
+      for (let blockIdx = 0; blockIdx < content.length; blockIdx++) {
+        const block = content[blockIdx];
+        if (!block || typeof block !== "object") continue;
+        if (block.type === "tool_use" && typeof block.name === "string") {
+          const bKey = block.id
+            ? `tu:${block.id}`
+            : obj.message?.id
+              ? `tu:${obj.message.id}:${blockIdx}`
+              : `tu:${fileKey}:${curLine}:${blockIdx}`;
+          const toolName = block.name.slice(0, 64);
+          let skillName = null;
+          if (toolName === "Skill" && typeof block.input?.skill === "string") {
+            const trimmed = block.input.skill.trim();
+            if (trimmed && !/[\r\n\s]/.test(trimmed)) {
+              skillName = trimmed.slice(0, 80);
+            }
+          }
+          let mcpServer = null;
+          if (toolName.startsWith("mcp__")) {
+            const seg = toolName.split("__")[1];
+            if (seg) mcpServer = seg.slice(0, 64);
+          }
+          let editedExt = null;
+          if (
+            toolName === "Edit" ||
+            toolName === "Write" ||
+            toolName === "MultiEdit" ||
+            toolName === "NotebookEdit"
+          ) {
+            const fp = block.input?.file_path ?? block.input?.path;
+            if (typeof fp === "string" && fp.trim()) {
+              const ext = path.extname(fp.trim()).toLowerCase();
+              if (/^\.[a-z0-9]{1,10}$/.test(ext)) editedExt = ext;
+            }
+          }
+          let bashVerb = null;
+          if (toolName === "Bash" && typeof block.input?.command === "string") {
+            bashVerb = extractAllowlistedBashVerb(block.input.command);
+          }
+          const bRow = [bKey, ts, rowCwd, toolName, skillName, mcpServer, editedExt, bashVerb];
+          const prevB = bRowIdx.get(bKey);
+          if (prevB === undefined) {
+            bRowIdx.set(bKey, bRows.length);
+            bRows.push(bRow);
+          } else {
+            bRows[prevB] = bRow;
+          }
+        } else if (block.type === "tool_result") {
+          const rKey = block.tool_use_id
+            ? `tr:${block.tool_use_id}`
+            : `tr:${obj.uuid ?? fileKey}:${curLine}:${blockIdx}`;
+          const rRow = [rKey, ts, rowCwd, block.is_error ? 1 : 0];
+          const prevR = rRowIdx.get(rKey);
+          if (prevR === undefined) {
+            rRowIdx.set(rKey, rRows.length);
+            rRows.push(rRow);
+          } else {
+            rRows[prevR] = rRow;
+          }
+        }
+      }
+    }
+
     const usage = obj?.message?.usage;
     if (!usage || typeof usage !== "object") return;
     const num = (v) => Math.max(0, Number(v ?? 0) || 0);
@@ -420,7 +671,6 @@ function parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry) {
     const cacheRead = num(usage.cache_read_input_tokens);
     const cacheWrite = num(usage.cache_creation_input_tokens);
     if (uncachedInput + output + cacheRead + cacheWrite === 0) return;
-    const ts = obj.timestamp !== undefined ? Math.max(0, parseTimestampMs(obj.timestamp)) : 0;
     const key = obj.message?.id
       ? `msg:${obj.message.id}`
       : obj.uuid
@@ -435,7 +685,7 @@ function parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry) {
     const row = [
       key,
       String(obj.sessionId ?? obj.session_id ?? fallbackSession),
-      typeof obj.cwd === "string" && obj.cwd.trim() ? obj.cwd.trim() : lastKnownCwd,
+      rowCwd,
       obj.isSidechain ? 1 : 0,
       rawAgentId,
       ts,
@@ -457,16 +707,27 @@ function parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry) {
   });
   entry.lastCwd = lastKnownCwd;
   entry.anon = anon;
+  entry.lineIndex = lineIndex;
 }
 
 function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheDir, useCache = true }) {
   const filterCandidates = resolveCwdCandidates(filterCwd);
   const jsonlFiles = collectJsonlFiles(claudeProjectsDir, 3);
   const turnMap = new Map();
+  const bMap = new Map();
+  const rMap = new Map();
+  const dMap = new Map();
   let filesScanned = 0;
   let totalBytesScanned = 0;
+  let loginFilesCount = 0;
+  let apiKeyFilesCount = 0;
 
-  const cachePath = useCache ? claudeParseCachePath(claudeProjectsDir, cacheDir) : null;
+  // Never pollute ~/.cache/leakmeter when callers pass a temp projects directory without an explicit cacheDir.
+  const skipDefaultCacheForTmp = cacheDir == null && isPathInsideTmpDir(claudeProjectsDir);
+  const cachePath =
+    useCache && !skipDefaultCacheForTmp
+      ? claudeParseCachePath(claudeProjectsDir, cacheDir)
+      : null;
   const oldCache = cachePath ? loadClaudeParseCache(cachePath) : {};
   // Cache holds files in this run's time window; a --cwd filter must not evict them.
   const newCache = {};
@@ -495,9 +756,23 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
           !entry ||
           !(stat.size > entry.size) ||
           !Array.isArray(entry.rows) ||
+          !Array.isArray(entry.bRows) ||
+          !Array.isArray(entry.rRows) ||
+          !Array.isArray(entry.dRows) ||
           readTailFingerprint(filePath, entry.offset) !== entry.tail
         ) {
-          entry = { offset: 0, rows: [], lastCwd: null, anon: 0 };
+          entry = {
+            offset: 0,
+            rows: [],
+            bRows: [],
+            rRows: [],
+            dRows: [],
+            sawLoginAuth: false,
+            sawApiKeyAuth: false,
+            lastCwd: null,
+            anon: 0,
+            lineIndex: 0,
+          };
         }
         parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry);
         entry.tail = readTailFingerprint(filePath, entry.offset);
@@ -507,6 +782,7 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
       }
       newCache[filePath] = entry;
 
+      let fileHadMatchedTurn = false;
       for (const r of entry.rows) {
         const [key, sessionId, rowCwd, sidechain, rawAgentId, tsMs, model, uncachedInput, cacheRead, cacheWrite, eph5m, eph1h, output] = r;
         if (tsMs > 0 && tsMs < cutoffMs) continue;
@@ -514,6 +790,7 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
           const okByEvent = rowCwd ? matchesCwdFilter(rowCwd, filterCandidates) : dirMatched;
           if (!okByEvent) continue;
         }
+        fileHadMatchedTurn = true;
         const isSidechain = sidechain === 1;
         const subChainId = rawAgentId ? `agent:${rawAgentId}` : `file:${fileKey}`;
         const weight = uncachedInput + output + cacheRead + cacheWrite;
@@ -539,6 +816,50 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
         const existing = turnMap.get(key);
         if (!existing || candidate.weight >= existing.weight) turnMap.set(key, candidate);
       }
+
+      if (Array.isArray(entry.bRows)) {
+        for (const br of entry.bRows) {
+          const [bKey, tsMs, rowCwd] = br;
+          if (tsMs > 0 && tsMs < cutoffMs) continue;
+          if (filterCandidates) {
+            const okByEvent = rowCwd ? matchesCwdFilter(rowCwd, filterCandidates) : dirMatched;
+            if (!okByEvent) continue;
+          }
+          bMap.set(bKey, br);
+        }
+      }
+
+      if (fileHadMatchedTurn) {
+        if (entry.sawLoginAuth) loginFilesCount++;
+        if (entry.sawApiKeyAuth) apiKeyFilesCount++;
+      }
+
+      if (Array.isArray(entry.dRows)) {
+        for (const dr of entry.dRows) {
+          const [dKey, tsMs, rowCwd, , , missedTokens] = dr;
+          if (tsMs > 0 && tsMs < cutoffMs) continue;
+          if (filterCandidates) {
+            const okByEvent = rowCwd ? matchesCwdFilter(rowCwd, filterCandidates) : dirMatched;
+            if (!okByEvent) continue;
+          }
+          const existingD = dMap.get(dKey);
+          if (!existingD || missedTokens >= existingD[5]) {
+            dMap.set(dKey, dr);
+          }
+        }
+      }
+
+      if (Array.isArray(entry.rRows)) {
+        for (const rr of entry.rRows) {
+          const [rKey, tsMs, rowCwd] = rr;
+          if (tsMs > 0 && tsMs < cutoffMs) continue;
+          if (filterCandidates) {
+            const okByEvent = rowCwd ? matchesCwdFilter(rowCwd, filterCandidates) : dirMatched;
+            if (!okByEvent) continue;
+          }
+          rMap.set(rKey, rr);
+        }
+      }
     } catch {
       // skip unreadable file
     }
@@ -548,6 +869,87 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
     saveClaudeParseCache(cachePath, newCache);
   }
 
+  const toolCounts = new Map();
+  const skillCounts = new Map();
+  const mcpServerCounts = new Map();
+  const editedExtensions = new Map();
+  const bashVerbs = new Map();
+  let toolCallCount = 0;
+
+  for (const br of bMap.values()) {
+    const [, , , toolName, skillName, mcpServer, editedExt, bashVerb] = br;
+    if (toolName) toolCallCount++; // slash-command rows have no tool
+    if (toolName) toolCounts.set(toolName, (toolCounts.get(toolName) ?? 0) + 1);
+    if (skillName) skillCounts.set(skillName, (skillCounts.get(skillName) ?? 0) + 1);
+    if (mcpServer) mcpServerCounts.set(mcpServer, (mcpServerCounts.get(mcpServer) ?? 0) + 1);
+    if (editedExt) editedExtensions.set(editedExt, (editedExtensions.get(editedExt) ?? 0) + 1);
+    if (bashVerb) bashVerbs.set(bashVerb, (bashVerbs.get(bashVerb) ?? 0) + 1);
+  }
+
+  let toolResultCount = 0;
+  let toolErrorCount = 0;
+  for (const rr of rMap.values()) {
+    toolResultCount++;
+    if (rr[3] === 1) toolErrorCount++;
+  }
+
+  const behaviorTelemetry = {
+    toolCounts: sortCountMap(toolCounts),
+    skillCounts: sortCountMap(skillCounts),
+    mcpServerCounts: sortCountMap(mcpServerCounts),
+    editedExtensions: sortCountMap(editedExtensions),
+    bashVerbs: sortCountMap(bashVerbs),
+    toolCallCount,
+    toolResultCount,
+    toolErrorCount,
+    toolErrorRatePct:
+      toolResultCount > 0 ? Number(((toolErrorCount / toolResultCount) * 100).toFixed(1)) : 0,
+  };
+
+  const diagReasons = new Map();
+  let diagTotalEvents = 0;
+  let diagTotalMissedTokens = 0;
+  let coldOrNotFoundEvents = 0;
+  let unavailableEvents = 0;
+  for (const dr of dMap.values()) {
+    const [, , , isSide, reasonType, missedTokens] = dr;
+    if (reasonType === "previous_message_not_found") {
+      coldOrNotFoundEvents++;
+      continue;
+    }
+    if (reasonType === "unavailable") {
+      unavailableEvents++;
+      continue;
+    }
+    let rec = diagReasons.get(reasonType);
+    if (!rec) {
+      rec = { count: 0, sidechainCount: 0, missedTokens: 0 };
+      diagReasons.set(reasonType, rec);
+    }
+    rec.count += 1;
+    if (isSide === 1) rec.sidechainCount += 1;
+    rec.missedTokens += missedTokens;
+    diagTotalEvents += 1;
+    diagTotalMissedTokens += missedTokens;
+  }
+  const diagByReason = {};
+  for (const k of Array.from(diagReasons.keys()).sort()) {
+    diagByReason[k] = diagReasons.get(k);
+  }
+  const serverCacheDiagnostics = {
+    byReason: diagByReason,
+    totalEvents: diagTotalEvents,
+    totalMissedTokens: diagTotalMissedTokens,
+    coldOrNotFoundEvents,
+    unavailableEvents,
+  };
+  const authSummary = {
+    hasLoginAuth: loginFilesCount > 0,
+    hasApiKeyAuth: apiKeyFilesCount > 0,
+    loginFilesCount,
+    apiKeyFilesCount,
+  };
+
   return {
     agent: "claude",
     turns: Array.from(turnMap.values()),
@@ -556,7 +958,7 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
     dataStatus: turnMap.size > 0 ? "ok" : "no_data",
     statusMessageKo: null,
     statusMessageEn: null,
-    extra: {},
+    extra: { behaviorTelemetry, authSummary, serverCacheDiagnostics },
   };
 }
 

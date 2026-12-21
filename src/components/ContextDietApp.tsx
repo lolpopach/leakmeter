@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type GlobalStats, fetchGlobalStats, recordAuditStat } from "@/lib/api";
 import {
   DEFAULT_MODEL_ID,
   DEFAULT_TARGET_AGENT,
@@ -303,11 +302,6 @@ export function ContextDietApp() {
     useState<JsonlStreamProgress | null>(null);
   const [targetAgent, setTargetAgent] =
     useState<TargetAgentId>(DEFAULT_TARGET_AGENT);
-  const [stats, setStats] = useState<GlobalStats>({
-    auditsCount: 0,
-    tokensSavedTotal: 0,
-    waitlistCount: 0,
-  });
 
   const [files, setFiles] = useState<ConfigFileInput[]>([]);
   const [liveTelemetry, setLiveTelemetry] =
@@ -318,7 +312,6 @@ export function ContextDietApp() {
   const [simState, setSimState] = useState<DietSimulationState | null>(null);
 
   const lastJsonlFilesRef = useRef<File[]>([]);
-  const recordedIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -346,7 +339,6 @@ export function ContextDietApp() {
       }
     }
 
-    void fetchGlobalStats().then(setStats);
   }, []);
 
   useEffect(() => {
@@ -411,16 +403,10 @@ export function ContextDietApp() {
         ? { ...baseReport, sessionTelemetry: resolvedTelemetry }
         : baseReport;
       const recSim = createRecommendedSimulation(nextReport);
-      const simRes = simulateDiet(nextReport, recSim);
 
       setCliHashPayload(null);
       setReport(nextReport);
       setSimState(recSim);
-
-      if (!recordedIdsRef.current.has(nextReport.id)) {
-        recordedIdsRef.current.add(nextReport.id);
-        void recordAuditStat(simRes.savedTokens).then(setStats);
-      }
     },
     [targetAgent, liveTelemetry],
   );
@@ -520,10 +506,6 @@ export function ContextDietApp() {
       : parsedReport;
     setReport(merged);
     setSimState(createBaselineSimulation(merged));
-    if (!recordedIdsRef.current.has(merged.id)) {
-      recordedIdsRef.current.add(merged.id);
-      void recordAuditStat(0).then(setStats);
-    }
     return true;
   };
 
@@ -664,7 +646,6 @@ export function ContextDietApp() {
         onToggleLang={toggleLang}
         theme={theme}
         onToggleTheme={toggleTheme}
-        stats={stats}
         onOpenCli={handleOpenCli}
       />
 
@@ -802,9 +783,6 @@ export function ContextDietApp() {
             <EraWaitlist
               lang={lang}
               grade={simResult?.afterGrade ?? report?.grade}
-              onRegistered={() => {
-                void fetchGlobalStats().then(setStats);
-              }}
             />
           </div>
         )}

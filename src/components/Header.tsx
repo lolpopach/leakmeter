@@ -1,6 +1,5 @@
 "use client";
 
-import type { GlobalStats } from "@/lib/api";
 import { DICT, type Lang } from "@/lib/i18n";
 import { MeterMark, ThemeDialGlyph } from "./MeterMark";
 
@@ -9,7 +8,6 @@ interface HeaderProps {
   onToggleLang: () => void;
   theme: "light" | "dark";
   onToggleTheme: () => void;
-  stats: GlobalStats;
   onOpenCli?: () => void;
 }
 
@@ -18,7 +16,6 @@ export function Header({
   onToggleLang,
   theme,
   onToggleTheme,
-  stats,
   onOpenCli,
 }: HeaderProps) {
   const t = DICT[lang];
@@ -44,22 +41,6 @@ export function Header({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          {stats.auditsCount > 0 && (
-            <div className="hidden items-center gap-2 rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)] px-2.5 py-1 font-mono text-[11px] text-[var(--ink-secondary)] tabular-nums md:inline-flex">
-              <span>
-                {stats.auditsCount.toLocaleString()} {t.auditsDone}
-              </span>
-              {stats.tokensSavedTotal > 0 && (
-                <>
-                  <span className="text-[var(--rule)]">/</span>
-                  <span className="font-semibold text-[var(--ink)]">
-                    {stats.tokensSavedTotal.toLocaleString()} {t.tokensTrimmed}
-                  </span>
-                </>
-              )}
-            </div>
-          )}
-
           {onOpenCli && (
             <button
               type="button"

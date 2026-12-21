@@ -40,5 +40,24 @@ describe("Standalone CLI npm packaging integrity", () => {
     expect(
       fs.existsSync(path.resolve(process.cwd(), "packages/cli/README.md")),
     ).toBe(true);
+
+    const skillCatalog = JSON.parse(
+      fs.readFileSync(
+        path.resolve(process.cwd(), "packages/cli/data/skill-catalog.json"),
+        "utf8",
+      ),
+    ) as Array<{
+      id: string;
+      slug: string;
+      reviewedBy: string;
+      installCommand: string;
+      addsMcp: boolean;
+    }>;
+    expect(skillCatalog.length).toBeGreaterThanOrEqual(20);
+    for (const entry of skillCatalog) {
+      expect(["anthropic", "partner"]).toContain(entry.reviewedBy);
+      expect(entry.installCommand).toMatch(/^\/plugin install [a-z0-9-]+@claude-plugins-official$/);
+      expect(typeof entry.addsMcp).toBe("boolean");
+    }
   });
 });

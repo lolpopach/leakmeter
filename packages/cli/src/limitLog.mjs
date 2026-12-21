@@ -9,7 +9,8 @@ export const OBSERVATION_MAX_BYTES = 256 * 1024;
 export const OBSERVATION_MAX_ENTRIES = 2000;
 
 export function defaultStatuslineCacheDir() {
-  return path.join(os.tmpdir(), "leakmeter-statusline-cache");
+  // Not os.tmpdir(): macOS clears it on restart, which wipes the rate-limit observation log.
+  return path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "leakmeter");
 }
 
 export function observationLogPath(cacheDir = defaultStatuslineCacheDir()) {
@@ -111,7 +112,7 @@ function pruneAndWrite(logFile, entries, maxBytes, maxEntries) {
     serialized = `${kept.map((e) => JSON.stringify(e)).join("\n")}\n`;
   }
 
-  fs.mkdirSync(path.dirname(logFile), { recursive: true });
+  fs.mkdirSync(path.dirname(logFile), { recursive: true, mode: 0o700 });
   fs.writeFileSync(logFile, serialized, { mode: 0o600 });
 }
 
@@ -218,7 +219,7 @@ export function recordLimitObservation({
         existing.push(entry);
         pruneAndWrite(logFile, existing, maxBytes, maxEntries);
       } else {
-        fs.mkdirSync(path.dirname(logFile), { recursive: true });
+        fs.mkdirSync(path.dirname(logFile), { recursive: true, mode: 0o700 });
         fs.appendFileSync(logFile, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
       }
     } catch {
@@ -226,7 +227,7 @@ export function recordLimitObservation({
     }
   } else {
     try {
-      fs.mkdirSync(path.dirname(logFile), { recursive: true });
+      fs.mkdirSync(path.dirname(logFile), { recursive: true, mode: 0o700 });
       fs.writeFileSync(logFile, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
     } catch {
       return { recorded: false, newMiss: false, prevMisses };
@@ -238,6 +239,169 @@ export function recordLimitObservation({
     (prevMisses !== null ? entry.misses > prevMisses : entry.misses > 0);
 
   return { recorded: true, newMiss, prevMisses, entry };
+}
+
+function parseEpochSec(val) {
+  if (val === null || val === undefined || val === "") return null;
+  if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+    return Math.round(val >= 1e12 ? val / 1000 : val);
+  }
+  if (typeof val === "string") {
+    const ms = Date.parse(val);
+    if (Number.isFinite(ms) && ms > 0) return Math.round(ms / 1000);
+  }
+  return null;
+}
+
+export function isPathInsideTmpDir(targetPath) {
+  if (!targetPath || typeof targetPath !== "string") return false;
+  const resolved = path.resolve(targetPath);
+  const candidates = new Set([path.resolve(os.tmpdir())]);
+  try {
+    candidates.add(fs.realpathSync(os.tmpdir()));
+  } catch {
+    // ignore
+  }
+  for (const tmpRoot of candidates) {
+    const withSep = tmpRoot.endsWith(path.sep) ? tmpRoot : `${tmpRoot}${path.sep}`;
+    if (resolved === tmpRoot || resolved.startsWith(withSep)) return true;
+  }
+  return false;
+}
+
+/**
+ * Read non-PII numeric rate-limit windows from T3 Code's cached Claude provider probe.
+ * Never reads or retains email, workspaceId, tokens, or account identifiers.
+ */
+export function readT3ClaudeUsageLimits(options = {}) {
+  const homeDir = options.homeDir ?? os.homedir();
+  const filePath =
+    options.t3ClaudeCachePath ??
+    path.join(homeDir, ".t3", "caches", "claudeAgent.json");
+  if (!fs.existsSync(filePath)) return null;
+
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+
+  const isAuthenticated = parsed?.auth?.status === "authenticated";
+  const checkedStr = parsed?.usageLimits?.checkedAt ?? parsed?.checkedAt;
+  let checkedAtMs = typeof checkedStr === "string" ? Date.parse(checkedStr) : NaN;
+  if (!Number.isFinite(checkedAtMs) || checkedAtMs <= 0) {
+    try {
+      checkedAtMs = fs.statSync(filePath).mtimeMs;
+    } catch {
+      checkedAtMs = Date.now();
+    }
+  }
+  checkedAtMs = Math.round(checkedAtMs);
+
+  const windows = Array.isArray(parsed?.usageLimits?.windows)
+    ? parsed.usageLimits.windows
+    : [];
+  let fiveHour = null;
+  let sevenDay = null;
+  for (const w of windows) {
+    if (!w || typeof w !== "object") continue;
+    const pctRaw = toFiniteNumber(w.usedPercent);
+    if (pctRaw === null) continue;
+    const usedPct = Math.max(0, Math.min(100, Number(pctRaw.toFixed(2))));
+    const resetsAt = parseEpochSec(w.resetsAt);
+    if (w.id === "five_hour") {
+      fiveHour = { usedPct, resetsAt, ts: checkedAtMs };
+    } else if (w.id === "seven_day") {
+      sevenDay = { usedPct, resetsAt, ts: checkedAtMs };
+    }
+  }
+
+  if (!fiveHour && !sevenDay) return null;
+
+  return {
+    source: "t3-cache",
+    isAuthenticated,
+    checkedAtMs,
+    fiveHour,
+    sevenDay,
+  };
+}
+
+/**
+ * Merge official statusLine observations with T3 Code's cached `usageLimits` fallback.
+ * Official statusLine entries win when present and at least as fresh as the T3 cache.
+ */
+export function mergeLimitSummaryWithT3Fallback(limitSummary, t3Limits, options = {}) {
+  const days = Math.max(
+    1,
+    Math.min(
+      30,
+      Number(options.days ?? limitSummary?.days ?? OBSERVATION_RETENTION_DAYS) ||
+        OBSERVATION_RETENTION_DAYS,
+    ),
+  );
+  const nowMs = options.nowMs ?? Date.now();
+  const cutoffMs = nowMs - days * 86_400_000;
+
+  let latestFiveHour = limitSummary?.latestFiveHour ?? null;
+  let latestSevenDay = limitSummary?.latestSevenDay ?? null;
+  let latestTs = limitSummary?.latestTs ?? null;
+  let limitSource = latestFiveHour || latestSevenDay ? "statusline" : "none";
+  let usedT3 = false;
+
+  if (
+    t3Limits &&
+    (t3Limits.fiveHour || t3Limits.sevenDay) &&
+    Number.isFinite(t3Limits.checkedAtMs) &&
+    t3Limits.checkedAtMs >= cutoffMs
+  ) {
+    if (
+      t3Limits.fiveHour &&
+      (!latestFiveHour || t3Limits.checkedAtMs > (latestFiveHour.ts ?? 0))
+    ) {
+      latestFiveHour = { ...t3Limits.fiveHour };
+      usedT3 = true;
+    }
+    if (
+      t3Limits.sevenDay &&
+      (!latestSevenDay || t3Limits.checkedAtMs > (latestSevenDay.ts ?? 0))
+    ) {
+      latestSevenDay = { ...t3Limits.sevenDay };
+      usedT3 = true;
+    }
+    if (usedT3) {
+      limitSource = "t3-cache";
+      latestTs = Math.max(latestTs ?? 0, t3Limits.checkedAtMs);
+      const isDefaultCache =
+        !options.cacheDir ||
+        path.resolve(options.cacheDir) === path.resolve(defaultStatuslineCacheDir());
+      const tmpFixture =
+        isDefaultCache &&
+        (isPathInsideTmpDir(options.homeDir) ||
+          isPathInsideTmpDir(options.t3ClaudeCachePath));
+      if (options.recordObservation === true && !tmpFixture) {
+        recordLimitObservation({
+          cacheDir: options.cacheDir ?? defaultStatuslineCacheDir(),
+          nowMs: t3Limits.checkedAtMs,
+          sessionId: "t3-cache",
+          rateLimits: {
+            fiveHour: t3Limits.fiveHour,
+            sevenDay: t3Limits.sevenDay,
+          },
+        });
+      }
+    }
+  }
+
+  return {
+    ...limitSummary,
+    latestFiveHour,
+    latestSevenDay,
+    latestTs,
+    limitSource,
+  };
 }
 
 /**

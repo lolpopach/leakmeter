@@ -3,9 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { writeFileAtomic } from "./applyDiet.mjs";
 import { fileURLToPath } from "node:url";
 import {
   defaultStatuslineCacheDir,
+  readT3ClaudeUsageLimits,
   recordLimitObservation,
 } from "./limitLog.mjs";
 import {
@@ -580,7 +582,7 @@ function loadCachedState(cachePath) {
 
 function saveCachedState(cachePath, state) {
   try {
-    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true, mode: 0o700 });
     fs.writeFileSync(cachePath, JSON.stringify(state), { mode: 0o600 });
   } catch {
     // ignore cache write failure
@@ -661,7 +663,7 @@ export function computeTtlState({
 }
 
 /**
- * Analyze current session transcript incrementally using an os.tmpdir byte-offset cache.
+ * Analyze current session transcript incrementally using a byte-offset cache in the leakmeter cache dir.
  * Reads ONLY numeric usage metadata and timestamps — 0 prompt bytes stored or emitted.
  */
 export function analyzeTranscriptForStatusline(options = {}) {
@@ -676,10 +678,22 @@ export function analyzeTranscriptForStatusline(options = {}) {
     options.promptCache && typeof options.promptCache === "object"
       ? parsePromptCache(options.promptCache)
       : null;
-  const rateLimits =
+  let rateLimits =
     options.rateLimits && typeof options.rateLimits === "object"
       ? options.rateLimits
       : null;
+  if (!rateLimits && options.useT3Fallback === true) {
+    const t3 = readT3ClaudeUsageLimits({
+      homeDir: options.homeDir,
+      t3ClaudeCachePath: options.t3ClaudeCachePath,
+    });
+    if (t3 && (t3.fiveHour || t3.sevenDay)) {
+      rateLimits = {
+        fiveHour: t3.fiveHour,
+        sevenDay: t3.sevenDay,
+      };
+    }
+  }
 
   let state = null;
   let cachePath = null;
@@ -969,6 +983,9 @@ const MISS_CAUSE_LABELS = {
   ko: {
     tools_changed: "도구변경",
     system_prompt_changed: "시스템변경",
+    system_changed: "시스템변경",
+    messages_changed: "메시지변경",
+    model_changed: "모델변경",
     ttl_expired_5m: "5m만료",
     ttl_expired_1h: "1h만료",
     likely_server_side: "서버측추정",
@@ -976,6 +993,9 @@ const MISS_CAUSE_LABELS = {
   en: {
     tools_changed: "tools",
     system_prompt_changed: "sys",
+    system_changed: "sys",
+    messages_changed: "messages",
+    model_changed: "model",
     ttl_expired_5m: "5m-exp",
     ttl_expired_1h: "1h-exp",
     likely_server_side: "server",
@@ -1342,7 +1362,7 @@ export function installStatusline(options = {}) {
     ...parsed,
     statusLine: statusLineConfig,
   };
-  fs.writeFileSync(settingsPath, `${JSON.stringify(nextSettings, null, 2)}\n`, "utf8");
+  writeFileAtomic(settingsPath, `${JSON.stringify(nextSettings, null, 2)}\n`);
   return {
     status: "installed",
     settingsPath,

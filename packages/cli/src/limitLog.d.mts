@@ -10,6 +10,14 @@ export interface LimitObservationEntry {
   missCauses: Record<string, number> | null;
 }
 
+export interface T3ClaudeUsageLimits {
+  source: "t3-cache";
+  isAuthenticated: boolean;
+  checkedAtMs: number;
+  fiveHour: { usedPct: number; resetsAt: number | null; ts: number } | null;
+  sevenDay: { usedPct: number; resetsAt: number | null; ts: number } | null;
+}
+
 export interface LimitObservationSummary {
   observed: true;
   causal: false;
@@ -18,6 +26,7 @@ export interface LimitObservationSummary {
   latestTs: number | null;
   latestFiveHour: { usedPct: number; resetsAt: number | null; ts: number } | null;
   latestSevenDay: { usedPct: number; resetsAt: number | null; ts: number } | null;
+  limitSource?: "statusline" | "t3-cache" | "none";
   missWindowDeltaPct: number;
   missEvents: number;
   missIntervals: number;
@@ -26,7 +35,24 @@ export interface LimitObservationSummary {
 }
 
 export function defaultStatuslineCacheDir(): string;
+export function isPathInsideTmpDir(targetPath: string | undefined | null): boolean;
 export function observationLogPath(cacheDir?: string): string;
+export function readT3ClaudeUsageLimits(options?: {
+  homeDir?: string;
+  t3ClaudeCachePath?: string;
+}): T3ClaudeUsageLimits | null;
+export function mergeLimitSummaryWithT3Fallback(
+  limitSummary: LimitObservationSummary,
+  t3Limits: T3ClaudeUsageLimits | null,
+  options?: {
+    nowMs?: number;
+    days?: number;
+    cacheDir?: string;
+    homeDir?: string;
+    t3ClaudeCachePath?: string;
+    recordObservation?: boolean;
+  },
+): LimitObservationSummary;
 export function readLimitObservations(options?: {
   cacheDir?: string;
   days?: number;

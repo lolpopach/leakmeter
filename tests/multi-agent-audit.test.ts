@@ -407,6 +407,8 @@ describe("multi-agent session audit (Codex CLI & OpenCode)", () => {
           "watch",
           tmpDir,
           "--once",
+          "--lang",
+          "ko",
           "--no-color",
           "--agent",
           "all",

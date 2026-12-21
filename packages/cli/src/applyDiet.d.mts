@@ -31,3 +31,4 @@ export function applyVolatileHeaderFix(
   skippedLowImpactCount?: number;
   includeLowImpact?: boolean;
 };
+export function writeFileAtomic(file: string, text: string, mode?: number): void;
