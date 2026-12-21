@@ -1,0 +1,138 @@
+# Leakmeter reference
+
+[← README](../README.md)
+
+- [Commands](#commands)
+- [How the numbers work](#how-the-numbers-work)
+- [Supported agents](#supported-agents)
+- [Subagent cache lifetime](#subagent-cache-lifetime)
+- [Orca plugin](#orca-plugin)
+- [Website and deployment](#website-and-deployment)
+- [Comparison details](#comparison-details)
+- [Sources](#sources)
+
+## Commands
+
+Run any command with `--help` for the complete list of options.
+
+### `init`
+
+Connects the status line and the `/leakmeter-doctor` skill, then reviews project fixes one by one.
+
+| Flag | Effect |
+| :-- | :-- |
+| `--yes` | Connect without asking. Fixes are only previewed |
+| `--yes --apply` | Also apply the safe project fixes |
+| `--no-statusline`, `--no-skill` | Skip that part |
+
+Without a terminal and without `--yes`, `init` changes nothing.
+
+### `statusline`
+
+Prints one line from the data Claude Code sends it. `--install` adds it to `~/.claude/settings.json` after making a backup, and never replaces another tool's status line.
+
+### `watch`
+
+| Key | Action |
+| :-- | :-- |
+| `f` | Preview fixes |
+| `s` | Skills |
+| `u` | Undo the last fix |
+| `r` | Refresh |
+| `q` | Quit |
+
+Useful flags: `--days <N>`, `--once` to print one frame and exit, `--mode subscriber` or `--mode api`.
+
+### `fix`
+
+| Flag | Effect |
+| :-- | :-- |
+| `-i` | Review each change with a diff |
+| `--plan` | Show the plan, change nothing |
+| `--apply` | Apply the safe project fixes |
+| `--global` | Also allow changes under `~/.claude` and `~/.claude.json` |
+| `--prune-unused-skills` | Move unused skills to `skills.disabled/` |
+| `--include-low-impact` | Also move header lines that contain only a date |
+| `--undo` | Restore the latest backup. Add `--global` for global changes |
+
+`--undo` stops if you edited a file after the fix, so your edits are not lost. For global JSON files it reverts only the keys Leakmeter changed.
+
+### `skills`, `doctor`, `report`
+
+- `skills` lists skills, MCP servers and plugins with no recorded use in the last 14 days. `--init <template>` creates a small starter skill.
+- `doctor --install-skill` adds `/leakmeter-doctor` to Claude Code. `--project` installs it in the current project only.
+- `report --json` prints cache data per agent and project. `--cwd <path>` limits it to one project.
+
+### Project scan
+
+`leakmeter [path]` grades the startup context of a project. `--project-only` skips your global config, and `--sessions 7d` adds a cache audit from your logs.
+
+## How the numbers work
+
+- **The first turn is excluded.** It always starts with an empty cache, so counting it would hide the real problem. Conversations with only one turn are left out too.
+- **Small samples are marked.** With fewer than 5 subagent turns, the status line shows `Sub --` instead of a percentage.
+- **Misses are split by cause.** *TTL* means the cache expired during a pause. *Prefix* means something early in the prompt changed. *Model* means you switched models.
+- **Missed savings** is the read discount you did not get on input that could have been cached.
+- **Write surcharge** is shown only for providers that charge extra to write to the cache.
+- **Unknown prices stay unknown.** If a price is not in the provider's documentation, Leakmeter shows tokens instead of guessing.
+- **Limit changes are observations, not causes.** Your limits are shared with claude.ai and other devices, so a rise after a miss does not prove the miss caused it.
+
+## Supported agents
+
+| Agent | Logs | Status line | Cache write price |
+| :-- | :-- | :-: | :-- |
+| Claude Code | `~/.claude/projects/**/*.jsonl` | ✅ | 1.25x for 5 minutes, 2x for 1 hour |
+| Codex CLI | `~/.codex/sessions/**/rollout-*.jsonl` | – | GPT-5.6 and later: 1.25x for 30 minutes, 2.5x for 12 hours. Earlier: no surcharge |
+| OpenCode | `~/.local/share/opencode/` | – | Depends on the provider |
+
+- Sessions started from T3 Code or Orca are included when the agent writes to its usual log folder. Use `--opencode-dir <path>` for a custom OpenCode location.
+- In T3 Code, which does not run the Claude Code status line, limits are read from T3 Code's local cache.
+- Older Codex versions do not log token counts. Leakmeter tells you when that is the case.
+- Some providers do not promise how long a cache lasts. For those, Leakmeter reports a possible eviction instead of an expiry.
+
+## Subagent cache lifetime
+
+On a Claude subscription, the main conversation's cache lasts 1 hour and a subagent's lasts 5 minutes by default. With an API key, both default to 5 minutes.
+
+Leakmeter suggests `subagentPromptCacheTtl: "1h"` only when many of your subagent pauses are longer than 5 minutes. A 1-hour write costs 2x instead of 1.25x (60% more), so it pays off only if the cache gets reused after that 5-minute mark.
+
+## Orca plugin
+
+The [plugin](../packages/orca-plugin) shows cache data per worktree in Orca's sidebar. It runs your local `leakmeter report --json` and asks for two permissions, `workspace:read` and `agent:read`. It has not been tested inside the Orca app yet.
+
+To install it, open **Settings → Plugins → Add plugin → From a folder…** and choose `packages/orca-plugin`.
+
+## Website and deployment
+
+The website scans files in your browser and creates share cards. Your files are not uploaded. The only server endpoint is an optional waitlist form.
+
+```bash
+npm run dev              # local site
+npm run build            # static build in out/
+npm run preview:worker   # site plus Cloudflare Worker (Node 22.19+)
+npm run deploy           # deploy to Cloudflare
+```
+
+For the waitlist, create a KV namespace with `npx wrangler kv namespace create ERA_KV` and add its ID to `wrangler.jsonc`.
+
+## Comparison details
+
+Checked 2026-12-19.
+
+| | Claude Code `/usage` and status line | ccusage 20.1.3 | ccstatusline 2.2.34 | claude-powerline 1.34.0 | Leakmeter |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| 5h and 7d limits | Yes | Estimates the 5h block | Yes, with forecast | Yes, with pace | Yes |
+| Main cache hits and misses | Yes (2.1.251+) | No | Yes | Cache timer only | Yes |
+| Usage by day or week | Yes | Yes | Yes | Yes | 7-day cache trend |
+| Subagent cache hit rate | No | No | No | No | Yes |
+| Fixes with backup and undo | General tips and a prompt | No | No | No | Yes |
+| Limit change after a miss | No | No | No | No | Yes, observed only |
+
+## Sources
+
+- Claude Code: [status line](https://code.claude.com/docs/en/statusline.md), [costs](https://code.claude.com/docs/en/costs.md), [prompt caching](https://code.claude.com/docs/en/prompt-caching.md), [subagents](https://code.claude.com/docs/en/sub-agents.md), [changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)
+- Anthropic: [pricing](https://platform.claude.com/docs/en/about-claude/pricing), [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
+- OpenAI: [pricing](https://developers.openai.com/api/docs/pricing), [prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)
+- Google: [pricing](https://aistudio.google.com/docs/pricing), [caching](https://aistudio.google.com/docs/caching)
+- xAI: [pricing](https://docs.grok.com/developers/pricing)
+- Other tools: [ccusage](https://github.com/ryoppippi/ccusage/blob/main/docs/guide/statusline.md), [ccstatusline](https://github.com/sirmalloc/ccstatusline), [claude-powerline](https://github.com/Owloops/claude-powerline)

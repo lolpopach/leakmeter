@@ -1,0 +1,318 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="729" height="902" viewBox="0 0 729 902" role="img" aria-label="Leakmeter watch dashboard (demo data)">
+<rect x=".5" y=".5" width="728" height="901" rx="8" fill="#16140F" stroke="#4A463C"/>
+<circle cx="20" cy="18" r="5" fill="#D9412B"/><circle cx="37" cy="18" r="5" fill="#6B6659"/><circle cx="54" cy="18" r="5" fill="#6B6659"/>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="14">
+<text x="20.0" y="56" textLength="8.4" fill="#E9E3D6" opacity=".65">$</text>
+<text x="36.8" y="56" textLength="75.6" fill="#E9E3D6" font-weight="700">leakmeter</text>
+<text x="120.8" y="56" textLength="42.0" fill="#E9E3D6" font-weight="700">watch</text>
+<text x="20.0" y="76" textLength="75.6" fill="#7CC7D6" font-weight="700">Leakmeter</text>
+<text x="104.0" y="76" textLength="42.0" fill="#7CC7D6" font-weight="700">Watch</text>
+<text x="154.4" y="76" textLength="33.6" fill="#7CC7D6" font-weight="700">(7d)</text>
+<text x="196.4" y="76" textLength="8.4" fill="#E9E3D6" opacity=".65">·</text>
+<text x="213.2" y="76" textLength="67.2" fill="#E9E3D6" opacity=".65">0-Upload</text>
+<text x="288.8" y="76" textLength="42.0" fill="#E9E3D6" opacity=".65">Local</text>
+<text x="624.8" y="76" textLength="67.2" fill="#E9E3D6" opacity=".65">08:07:39</text>
+<text x="20.0" y="96" textLength="672.0" fill="#E9E3D6" opacity=".65">────────────────────────────────────────────────────────────────────────────────</text>
+<text x="20.0" y="116" textLength="50.4" fill="#E9E3D6" font-weight="700">Limits</text>
+<text x="78.8" y="116" textLength="16.8" fill="#E9E3D6">5h</text>
+<text x="104.0" y="116" textLength="25.2" fill="#E9E3D6">42%</text>
+<text x="137.6" y="116" textLength="58.8" fill="#E9E3D6">(↺2:09)</text>
+<text x="204.8" y="116" textLength="8.4" fill="#E9E3D6">·</text>
+<text x="221.6" y="116" textLength="16.8" fill="#E9E3D6">7d</text>
+<text x="246.8" y="116" textLength="25.2" fill="#E9E3D6">27%</text>
+<text x="280.4" y="116" textLength="67.2" fill="#E9E3D6">(↺3d23h)</text>
+<text x="20.0" y="136" textLength="42.0" fill="#E9E3D6" font-weight="700">Limit</text>
+<text x="70.4" y="136" textLength="50.4" fill="#E9E3D6" font-weight="700">change</text>
+<text x="129.2" y="136" textLength="42.0" fill="#E9E3D6" font-weight="700">after</text>
+<text x="179.6" y="136" textLength="50.4" fill="#E9E3D6" font-weight="700">misses</text>
+<text x="238.4" y="136" textLength="84.0" fill="#E9E3D6" font-weight="700">(observed,</text>
+<text x="330.8" y="136" textLength="25.2" fill="#E9E3D6" font-weight="700">not</text>
+<text x="364.4" y="136" textLength="67.2" fill="#E9E3D6" font-weight="700">causal):</text>
+<text x="440.0" y="136" textLength="33.6" fill="#F0C25A">+8%p</text>
+<text x="482.0" y="136" textLength="16.8" fill="#E9E3D6">(1</text>
+<text x="507.2" y="136" textLength="42.0" fill="#E9E3D6">miss)</text>
+<text x="20.0" y="156" textLength="33.6" fill="#E9E3D6" font-weight="700">Miss</text>
+<text x="62.0" y="156" textLength="58.8" fill="#E9E3D6" font-weight="700">causes:</text>
+<text x="129.2" y="156" textLength="42.0" fill="#E9E3D6">tools</text>
+<text x="179.6" y="156" textLength="8.4" fill="#E9E3D6">2</text>
+<text x="20.0" y="176" textLength="50.4" fill="#E9E3D6" font-weight="700">Fixes:</text>
+<text x="78.8" y="176" textLength="8.4" fill="#E9E3D6">3</text>
+<text x="95.6" y="176" textLength="42.0" fill="#E9E3D6">(sys,</text>
+<text x="146.0" y="176" textLength="50.4" fill="#E9E3D6">tools)</text>
+<text x="204.8" y="176" textLength="8.4" fill="#7CC7D6">→</text>
+<text x="221.6" y="176" textLength="75.6" fill="#7CC7D6">leakmeter</text>
+<text x="305.6" y="176" textLength="25.2" fill="#7CC7D6">fix</text>
+<text x="339.2" y="176" textLength="16.8" fill="#7CC7D6">-i</text>
+<text x="20.0" y="196" textLength="672.0" fill="#E9E3D6" opacity=".65">────────────────────────────────────────────────────────────────────────────────</text>
+<text x="20.0" y="216" textLength="42.0" fill="#7CC7D6" font-weight="700">Cache</text>
+<text x="70.4" y="216" textLength="16.8" fill="#7CC7D6" font-weight="700">by</text>
+<text x="95.6" y="216" textLength="42.0" fill="#7CC7D6" font-weight="700">agent</text>
+<text x="146.0" y="216" textLength="50.4" fill="#7CC7D6" font-weight="700">(first</text>
+<text x="204.8" y="216" textLength="33.6" fill="#7CC7D6" font-weight="700">turn</text>
+<text x="246.8" y="216" textLength="75.6" fill="#7CC7D6" font-weight="700">excluded)</text>
+<text x="36.8" y="236" textLength="50.4" fill="#E9E3D6" font-weight="700">Claude</text>
+<text x="112.4" y="236" textLength="33.6" fill="#E9E3D6">main</text>
+<text x="154.4" y="236" textLength="100.8" fill="#E9E3D6">96.9%(n=420)</text>
+<text x="263.6" y="236" textLength="25.2" fill="#E9E3D6">sub</text>
+<text x="297.2" y="236" textLength="92.4" fill="#E9E3D6">48.2%(n=18)</text>
+<text x="398.0" y="236" textLength="8.4" fill="#E9E3D6">·</text>
+<text x="414.8" y="236" textLength="50.4" fill="#E9E3D6">missed</text>
+<text x="473.6" y="236" textLength="42.0" fill="#E9E3D6">495Kt</text>
+<text x="524.0" y="236" textLength="8.4" fill="#E9E3D6">·</text>
+<text x="540.8" y="236" textLength="50.4" fill="#E9E3D6">writes</text>
+<text x="599.6" y="236" textLength="42.0" fill="#E9E3D6">1.1Mt</text>
+<text x="20.0" y="256" textLength="672.0" fill="#E9E3D6" opacity=".65">────────────────────────────────────────────────────────────────────────────────</text>
+<text x="20.0" y="276" textLength="25.2" fill="#E9E3D6" font-weight="700">Hit</text>
+<text x="53.6" y="276" textLength="33.6" fill="#E9E3D6" font-weight="700">rate</text>
+<text x="95.6" y="276" textLength="42.0" fill="#E9E3D6" font-weight="700">95.1%</text>
+<text x="154.4" y="276" textLength="33.6" fill="#E9E3D6">main</text>
+<text x="196.4" y="276" textLength="42.0" fill="#8CCB7E">96.9%</text>
+<text x="246.8" y="276" textLength="84.0" fill="#8CCB7E">[████████]</text>
+<text x="347.6" y="276" textLength="25.2" fill="#E9E3D6">sub</text>
+<text x="381.2" y="276" textLength="42.0" fill="#F0C25A">48.2%</text>
+<text x="431.6" y="276" textLength="84.0" fill="#E9E3D6">[████░░░░]</text>
+<text x="524.0" y="276" textLength="16.8" fill="#F0C25A">⚠</text>
+<text x="36.8" y="296" textLength="42.0" fill="#E9E3D6" opacity=".65">excl.</text>
+<text x="87.2" y="296" textLength="25.2" fill="#E9E3D6" opacity=".65">1st</text>
+<text x="120.8" y="296" textLength="42.0" fill="#E9E3D6" opacity=".65">turn:</text>
+<text x="171.2" y="296" textLength="33.6" fill="#E9E3D6" opacity=".65">main</text>
+<text x="213.2" y="296" textLength="42.0" fill="#E9E3D6" opacity=".65">n=420</text>
+<text x="263.6" y="296" textLength="8.4" fill="#E9E3D6" opacity=".65">·</text>
+<text x="280.4" y="296" textLength="25.2" fill="#E9E3D6" opacity=".65">sub</text>
+<text x="314.0" y="296" textLength="50.4" fill="#E9E3D6" opacity=".65">n=18/3</text>
+<text x="372.8" y="296" textLength="50.4" fill="#E9E3D6" opacity=".65">chains</text>
+<text x="431.6" y="296" textLength="8.4" fill="#E9E3D6" opacity=".65">·</text>
+<text x="448.4" y="296" textLength="42.0" fill="#E9E3D6" opacity=".65">incl.</text>
+<text x="498.8" y="296" textLength="42.0" fill="#E9E3D6" opacity=".65">42.1%</text>
+<text x="549.2" y="296" textLength="8.4" fill="#E9E3D6" opacity=".65">·</text>
+<text x="566.0" y="296" textLength="33.6" fill="#E9E3D6" opacity=".65">cold</text>
+<text x="608.0" y="296" textLength="58.8" fill="#E9E3D6" opacity=".65">54,000t</text>
+<text x="20.0" y="316" textLength="92.4" fill="#E9E3D6" font-weight="700">Mid-session</text>
+<text x="120.8" y="316" textLength="42.0" fill="#E9E3D6" font-weight="700">busts</text>
+<text x="171.2" y="316" textLength="25.2" fill="#F0C25A">15x</text>
+<text x="204.8" y="316" textLength="33.6" fill="#E9E3D6">(TTL</text>
+<text x="246.8" y="316" textLength="16.8" fill="#E9E3D6">15</text>
+<text x="272.0" y="316" textLength="8.4" fill="#E9E3D6">·</text>
+<text x="288.8" y="316" textLength="50.4" fill="#E9E3D6">Prefix</text>
+<text x="347.6" y="316" textLength="8.4" fill="#E9E3D6">0</text>
+<text x="364.4" y="316" textLength="8.4" fill="#E9E3D6">·</text>
+<text x="381.2" y="316" textLength="42.0" fill="#E9E3D6">Model</text>
+<text x="431.6" y="316" textLength="16.8" fill="#E9E3D6">0)</text>
+<text x="465.2" y="316" textLength="8.4" fill="#E9E3D6">|</text>
+<text x="490.4" y="316" textLength="75.6" fill="#E9E3D6">rewritten</text>
+<text x="574.4" y="316" textLength="67.2" fill="#E9E3D6">495,300t</text>
+<text x="20.0" y="336" textLength="42.0" fill="#E9E3D6" opacity=".65">Cache</text>
+<text x="70.4" y="336" textLength="58.8" fill="#E9E3D6" opacity=".65">writes:</text>
+<text x="137.6" y="336" textLength="33.6" fill="#E9E3D6">cold</text>
+<text x="179.6" y="336" textLength="42.0" fill="#E9E3D6">236Kt</text>
+<text x="230.0" y="336" textLength="8.4" fill="#E9E3D6">·</text>
+<text x="246.8" y="336" textLength="50.4" fill="#E9E3D6">normal</text>
+<text x="305.6" y="336" textLength="42.0" fill="#E9E3D6">379Kt</text>
+<text x="356.0" y="336" textLength="8.4" fill="#E9E3D6">·</text>
+<text x="372.8" y="336" textLength="33.6" fill="#E9E3D6">bust</text>
+<text x="414.8" y="336" textLength="42.0" fill="#E9E3D6">495Kt</text>
+<text x="465.2" y="336" textLength="16.8" fill="#E9E3D6">(7</text>
+<text x="490.4" y="336" textLength="75.6" fill="#E9E3D6">sessions)</text>
+<text x="20.0" y="356" textLength="672.0" fill="#E9E3D6" opacity=".65">────────────────────────────────────────────────────────────────────────────────</text>
+<text x="20.0" y="376" textLength="16.8" fill="#7CC7D6" font-weight="700">7d</text>
+<text x="45.2" y="376" textLength="42.0" fill="#7CC7D6" font-weight="700">trend</text>
+<text x="95.6" y="376" textLength="58.8" fill="#7CC7D6" font-weight="700">(zoomed</text>
+<text x="162.8" y="376" textLength="67.2" fill="#7CC7D6" font-weight="700">85–100%)</text>
+<text x="36.8" y="396" textLength="42.0" fill="#E9E3D6">12-14</text>
+<text x="112.4" y="396" textLength="16.8" fill="#E9E3D6">61</text>
+<text x="137.6" y="396" textLength="42.0" fill="#E9E3D6">turns</text>
+<text x="196.4" y="396" textLength="100.8" fill="#8CCB7E">[███████░░░]</text>
+<text x="322.4" y="396" textLength="42.0" fill="#E9E3D6">96.0%</text>
+<text x="381.2" y="396" textLength="33.6" fill="#F0C25A">bust</text>
+<text x="431.6" y="396" textLength="16.8" fill="#F0C25A">1x</text>
+<text x="36.8" y="416" textLength="42.0" fill="#E9E3D6">12-15</text>
+<text x="112.4" y="416" textLength="16.8" fill="#E9E3D6">61</text>
+<text x="137.6" y="416" textLength="42.0" fill="#E9E3D6">turns</text>
+<text x="196.4" y="416" textLength="100.8" fill="#8CCB7E">[███████░░░]</text>
+<text x="322.4" y="416" textLength="42.0" fill="#E9E3D6">96.0%</text>
+<text x="381.2" y="416" textLength="33.6" fill="#F0C25A">bust</text>
+<text x="431.6" y="416" textLength="16.8" fill="#F0C25A">1x</text>
+<text x="36.8" y="436" textLength="42.0" fill="#E9E3D6">12-16</text>
+<text x="112.4" y="436" textLength="16.8" fill="#E9E3D6">61</text>
+<text x="137.6" y="436" textLength="42.0" fill="#E9E3D6">turns</text>
+<text x="196.4" y="436" textLength="100.8" fill="#8CCB7E">[████████░░]</text>
+<text x="322.4" y="436" textLength="42.0" fill="#E9E3D6">97.4%</text>
+<text x="381.2" y="436" textLength="33.6" fill="#E9E3D6" opacity=".65">bust</text>
+<text x="431.6" y="436" textLength="16.8" fill="#E9E3D6" opacity=".65">0x</text>
+<text x="36.8" y="456" textLength="42.0" fill="#E9E3D6">12-17</text>
+<text x="112.4" y="456" textLength="16.8" fill="#E9E3D6">61</text>
+<text x="137.6" y="456" textLength="42.0" fill="#E9E3D6">turns</text>
+<text x="196.4" y="456" textLength="100.8" fill="#8CCB7E">[███████░░░]</text>
+<text x="322.4" y="456" textLength="42.0" fill="#E9E3D6">96.0%</text>
+<text x="381.2" y="456" textLength="33.6" fill="#F0C25A">bust</text>
+<text x="431.6" y="456" textLength="16.8" fill="#F0C25A">1x</text>
+<text x="36.8" y="476" textLength="42.0" fill="#E9E3D6">12-18</text>
+<text x="112.4" y="476" textLength="16.8" fill="#E9E3D6">61</text>
+<text x="137.6" y="476" textLength="42.0" fill="#E9E3D6">turns</text>
+<text x="196.4" y="476" textLength="100.8" fill="#8CCB7E">[██████░░░░]</text>
+<text x="322.4" y="476" textLength="42.0" fill="#E9E3D6">93.8%</text>
+<text x="381.2" y="476" textLength="33.6" fill="#F0C25A">bust</text>
+<text x="431.6" y="476" textLength="16.8" fill="#F0C25A">2x</text>
+<text x="36.8" y="496" textLength="42.0" fill="#E9E3D6">12-19</text>
+<text x="112.4" y="496" textLength="16.8" fill="#E9E3D6">61</text>
+<text x="137.6" y="496" textLength="42.0" fill="#E9E3D6">turns</text>
+<text x="196.4" y="496" textLength="100.8" fill="#8CCB7E">[████████░░]</text>
+<text x="322.4" y="496" textLength="42.0" fill="#E9E3D6">97.4%</text>
+<text x="381.2" y="496" textLength="33.6" fill="#E9E3D6" opacity=".65">bust</text>
+<text x="431.6" y="496" textLength="16.8" fill="#E9E3D6" opacity=".65">0x</text>
+<text x="36.8" y="516" textLength="42.0" fill="#E9E3D6">12-20</text>
+<text x="112.4" y="516" textLength="16.8" fill="#E9E3D6">82</text>
+<text x="137.6" y="516" textLength="42.0" fill="#E9E3D6">turns</text>
+<text x="196.4" y="516" textLength="100.8" fill="#F0C25A">[███░░░░░░░]</text>
+<text x="322.4" y="516" textLength="42.0" fill="#E9E3D6">89.7%</text>
+<text x="381.2" y="516" textLength="33.6" fill="#F0C25A">bust</text>
+<text x="423.2" y="516" textLength="25.2" fill="#F0C25A">10x</text>
+<text x="20.0" y="536" textLength="672.0" fill="#E9E3D6" opacity=".65">────────────────────────────────────────────────────────────────────────────────</text>
+<text x="20.0" y="556" textLength="42.0" fill="#7CC7D6" font-weight="700">Worst</text>
+<text x="70.4" y="556" textLength="8.4" fill="#7CC7D6" font-weight="700">5</text>
+<text x="87.2" y="556" textLength="67.2" fill="#7CC7D6" font-weight="700">sessions</text>
+<text x="162.8" y="556" textLength="42.0" fill="#7CC7D6" font-weight="700">(anon</text>
+<text x="213.2" y="556" textLength="16.8" fill="#7CC7D6" font-weight="700">ID</text>
+<text x="238.4" y="556" textLength="8.4" fill="#7CC7D6" font-weight="700">·</text>
+<text x="255.2" y="556" textLength="42.0" fill="#7CC7D6" font-weight="700">turns</text>
+<text x="305.6" y="556" textLength="8.4" fill="#7CC7D6" font-weight="700">·</text>
+<text x="322.4" y="556" textLength="50.4" fill="#7CC7D6" font-weight="700">busts)</text>
+<text x="36.8" y="576" textLength="58.8" fill="#E9E3D6">Session</text>
+<text x="104.0" y="576" textLength="16.8" fill="#E9E3D6">#1</text>
+<text x="246.8" y="576" textLength="16.8" fill="#E9E3D6">61</text>
+<text x="272.0" y="576" textLength="42.0" fill="#E9E3D6">turns</text>
+<text x="330.8" y="576" textLength="25.2" fill="#E9E3D6">hit</text>
+<text x="372.8" y="576" textLength="42.0" fill="#E9E3D6">93.8%</text>
+<text x="431.6" y="576" textLength="33.6" fill="#E9E3D6">bust</text>
+<text x="482.0" y="576" textLength="16.8" fill="#E9E3D6">2x</text>
+<text x="532.4" y="576" textLength="42.0" fill="#F0C25A">118Kt</text>
+<text x="36.8" y="596" textLength="58.8" fill="#E9E3D6">Session</text>
+<text x="104.0" y="596" textLength="16.8" fill="#E9E3D6">#2</text>
+<text x="246.8" y="596" textLength="16.8" fill="#E9E3D6">61</text>
+<text x="272.0" y="596" textLength="42.0" fill="#E9E3D6">turns</text>
+<text x="330.8" y="596" textLength="25.2" fill="#E9E3D6">hit</text>
+<text x="372.8" y="596" textLength="42.0" fill="#E9E3D6">96.0%</text>
+<text x="431.6" y="596" textLength="33.6" fill="#E9E3D6">bust</text>
+<text x="482.0" y="596" textLength="16.8" fill="#E9E3D6">1x</text>
+<text x="540.8" y="596" textLength="33.6" fill="#F0C25A">48Kt</text>
+<text x="36.8" y="616" textLength="58.8" fill="#E9E3D6">Session</text>
+<text x="104.0" y="616" textLength="16.8" fill="#E9E3D6">#3</text>
+<text x="246.8" y="616" textLength="16.8" fill="#E9E3D6">61</text>
+<text x="272.0" y="616" textLength="42.0" fill="#E9E3D6">turns</text>
+<text x="330.8" y="616" textLength="25.2" fill="#E9E3D6">hit</text>
+<text x="372.8" y="616" textLength="42.0" fill="#E9E3D6">96.0%</text>
+<text x="431.6" y="616" textLength="33.6" fill="#E9E3D6">bust</text>
+<text x="482.0" y="616" textLength="16.8" fill="#E9E3D6">1x</text>
+<text x="540.8" y="616" textLength="33.6" fill="#F0C25A">48Kt</text>
+<text x="36.8" y="636" textLength="58.8" fill="#E9E3D6">Session</text>
+<text x="104.0" y="636" textLength="16.8" fill="#E9E3D6">#4</text>
+<text x="246.8" y="636" textLength="16.8" fill="#E9E3D6">61</text>
+<text x="272.0" y="636" textLength="42.0" fill="#E9E3D6">turns</text>
+<text x="330.8" y="636" textLength="25.2" fill="#E9E3D6">hit</text>
+<text x="372.8" y="636" textLength="42.0" fill="#E9E3D6">96.0%</text>
+<text x="431.6" y="636" textLength="33.6" fill="#E9E3D6">bust</text>
+<text x="482.0" y="636" textLength="16.8" fill="#E9E3D6">1x</text>
+<text x="540.8" y="636" textLength="33.6" fill="#F0C25A">48Kt</text>
+<text x="36.8" y="656" textLength="58.8" fill="#E9E3D6">Session</text>
+<text x="104.0" y="656" textLength="16.8" fill="#E9E3D6">#5</text>
+<text x="246.8" y="656" textLength="16.8" fill="#E9E3D6">61</text>
+<text x="272.0" y="656" textLength="42.0" fill="#E9E3D6">turns</text>
+<text x="330.8" y="656" textLength="25.2" fill="#E9E3D6">hit</text>
+<text x="372.8" y="656" textLength="42.0" fill="#E9E3D6">96.0%</text>
+<text x="431.6" y="656" textLength="33.6" fill="#E9E3D6">bust</text>
+<text x="482.0" y="656" textLength="16.8" fill="#E9E3D6">1x</text>
+<text x="540.8" y="656" textLength="33.6" fill="#F0C25A">48Kt</text>
+<text x="20.0" y="676" textLength="672.0" fill="#E9E3D6" opacity=".65">────────────────────────────────────────────────────────────────────────────────</text>
+<text x="20.0" y="696" textLength="50.4" fill="#7CC7D6" font-weight="700">Config</text>
+<text x="78.8" y="696" textLength="92.4" fill="#7CC7D6" font-weight="700">diagnostics</text>
+<text x="36.8" y="716" textLength="42.0" fill="#E9E3D6">Grade</text>
+<text x="87.2" y="716" textLength="8.4" fill="#8CCB7E" font-weight="700">A</text>
+<text x="104.0" y="716" textLength="67.2" fill="#E9E3D6">(90/100)</text>
+<text x="179.6" y="716" textLength="8.4" fill="#E9E3D6">·</text>
+<text x="196.4" y="716" textLength="58.8" fill="#E9E3D6">startup</text>
+<text x="263.6" y="716" textLength="50.4" fill="#E9E3D6">4,676t</text>
+<text x="322.4" y="716" textLength="42.0" fill="#E9E3D6">(0.5%</text>
+<text x="372.8" y="716" textLength="16.8" fill="#E9E3D6">of</text>
+<text x="398.0" y="716" textLength="25.2" fill="#E9E3D6">1M)</text>
+<text x="431.6" y="716" textLength="8.4" fill="#E9E3D6">·</text>
+<text x="448.4" y="716" textLength="25.2" fill="#E9E3D6">MCP</text>
+<text x="482.0" y="716" textLength="8.4" fill="#E9E3D6">0</text>
+<text x="36.8" y="736" textLength="50.4" fill="#F0C25A">[WARN]</text>
+<text x="95.6" y="736" textLength="100.8" fill="#E9E3D6">Ever-growing</text>
+<text x="204.8" y="736" textLength="25.2" fill="#E9E3D6">log</text>
+<text x="238.4" y="736" textLength="58.8" fill="#E9E3D6">section</text>
+<text x="305.6" y="736" textLength="8.4" fill="#E9E3D6">—</text>
+<text x="322.4" y="736" textLength="75.6" fill="#E9E3D6">CLAUDE.md</text>
+<text x="406.4" y="736" textLength="8.4" fill="#E9E3D6">&gt;</text>
+<text x="423.2" y="736" textLength="75.6" fill="#E9E3D6">Changelog</text>
+<text x="507.2" y="736" textLength="42.0" fill="#8CCB7E">(save</text>
+<text x="557.6" y="736" textLength="134.4" fill="#8CCB7E">-1,124t/session)</text>
+<text x="95.6" y="756" textLength="8.4" fill="#7CC7D6">→</text>
+<text x="112.4" y="756" textLength="50.4" fill="#E9E3D6">Delete</text>
+<text x="171.2" y="756" textLength="16.8" fill="#E9E3D6">or</text>
+<text x="196.4" y="756" textLength="33.6" fill="#E9E3D6">move</text>
+<text x="238.4" y="756" textLength="25.2" fill="#E9E3D6">old</text>
+<text x="272.0" y="756" textLength="67.2" fill="#E9E3D6">entries;</text>
+<text x="347.6" y="756" textLength="33.6" fill="#E9E3D6">keep</text>
+<text x="389.6" y="756" textLength="33.6" fill="#E9E3D6">only</text>
+<text x="431.6" y="756" textLength="25.2" fill="#E9E3D6">the</text>
+<text x="465.2" y="756" textLength="58.8" fill="#E9E3D6">current</text>
+<text x="532.4" y="756" textLength="42.0" fill="#E9E3D6">state</text>
+<text x="36.8" y="776" textLength="50.4" fill="#F0C25A">[WARN]</text>
+<text x="95.6" y="776" textLength="75.6" fill="#E9E3D6">Duplicate</text>
+<text x="179.6" y="776" textLength="42.0" fill="#E9E3D6">rules</text>
+<text x="230.0" y="776" textLength="8.4" fill="#E9E3D6">—</text>
+<text x="246.8" y="776" textLength="84.0" fill="#E9E3D6">CLAUDE.md:</text>
+<text x="339.2" y="776" textLength="16.8" fill="#E9E3D6">"-</text>
+<text x="364.4" y="776" textLength="92.4" fill="#E9E3D6">2026-02-14:</text>
+<text x="465.2" y="776" textLength="67.2" fill="#E9E3D6">Finished</text>
+<text x="540.8" y="776" textLength="33.6" fill="#E9E3D6">task</text>
+<text x="582.8" y="776" textLength="8.4" fill="#E9E3D6">2</text>
+<text x="599.6" y="776" textLength="25.2" fill="#E9E3D6">and</text>
+<text x="633.2" y="776" textLength="42.0" fill="#E9E3D6">wrote</text>
+<text x="683.6" y="776" textLength="8.4" fill="#E9E3D6">…</text>
+<text x="95.6" y="796" textLength="8.4" fill="#7CC7D6">→</text>
+<text x="112.4" y="796" textLength="33.6" fill="#E9E3D6">Keep</text>
+<text x="154.4" y="796" textLength="33.6" fill="#E9E3D6">them</text>
+<text x="196.4" y="796" textLength="16.8" fill="#E9E3D6">in</text>
+<text x="221.6" y="796" textLength="25.2" fill="#E9E3D6">one</text>
+<text x="255.2" y="796" textLength="42.0" fill="#E9E3D6">place</text>
+<text x="305.6" y="796" textLength="92.4" fill="#E9E3D6">(`leakmeter</text>
+<text x="406.4" y="796" textLength="25.2" fill="#E9E3D6">fix</text>
+<text x="440.0" y="796" textLength="75.6" fill="#E9E3D6">--apply`)</text>
+<text x="36.8" y="816" textLength="50.4" fill="#F0C25A">[WARN]</text>
+<text x="95.6" y="816" textLength="75.6" fill="#E9E3D6">Time/date</text>
+<text x="179.6" y="816" textLength="42.0" fill="#E9E3D6">value</text>
+<text x="230.0" y="816" textLength="33.6" fill="#E9E3D6">that</text>
+<text x="272.0" y="816" textLength="50.4" fill="#E9E3D6">breaks</text>
+<text x="330.8" y="816" textLength="25.2" fill="#E9E3D6">the</text>
+<text x="364.4" y="816" textLength="42.0" fill="#E9E3D6">cache</text>
+<text x="414.8" y="816" textLength="8.4" fill="#E9E3D6">—</text>
+<text x="431.6" y="816" textLength="75.6" fill="#E9E3D6">CLAUDE.md</text>
+<text x="515.6" y="816" textLength="151.2" fill="#E9E3D6">(dynamic/timestamp</text>
+<text x="675.2" y="816" textLength="16.8" fill="#E9E3D6">m…</text>
+<text x="95.6" y="836" textLength="8.4" fill="#7CC7D6">→</text>
+<text x="112.4" y="836" textLength="33.6" fill="#E9E3D6">Date</text>
+<text x="154.4" y="836" textLength="42.0" fill="#E9E3D6">only:</text>
+<text x="204.8" y="836" textLength="50.4" fill="#E9E3D6">ignore</text>
+<text x="263.6" y="836" textLength="8.4" fill="#E9E3D6">·</text>
+<text x="280.4" y="836" textLength="33.6" fill="#E9E3D6">time</text>
+<text x="322.4" y="836" textLength="16.8" fill="#E9E3D6">of</text>
+<text x="347.6" y="836" textLength="33.6" fill="#E9E3D6">day:</text>
+<text x="389.6" y="836" textLength="84.0" fill="#E9E3D6">`leakmeter</text>
+<text x="482.0" y="836" textLength="25.2" fill="#E9E3D6">fix</text>
+<text x="515.6" y="836" textLength="67.2" fill="#E9E3D6">--apply`</text>
+<text x="20.0" y="856" textLength="672.0" fill="#E9E3D6" opacity=".65">────────────────────────────────────────────────────────────────────────────────</text>
+<text x="20.0" y="876" textLength="25.2" fill="#E9E3D6" opacity=".65">[f]</text>
+<text x="53.6" y="876" textLength="25.2" fill="#E9E3D6" opacity=".65">fix</text>
+<text x="87.2" y="876" textLength="58.8" fill="#E9E3D6" opacity=".65">preview</text>
+<text x="162.8" y="876" textLength="25.2" fill="#E9E3D6" opacity=".65">[s]</text>
+<text x="196.4" y="876" textLength="50.4" fill="#E9E3D6" opacity=".65">skills</text>
+<text x="263.6" y="876" textLength="25.2" fill="#E9E3D6" opacity=".65">[u]</text>
+<text x="297.2" y="876" textLength="33.6" fill="#E9E3D6" opacity=".65">undo</text>
+<text x="347.6" y="876" textLength="25.2" fill="#E9E3D6" opacity=".65">[r]</text>
+<text x="381.2" y="876" textLength="58.8" fill="#E9E3D6" opacity=".65">refresh</text>
+<text x="456.8" y="876" textLength="25.2" fill="#E9E3D6" opacity=".65">[q]</text>
+<text x="490.4" y="876" textLength="33.6" fill="#E9E3D6" opacity=".65">quit</text>
+</g>
+</svg>

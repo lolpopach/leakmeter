@@ -252,7 +252,7 @@ export function renderWatchFrame(snapshot, options = {}) {
         fitLine(
           `${c.bold(L("미스 직후 한도 변화(관찰, 인과 아님):", "Limit change after misses (observed, not causal):"))} ` +
             c.yellow(`+${limitSummary.missWindowDeltaPct}%p`) +
-            L(` (${limitSummary.missEvents}회 미스)`, ` (${limitSummary.missEvents} misses)`),
+            L(` (${limitSummary.missEvents}회 미스)`, ` (${limitSummary.missEvents} miss${limitSummary.missEvents === 1 ? "" : "es"})`),
           width,
         ),
       );
@@ -398,13 +398,13 @@ export function renderWatchFrame(snapshot, options = {}) {
       const mStr = a.mainCacheHitRatePct !== null ? `${a.mainCacheHitRatePct}%` : "--";
       const sStr = a.subagentCacheHitRatePct !== null ? `${a.subagentCacheHitRatePct}%` : "--";
       const missedStr = isSubscriber
-        ? `${(a.missedSavingsTokens ?? 0).toLocaleString()}t`
+        ? formatCompactTokens(a.missedSavingsTokens ?? 0)
         : a.missedSavingsUsd !== null
           ? `$${a.missedSavingsUsd.toFixed(2)}${a.unverifiedMissedTokens > 0 ? `+${a.unverifiedMissedTokens.toLocaleString()}t` : ""}`
           : `${(a.missedSavingsTokens ?? 0).toLocaleString()}t${L("(미확인)", " (unverified)")}`;
       const writeStr = isSubscriber
         ? a.writeSurchargeStatus === "surcharge"
-          ? `${(a.cacheCreationTokens ?? 0).toLocaleString()}t${L("쓰기", " written")}`
+          ? formatCompactTokens(a.cacheCreationTokens ?? 0)
           : surchargeLabel(a.writeSurchargeLabelKo)
         : surchargeLabel(a.writeSurchargeLabelKo);
       lines.push(
