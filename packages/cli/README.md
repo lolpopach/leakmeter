@@ -9,7 +9,7 @@
 Claude Code shows the cache hit rate of your main conversation, but leaves out your subagents. Leakmeter measures both, names the cause of each miss, and helps you fix the ones you can.
 
 - **Local only.** No uploads, no telemetry, no runtime dependencies.
-- **Asks first.** You see a diff for each change, and everything can be undone.
+- **Asks first.** You can see a diff before each change, and undo it with one command.
 
 ## Quick start
 
@@ -29,7 +29,7 @@ leakmeter init
 | `leakmeter init` | Set up the status line and review fixes, step by step |
 | `leakmeter watch` | Live dashboard |
 | `leakmeter fix` | Explain cache misses. Add `-i` to review fixes, `--undo` to revert |
-| `leakmeter skills` | Find skills and MCP servers you never use |
+| `leakmeter skills` | Find skills and MCP servers you have not used lately |
 | `leakmeter doctor` | Print a checkup prompt for Claude. Add `--install-skill` to get `/leakmeter-doctor` |
 | `leakmeter report` | Cache report per agent and project. Add `--json` for scripts |
 | `leakmeter .` | One-time scan of the current project |
@@ -39,6 +39,8 @@ Run any command with `--help` for its options. Add `--lang ko` for Korean.
 ## Privacy
 
 Leakmeter makes no network requests. It reads session logs and config files on your machine, and keeps token counts, timestamps, IDs, project paths, and model, tool and skill names in `~/.cache/leakmeter`. It never saves or prints your prompts or the model's replies.
+
+If `~/.claude.json` holds a GitHub token in plain text, Leakmeter runs `gh auth token` to see if the two match. It never saves or sends the result.
 
 `fix` saves full copies of the files it changes in `.leakmeter-backup/`, which git ignores. If a file held a token, so does its backup.
 
