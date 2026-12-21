@@ -22,7 +22,7 @@ Leakmeter by ERA — Claude Code·Codex·OpenCode의 프롬프트 캐시 누수(
 - 메뉴바 앱 보류. T3 Code는 상태줄을 못 그려서 프로젝트 스크립트 버튼(`leakmeter watch .`)으로 연결
 
 ## 지금 상태
-- npm `leakmeter` 0.2.0 배포(CI). 이후 1·2차 병렬 안전성 감사(10개 에이전트: Claude + Gemini 교차 점검)에서 찾은 결함 전량 수정 완료(로컬 `leakmeter-v0.1`, 테스트 34개 파일 175/175 통과). **0.2.1 배포 전까지는 로컬 브랜치 기준, npm 0.2.0 `--apply`는 수정 전 상태**
+- npm `leakmeter` 0.2.1 배포(CI). 1·2차 병렬 안전성 감사(10개 에이전트: Claude + Gemini 교차 점검) 결함 전량 수정, MVP 1단계(`init`·`fix -i`), T3 Code 구독자 텔레메트리(`~/.t3/caches/claudeAgent.json` 비-PII `usageLimits` 폴백 + JSONL `login` 인증 감지 + `message.diagnostics.cache_miss_reason`, 파싱 캐시 v7), 테스트 34개 파일 175/175 통과 포함
 - `watch` 설정 진단은 항목마다 쉬운 설명 + "→ 할 일" 표시
 - T3 Code 실측 완료(2026-12-21): `claudeAgent`(`claude-haiku-5-5`) 라이브 1턴 기준 `5h 27% · 7d 7%`, 구독자 모드(`$` 숨김), 서버측 `messages_changed`(1건, 44,127t) 출력 확인
 - 미검증: 실제 Orca 앱 내 플러그인 로딩, 터미널 TUI `statusLine` 훅 직접 호출 수신(`rate_limits`/`prompt_cache`)
