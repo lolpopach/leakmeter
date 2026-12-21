@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { applyDietToProject, undoLastDiet } from "../packages/cli/src/applyDiet.mjs";
 import { applyRemediationPlan, undoGlobalFixes } from "../packages/cli/src/remediate.mjs";
 
+const GH_LOGIN = { ghPath: "/usr/bin/gh", token: `gho_${"A".repeat(30)}` };
+
 const steps = (tag: string) =>
   ["## Release Workflow", ...Array.from({ length: 50 }, (_, i) => `${i + 1}. ${tag} release step ${i} with some words`)].join("\n");
 
@@ -33,7 +35,7 @@ function reset() {
   put(path.join(repo, "docs/INDEX.md"), "# Mine\n- hand written\n");
   put(path.join(repo, "docs/context-archive.md"), "# Old\n- keep me\n");
   put(path.join(repo, ".claude/skills/release-workflow/SKILL.md"), "my own skill\n");
-  put(path.join(home, ".claude.json"), JSON.stringify({ mcpServers: { github: { type: "http", url: "https://x/", headers: { Authorization: `Bearer gho_${"A".repeat(30)}` } } } }));
+  put(path.join(home, ".claude.json"), JSON.stringify({ mcpServers: { github: { type: "http", url: "https://api.githubcopilot.com/mcp/", headers: { Authorization: `Bearer gho_${"A".repeat(30)}` } } } }));
   put(path.join(home, ".claude/settings.json"), '{"theme":"dark"}');
 }
 
@@ -81,7 +83,7 @@ describe("apply never loses text and undo is exact", () => {
   it("rolls everything back when a write fails half way", () => {
     fs.chmodSync(path.join(repo, "CLAUDE.md"), 0o444);
     const before = snapshot(root);
-    expect(() => applyRemediationPlan(repo, { homeDir: home, global: true, hasGhCli: true })).toThrow(/rolled back/);
+    expect(() => applyRemediationPlan(repo, { homeDir: home, global: true, ghLogin: GH_LOGIN })).toThrow(/rolled back/);
     expect(snapshot(root)).toEqual(before);
   });
 });
@@ -93,7 +95,7 @@ it("recovers from being killed at any write, during apply or undo", { timeout: 6
     let n = 1;
     for (; n < 200; n += 3) {
       reset();
-      if (op === "undo") applyRemediationPlan(repo, { homeDir: home, global: true, hasGhCli: true });
+      if (op === "undo") applyRemediationPlan(repo, { homeDir: home, global: true, ghLogin: GH_LOGIN });
       const res = spawnSync(process.execPath, ["--no-warnings", child, op, repo, home, String(n)]);
       if (res.status === 42) break;
       expect(res.signal).toBe("SIGKILL");

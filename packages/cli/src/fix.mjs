@@ -79,7 +79,7 @@ function collectVolatileFindings(absRoot) {
         key: m.key,
         ruleId: m.ruleId,
         impact: m.impact ?? "high",
-        autoFixable: isClaudeMd,
+        autoFixable: isClaudeMd && m.movable,
       });
     }
   }
@@ -677,7 +677,9 @@ export function buildFixReport(options = {}) {
     projectOnly: Boolean(options.projectOnly),
     includeLowImpact: Boolean(options.includeLowImpact),
     days,
-    hasGhCli: options.hasGhCli,
+    ghLogin: options.ghLogin,
+    claudeProjectsDir: options.claudeProjectsDir,
+    parseCacheDir: options.cacheDir,
   });
 
   return {

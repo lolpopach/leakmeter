@@ -1,11 +1,13 @@
 import { isUtf8 } from "node:buffer";
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   estimateTokens,
   findVolatileCacheBreakerLines,
-  parseSections,
+  sectionsWithText,
 } from "./scanner.mjs";
 
 export const BACKUP_ROOT = ".leakmeter-backup";
@@ -69,88 +71,86 @@ export function assertInsideRoot(absRoot, candidatePath) {
   return resolved;
 }
 
+/** Folder and `name:` of a generated skill: lowercase ASCII, digits and single hyphens. */
 export function toSlug(input) {
-  return (
-    String(input || "section")
-      .toLowerCase()
-      .replace(/[^a-z0-9가-힣\s-]/g, "")
-      .trim()
-      .replace(/\s+/g, "-")
-      .slice(0, 40) || "section"
-  );
+  const text = String(input || "section");
+  const slug = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, "")
+    .replace(/[\s-]+/g, "-")
+    .replace(/^-/, "")
+    .slice(0, 40)
+    .replace(/-$/, "");
+  return /[a-z]/.test(slug) ? slug : `section-${sha256(text).slice(0, 8)}`;
 }
 
-export function splitMarkdownSectionsWithText(content, fileName) {
-  const parsedMeta = parseSections(content, fileName);
-  const lines = content.split(/\r?\n/);
-  const blocks = [];
-  let inFence = false;
-  let heading = "(Preamble)";
-  let curLines = [];
-
-  const flush = () => {
-    if (!curLines.some((l) => l.trim().length > 0)) return;
-    const text = curLines.join("\n");
-    const idx = blocks.length;
-    const meta = parsedMeta[idx] ?? {
-      fileName,
-      heading,
-      tokens: estimateTokens(text),
-      lines: curLines.length,
-      hasLargeCodeBlock: false,
-      looksLikeChangelog: false,
-      isProtectedCore: false,
-    };
-    blocks.push({ ...meta, text });
-  };
-
-  for (const line of lines) {
-    if (/^(?:```|~~~)/.test(line.trim())) {
-      inFence = !inFence;
-      curLines.push(line);
-      continue;
-    }
-    if (!inFence) {
-      const m = line.match(/^(#{1,3})\s+(.+)$/);
-      if (m) {
-        flush();
-        heading = m[2].trim();
-        curLines = [line];
-        continue;
-      }
-    }
-    curLines.push(line);
-  }
-  flush();
-  return blocks;
+/** GitHub-style heading anchor. */
+export function toAnchor(heading) {
+  return heading
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+    .replace(/\s/g, "-");
 }
+
+export const isMovable = (sec) =>
+  !sec.isProtectedCore &&
+  sec.tokens > estimateTokens(archivePointer(sec)) + 25 && // the pointer that replaces it must be smaller
+  (sec.looksLikeChangelog || sec.hasLargeCodeBlock || sec.tokens >= 500);
 
 /**
- * Deduplicate repeated non-code prose lines (>=24 chars) while NEVER deleting fenced code blocks
- * or emitting dangling archive pointers for content that was not actually archived.
+ * Sections as units that can move without breaking the outline: a heading takes its
+ * sub-headings along, and stays when one of them has to stay.
  */
-export function dedupeProseLinesPreservingCode(text) {
-  const out = [];
-  const seenNorm = new Set();
-  let inFence = false;
-
-  for (const line of text.split(/\r?\n/)) {
-    if (/^(?:```|~~~)/.test(line.trim())) {
-      inFence = !inFence;
-      out.push(line);
-      continue;
+export function splitMarkdownSectionsWithText(content, fileName) {
+  const sections = sectionsWithText(content, fileName);
+  const units = [];
+  const title = sections.find((s) => s.level > 0);
+  for (let i = 0; i < sections.length; i++) {
+    // The first heading, when it is a "#", is the title of the document: it stays.
+    const sec = sections[i] === title && title.level === 1 ? { ...title, isProtectedCore: true } : sections[i];
+    let end = i + 1;
+    while (sec.level > 0 && end < sections.length && sections[end].level > sec.level) end++;
+    const children = sections.slice(i + 1, end);
+    if (children.length === 0 || sec.isProtectedCore) units.push(sec);
+    else if (sec.level === 1 || children.some((c) => c.isProtectedCore)) {
+      units.push({ ...sec, isProtectedCore: true });
+    } else {
+      const all = [sec, ...children];
+      const text = all.map((s) => s.text).join("\n");
+      units.push({
+        ...sec,
+        text,
+        tokens: estimateTokens(text),
+        lines: all.reduce((n, s) => n + s.lines, 0),
+        hasLargeCodeBlock: all.some((s) => s.hasLargeCodeBlock),
+      });
+      i = end - 1;
     }
-    if (inFence) {
-      out.push(line);
-      continue;
-    }
-    const norm = line.trim().replace(/^[-*•]\s+/, "").toLowerCase();
-    if (norm.length >= 24 && seenNorm.has(norm)) continue;
-    if (norm.length >= 24) seenNorm.add(norm);
-    out.push(line);
   }
+  return units;
+}
 
-  return out.join("\n");
+/** Removes 1-based line numbers, leaving every other byte alone. */
+export function dropLines(content, lineNumbers) {
+  return (content.match(/[^\n]*\n|[^\n]+$/g) ?? [])
+    .filter((_, i) => !lineNumbers.has(i + 1))
+    .join("");
+}
+
+/** Block text without surrounding blank lines; indentation of the first line stays. */
+export const tidyBlock = (text) => text.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
+
+const POINTER_HEADING = "## On-Demand Context (`@docs/` / `.claude/skills/`)";
+
+/** Joins kept blocks and adds pointers, extending the pointer list of an earlier run. */
+export function joinWithPointers(blocks, pointers) {
+  const kept = blocks.map(tidyBlock).filter(Boolean);
+  if (pointers.length > 0) {
+    const at = kept.findIndex((b) => b.startsWith("## On-Demand Context"));
+    if (at >= 0) kept[at] = [kept[at], ...pointers].join("\n");
+    else kept.push([POINTER_HEADING, ...pointers].join("\n"));
+  }
+  return `${kept.join("\n\n")}\n`;
 }
 
 /** Existing index files belong to the user: add rows, never replace. */
@@ -170,11 +170,53 @@ export function mergeArchiveIndex(existing, rows) {
   return existing.trim() ? `${existing.trimEnd()}\n\n${table}` : table;
 }
 
-/** Keep a CRLF file CRLF. */
-export function matchEol(original, text) {
-  return /\r\n/.test(original) && !/(^|[^\r])\n/.test(original)
-    ? text.replace(/\r?\n/g, "\r\n")
-    : text;
+/** Keep a CRLF file CRLF, and a byte order mark in place. */
+export function matchFormat(original, text) {
+  const bom = original.startsWith("\uFEFF") && !text.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const crlf = /\r\n/.test(original) && !/(^|[^\r])\n/.test(original);
+  return bom + (crlf ? text.replace(/\r?\n/g, "\r\n") : text);
+}
+
+/** Counts of non-empty lines, ignoring trailing whitespace. */
+function countLines(texts) {
+  const counts = new Map();
+  for (const text of texts) {
+    for (const raw of text.replace(/^\uFEFF/, "").split("\n")) {
+      const line = raw.trimEnd();
+      if (line) counts.set(line, (counts.get(line) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+/** ~/.claude is shared by every project: project fixes must not touch it. */
+export function isHomeDir(absRoot, homeDir = os.homedir()) {
+  return fs.existsSync(homeDir) && fs.realpathSync(homeDir) === absRoot;
+}
+
+export const archivePointer = (sec) =>
+  `- **${sec.heading}** (${sec.tokens.toLocaleString()}t archived) → \`@docs/context-archive.md#${toAnchor(sec.heading)}\``;
+
+function gitIgnored(absRoot, rels) {
+  try {
+    const out = execFileSync("git", ["-C", absRoot, "check-ignore", "--", ...rels], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 3000,
+    });
+    return new Set(out.split("\n").filter(Boolean));
+  } catch {
+    return new Set(); // nothing ignored, no git, or not a repository
+  }
+}
+
+/**
+ * Text may only move between files git treats alike: private text must not reach a commit,
+ * and text the team shares must not end up in a file git leaves out.
+ */
+export function canMoveText(absRoot, fromRel, toRels) {
+  const ignored = gitIgnored(absRoot, [fromRel, ...toRels]);
+  return toRels.every((to) => ignored.has(to) === ignored.has(fromRel));
 }
 
 /**
@@ -183,6 +225,43 @@ export function matchEol(original, text) {
  * If `fn` throws, everything it did is rolled back and the error is rethrown.
  */
 export function withSnapshot(absRoot, kind, fn) {
+  return withLock(absRoot, () => runInSnapshot(absRoot, kind, fn));
+}
+
+/** One apply or undo at a time per folder. A lock left by a dead process is taken over. */
+export function withLock(target, fn) {
+  const lock = path.join(os.tmpdir(), `leakmeter-${sha256(target).slice(0, 16)}.lock`);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
+      break;
+    } catch (err) {
+      if (err.code !== "EEXIST" || attempt > 2) throw err;
+      let alive = true;
+      try {
+        const pid = Number(fs.readFileSync(lock, "utf8"));
+        // An empty lock was created a moment ago by a process that has not written its id yet.
+        if (pid > 0) process.kill(pid, 0);
+        else alive = Date.now() - fs.statSync(lock).mtimeMs < 5000;
+      } catch (e) {
+        alive = e.code === "EPERM";
+      }
+      if (alive) throw new Error("Another leakmeter is changing these files. Try again when it is done.");
+      fs.rmSync(lock, { force: true });
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      fs.rmSync(lock, { force: true });
+    } catch {
+      // The work itself is done; the next run takes over the lock of a dead process.
+    }
+  }
+}
+
+function runInSnapshot(absRoot, kind, fn) {
   const { backupRelDir, backupAbsDir, backupFilesDir } =
     createBackupSnapshotDir(absRoot);
   const manifest = {
@@ -193,6 +272,8 @@ export function withSnapshot(absRoot, kind, fn) {
     createdFiles: [],
     createdDirs: [],
     movedDirs: [],
+    beforeHashes: {},
+    modes: {}, // rel -> [before, after]
     afterHashes: {}, // rel -> every content leakmeter wrote; anything else is a user edit
   };
   const save = () =>
@@ -211,9 +292,21 @@ export function withSnapshot(absRoot, kind, fn) {
   const snap = {
     backupRelDir,
     /** Returns true when the file already existed before this snapshot. */
-    write(relPath, text) {
-      const rel = relPath.replace(/\\/g, "/");
-      const abs = assertInsideRoot(absRoot, path.join(absRoot, rel));
+    write(relPath, text, { modeFrom, expected } = {}) {
+      const abs = assertInsideRoot(absRoot, path.join(absRoot, relPath));
+      // The real path: a symlink and its target are one file and need one backup.
+      const rel = path
+        .relative(absRoot, fs.existsSync(abs) ? fs.realpathSync.native(abs) : abs)
+        .replace(/\\/g, "/");
+      if (expected !== undefined && fs.readFileSync(abs, "utf8") !== expected) {
+        throw new Error(`${rel} was changed by another program meanwhile.`);
+      }
+      let mode;
+      if (modeFrom) {
+        // Text from a private file must not become readable by others at its new place.
+        const source = fs.statSync(path.join(absRoot, modeFrom)).mode & 0o666;
+        mode = source & (fs.existsSync(abs) ? fs.statSync(abs).mode : 0o666 & ~process.umask());
+      }
       if (!manifest.afterHashes[rel]) {
         if (fs.existsSync(abs)) {
           const bytes = fs.readFileSync(abs);
@@ -222,7 +315,10 @@ export function withSnapshot(absRoot, kind, fn) {
           }
           const dest = path.join(backupFilesDir, rel);
           fs.mkdirSync(path.dirname(dest), { recursive: true });
-          fs.copyFileSync(abs, dest);
+          fs.writeFileSync(dest, bytes, { mode: 0o600, flush: true });
+          const before = fs.statSync(abs).mode & 0o777;
+          manifest.modes[rel] = [before, mode ?? before];
+          manifest.beforeHashes[rel] = sha256(bytes);
           manifest.backedUpFiles.push(rel);
         } else {
           manifest.createdFiles.push(rel);
@@ -233,8 +329,20 @@ export function withSnapshot(absRoot, kind, fn) {
       manifest.afterHashes[rel].push(sha256(text));
       save();
       fs.mkdirSync(path.dirname(abs), { recursive: true });
-      writeFileAtomic(abs, text);
+      writeFileAtomic(abs, text, mode);
       return manifest.backedUpFiles.includes(rel);
+    },
+    /** Throws (and so rolls back) unless every line of the changed Markdown files still exists somewhere. */
+    assertNothingLost() {
+      const isMd = (rel) => /\.md$/i.test(rel);
+      const before = countLines(
+        manifest.backedUpFiles.filter(isMd).map((rel) => fs.readFileSync(path.join(backupFilesDir, rel), "utf8")),
+      );
+      const after = countLines(
+        Object.keys(manifest.afterHashes).filter(isMd).map((rel) => fs.readFileSync(path.join(absRoot, rel), "utf8")),
+      );
+      const lost = [...before].filter(([line, n]) => (after.get(line) ?? 0) < n).length;
+      if (lost > 0) throw new Error(`Safety check failed: ${lost} line(s) would have been lost.`);
     },
     moveDir(fromRel, toRel) {
       const from = assertInsideRoot(absRoot, path.join(absRoot, fromRel));
@@ -254,7 +362,7 @@ export function withSnapshot(absRoot, kind, fn) {
     return fn(snap);
   } catch (err) {
     try {
-      undoLastDiet(absRoot);
+      undoLastSnapshot(absRoot);
     } catch (undoErr) {
       err.message += ` (automatic rollback failed: ${undoErr.message}; originals are in ${backupRelDir}/files)`;
       throw err;
@@ -270,6 +378,9 @@ export function withSnapshot(absRoot, kind, fn) {
  */
 export function applyDietToProject(targetDir = ".", scanResult) {
   const absRoot = fs.realpathSync(path.resolve(targetDir));
+  if (isHomeDir(absRoot)) {
+    throw new Error("This is your home folder, not a project. Nothing was changed.");
+  }
   const candidates = ["CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"];
   const primaryRel = candidates.find((rel) =>
     fs.existsSync(path.join(absRoot, rel)),
@@ -286,49 +397,29 @@ export function applyDietToProject(targetDir = ".", scanResult) {
   const beforeTokens = estimateTokens(originalContent);
 
   const sections = splitMarkdownSectionsWithText(originalContent, primaryRel);
-  const keptBlocks = [];
-  const offloadedSections = [];
-
-  for (const sec of sections) {
-    if (
-      !sec.isProtectedCore &&
-      (sec.looksLikeChangelog || sec.hasLargeCodeBlock || sec.tokens >= 500)
-    ) {
-      offloadedSections.push(sec);
-    } else if (sec.isProtectedCore) {
-      // Never mutate or trim protected core sections.
-      keptBlocks.push(sec.text.trim());
-    } else {
-      keptBlocks.push(dedupeProseLinesPreservingCode(sec.text.trim()));
-    }
-  }
-
   const docsIndexRel = "docs/INDEX.md";
   const docsArchiveRel = "docs/context-archive.md";
-  const pointerBlock =
+  const movable = sections.filter(isMovable);
+  const offloadedSections =
+    movable.length > 0 && canMoveText(absRoot, primaryRel, [docsArchiveRel, docsIndexRel]) ? movable : [];
+  const slimContent =
     offloadedSections.length > 0
-      ? [
-          "## On-Demand Context (`@docs/` / `.claude/rules/`)",
-          ...offloadedSections.map(
-            (s) =>
-              `- **${s.heading}** (${s.tokens.toLocaleString()}t archived) → \`@docs/context-archive.md#${toSlug(s.heading)}\``,
+      ? matchFormat(
+          originalContent,
+          joinWithPointers(
+            sections.filter((s) => !isMovable(s)).map((s) => s.text),
+            offloadedSections.map(archivePointer),
           ),
-        ].join("\n")
-      : "";
-
-  const combinedSlim = [...keptBlocks, pointerBlock]
-    .filter(Boolean)
-    .join("\n\n")
-    .trim();
-  const slimContent = `${combinedSlim}\n`;
+        )
+      : originalContent;
   const afterTokens = estimateTokens(slimContent);
 
   const modifiedFiles = [];
   const createdFiles = [];
 
   const backupDir = withSnapshot(absRoot, "legacy_apply", (snap) => {
-    const write = (rel, text) =>
-      (snap.write(rel, text) ? modifiedFiles : createdFiles).push(rel);
+    const write = (rel, text, options) =>
+      (snap.write(rel, text, options) ? modifiedFiles : createdFiles).push(rel);
 
     // Archive before slimming, so the text is never missing from both places.
     if (offloadedSections.length > 0) {
@@ -338,8 +429,9 @@ export function applyDietToProject(targetDir = ".", scanResult) {
         `${[
           existingArchive.trimEnd() ||
             `# Context Archive (offloaded from ${primaryRel})`,
-          ...offloadedSections.map((s) => s.text.trim()),
+          ...offloadedSections.map((s) => tidyBlock(s.text)),
         ].join("\n\n")}\n`,
+        { modeFrom: primaryRel },
       );
       write(
         docsIndexRel,
@@ -352,13 +444,14 @@ export function applyDietToProject(targetDir = ".", scanResult) {
         ),
       );
     }
-    write(primaryRel, matchEol(originalContent, slimContent));
+    if (slimContent !== originalContent) {
+      write(primaryRel, slimContent, { expected: originalContent });
+    }
+    snap.assertNothingLost();
 
-    for (const [name, obj] of Object.entries(scanResult?.mcpProfiles ?? {})) {
-      write(
-        path.join(".claude", "mcp-profiles", name),
-        `${JSON.stringify(obj, null, 2)}\n`,
-      );
+    for (const [name, obj] of Object.entries(scanResult?.projectMcpProfiles ?? {})) {
+      const rel = path.join(".claude", "mcp-profiles", name);
+      if (!fs.existsSync(path.join(absRoot, rel))) write(rel, `${JSON.stringify(obj, null, 2)}\n`);
     }
     return snap.backupRelDir;
   });
@@ -380,6 +473,43 @@ export function applyDietToProject(targetDir = ".", scanResult) {
  */
 export function undoLastDiet(targetDir = ".") {
   const absRoot = fs.realpathSync(path.resolve(targetDir));
+  return withLock(absRoot, () => undoLastSnapshot(absRoot));
+}
+
+const STAMP_RE = /^\d{4}-\d{2}-\d{2}T[\dZ-]+$/;
+
+/**
+ * A manifest can arrive inside a cloned repository, so it is untrusted: only the kinds of
+ * files leakmeter itself changes are accepted, never .git, scripts or package files.
+ */
+function readManifest(manifestPath, snapshot) {
+  let manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  } catch {
+    manifest = null;
+  }
+  const list = (key) => manifest?.[key] ?? [];
+  const parts = (rel) => (typeof rel === "string" ? rel.split(/[\\/]/) : [".."]);
+  const isPlainPath = (rel) =>
+    !path.isAbsolute(String(rel)) && !parts(rel).some((s) => s === ".." || s.toLowerCase() === ".git");
+  const isOurFile = (rel) =>
+    isPlainPath(rel) && (/\.md$/i.test(rel) || /^\.claude[\\/]mcp-profiles[\\/][\w.-]+\.json$/.test(rel) || /^\.?mcp\.json$/.test(rel));
+  const isSkillDir = (rel) =>
+    isPlainPath(rel) && /^\.claude[\\/](?:skills|skills\.disabled|\.disabled|skills[\\/]\.disabled)[\\/][^\\/]+$/.test(rel);
+  const ok =
+    ["backedUpFiles", "createdFiles", "createdDirs", "movedDirs"].every((k) => Array.isArray(list(k))) &&
+    Array.isArray(manifest?.backedUpFiles) &&
+    [...list("backedUpFiles"), ...list("createdFiles"), ...Object.keys(manifest.afterHashes ?? {})].every(isOurFile) &&
+    list("createdDirs").every(isPlainPath) &&
+    list("movedDirs").every((m) => isSkillDir(m?.from) && isSkillDir(m?.to));
+  if (!ok) {
+    throw new Error(`Not undone: ${snapshot}/manifest.json is damaged or was not written by leakmeter. Nothing was changed.`);
+  }
+  return manifest;
+}
+
+function undoLastSnapshot(absRoot) {
   const candidates = [];
 
   for (const rootName of [BACKUP_ROOT, LEGACY_BACKUP_ROOT]) {
@@ -387,7 +517,7 @@ export function undoLastDiet(targetDir = ".") {
     if (!fs.existsSync(rootAbs)) continue;
     const stamps = fs
       .readdirSync(rootAbs, { withFileTypes: true })
-      .filter((d) => d.isDirectory())
+      .filter((d) => d.isDirectory() && STAMP_RE.test(d.name))
       .map((d) => ({ rootName, rootAbs, stamp: d.name }));
     candidates.push(...stamps);
   }
@@ -429,12 +559,27 @@ export function undoLastDiet(targetDir = ".") {
       );
     }
     dropSnapshot();
-    return { snapshot, restoredFiles: [], removedFiles: [] };
+    return { snapshot, restoredFiles: [], removedFiles: [], remaining: candidates.length };
   }
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  const manifest = readManifest(manifestPath, snapshot);
 
   // Refuse before touching anything if a file was edited after apply: restoring would erase that work.
   const created = new Set(manifest.createdFiles ?? []);
+  const damaged = manifest.backedUpFiles.filter((rel) => {
+    const src = path.join(filesDir, rel);
+    if (!fs.lstatSync(src, { throwIfNoEntry: false })?.isFile()) return true;
+    if (fs.realpathSync(src) !== path.join(fs.realpathSync(filesDir), rel)) return true;
+    const want = manifest.beforeHashes?.[rel];
+    return want !== undefined && fileHash(src) !== want;
+  });
+  if (damaged.length > 0) {
+    throw new Error(`Not undone: backup copy missing or damaged: ${damaged.join(", ")} (in ${snapshot}/files). Nothing was changed.`);
+  }
+  if (!manifest.afterHashes) {
+    throw new Error(
+      `Not undone: this old snapshot cannot tell whether you edited the files since. Originals are in ${snapshot}/files.`,
+    );
+  }
   const changed = Object.entries(manifest.afterHashes ?? {})
     .filter(([rel, written]) => {
       const now = fileHash(assertInsideRoot(absRoot, path.join(absRoot, rel)));
@@ -443,6 +588,9 @@ export function undoLastDiet(targetDir = ".") {
       return ![].concat(written).includes(now) && now !== fileHash(path.join(filesDir, rel));
     })
     .map(([rel]) => rel);
+  for (const { from, to } of manifest.movedDirs ?? []) {
+    if (fs.existsSync(path.join(absRoot, from)) && fs.existsSync(path.join(absRoot, to))) changed.push(from);
+  }
   if (changed.length > 0) {
     throw new Error(
       `Not undone: changed after apply: ${changed.join(", ")}. ` +
@@ -460,7 +608,10 @@ export function undoLastDiet(targetDir = ".") {
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       removeStaleTmp(dest);
       if (fileHash(dest) === fileHash(src)) continue; // interrupted before this write
-      writeFileAtomic(dest, fs.readFileSync(src), fs.statSync(src).mode & 0o777);
+      const now = fs.existsSync(dest) ? fs.statSync(dest).mode & 0o777 : undefined;
+      const [before, after] = manifest.modes?.[rel] ?? [];
+      // Permissions the user changed since stay as they are.
+      writeFileAtomic(dest, fs.readFileSync(src), now === undefined || now === after ? before : now);
       restoredFiles.push(rel);
     }
   }
@@ -518,11 +669,11 @@ export function undoLastDiet(targetDir = ".") {
   }
 
   dropSnapshot();
-  return { snapshot, restoredFiles, removedFiles };
+  return { snapshot, restoredFiles, removedFiles, remaining: candidates.length };
 }
 
 function dropEmptyBackupRoot(dir) {
-  if (fs.existsSync(dir) && fs.readdirSync(dir).every((n) => n === ".gitignore")) {
+  if (fs.existsSync(dir) && fs.readdirSync(dir).every((n) => n.startsWith(".gitignore"))) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -544,6 +695,9 @@ function createBackupSnapshotDir(absRoot) {
   const baseStamp = new Date().toISOString().replace(/[:.]/g, "-");
   let stamp = baseStamp;
   let suffix = 1;
+  if (fs.lstatSync(path.join(absRoot, BACKUP_ROOT), { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new Error(`${BACKUP_ROOT} is a symlink; backups need a real folder.`);
+  }
   while (fs.existsSync(path.join(absRoot, BACKUP_ROOT, stamp))) {
     stamp = `${baseStamp}-${suffix++}`;
   }
@@ -554,9 +708,12 @@ function createBackupSnapshotDir(absRoot) {
   const rootAbs = path.join(absRoot, BACKUP_ROOT);
   const ignorePath = path.join(rootAbs, ".gitignore");
   try {
-    fs.mkdirSync(rootAbs, { recursive: true });
-    if (!fs.existsSync(ignorePath)) fs.writeFileSync(ignorePath, "*\n", "utf8");
-    fs.mkdirSync(backupFilesDir, { recursive: true });
+    fs.mkdirSync(rootAbs, { recursive: true, mode: 0o700 });
+    if (fs.lstatSync(ignorePath, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(ignorePath);
+    if (readIfExists(absRoot, path.join(BACKUP_ROOT, ".gitignore")).trim() !== "*") {
+      writeFileAtomic(ignorePath, "*\n");
+    }
+    fs.mkdirSync(backupFilesDir, { recursive: true, mode: 0o700 });
   } catch (err) {
     dropEmptyBackupRoot(rootAbs);
     throw err;
@@ -569,6 +726,9 @@ function createBackupSnapshotDir(absRoot) {
 export function writeFileAtomic(file, text, mode) {
   const real = fs.existsSync(file) ? fs.realpathSync(file) : file;
   const finalMode = mode ?? (fs.existsSync(real) ? fs.statSync(real).mode & 0o777 : undefined);
+  if (real === file && fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new Error(`${file} is a symlink to a missing file; fix or remove it first.`);
+  }
   // rename() would silently replace a file the user made read-only.
   if (fs.existsSync(real)) fs.accessSync(real, fs.constants.W_OK);
   const tmp = `${real}${TMP_MARK}${process.pid}`;
@@ -636,7 +796,7 @@ export function applyVolatileHeaderFix(targetDir = ".", options = {}) {
 
   const primaryAbs = assertInsideRoot(absRoot, path.join(absRoot, primaryRel));
   const originalContent = fs.readFileSync(primaryAbs, "utf8");
-  const allMatches = findVolatileCacheBreakerLines(originalContent, 35);
+  const allMatches = findVolatileCacheBreakerLines(originalContent, 35).filter((m) => m.movable);
   const volatileMatches = includeLowImpact
     ? allMatches
     : allMatches.filter((m) => m.impact === "high");
@@ -656,26 +816,18 @@ export function applyVolatileHeaderFix(targetDir = ".", options = {}) {
   }
 
   const movedSet = new Set(volatileMatches.map((m) => m.line));
-  const newline = originalContent.includes("\r\n") ? "\r\n" : "\n";
-  const allLines = originalContent.split(/\r?\n/);
-  const keptLines = [];
-  const movedLines = [];
-
-  for (let i = 0; i < allLines.length; i++) {
-    if (movedSet.has(i + 1)) {
-      movedLines.push(allLines[i]);
-    } else {
-      keptLines.push(allLines[i]);
-    }
-  }
+  const movedLines = originalContent.split(/\r?\n/).filter((_, i) => movedSet.has(i + 1));
 
   const archiveRel = "docs/volatile-metadata.md";
   const backupRelDir = withSnapshot(absRoot, "volatile_header_fix", (snap) => {
     const header =
       readIfExists(absRoot, archiveRel).trimEnd() ||
       `# Volatile Metadata (moved from ${primaryRel})`;
-    snap.write(archiveRel, `${header}\n\n${movedLines.join("\n")}\n`);
-    snap.write(primaryRel, keptLines.join(newline));
+    snap.write(archiveRel, `${header}\n\n${movedLines.join("\n")}\n`, { modeFrom: primaryRel });
+    snap.write(primaryRel, dropLines(originalContent, movedSet), {
+      expected: originalContent,
+    });
+    snap.assertNothingLost();
     return snap.backupRelDir;
   });
 

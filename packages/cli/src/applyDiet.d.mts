@@ -15,6 +15,7 @@ export function undoLastDiet(targetDir?: string): {
   snapshot: string;
   restoredFiles: string[];
   removedFiles: string[];
+  remaining: number;
 };
 
 export function applyVolatileHeaderFix(

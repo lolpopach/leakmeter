@@ -17,6 +17,8 @@ import {
   previewRemediationAction,
 } from "../packages/cli/src/remediate.mjs";
 
+const GH_LOGIN = { ghPath: "/usr/bin/gh", token: "gho_TestSecretTokenValue1234567890AB" };
+
 const CLI_BIN = path.resolve(process.cwd(), "packages/cli/bin/leakmeter.mjs");
 
 function makeCaptureStream(isTTY = true) {
@@ -184,12 +186,13 @@ describe("previewRemediationAction", () => {
   it("generates read-only, secret-redacted previews for all 9 action kinds and blocks symlink escapes", () => {
     const fx = buildRichFixture();
     const savedKey = process.env.ANTHROPIC_API_KEY;
-    process.env.ANTHROPIC_API_KEY = "set-in-shell";
+    process.env.ANTHROPIC_API_KEY = fx.rawAnthropicToken;
     try {
       const plan = buildRemediationPlan(fx.repo, {
         homeDir: fx.home,
         telemetry: fx.telemetry,
-        hasGhCli: true,
+        ghLogin: GH_LOGIN,
+        nowMs: Date.now() + 40 * 86_400_000,
       });
 
       const kinds = plan.allActions.map((a) => a.kind);
@@ -289,7 +292,7 @@ describe("selective applyRemediationPlan({ selectedActionIds })", () => {
       const res = applyRemediationPlan(fx.repo, {
         homeDir: fx.home,
         telemetry: fx.telemetry,
-        hasGhCli: false,
+        ghLogin: null,
         selectedActionIds: ["volatile_header"],
       });
       expect(res.status).toBe("applied");
@@ -324,7 +327,7 @@ describe("selective applyRemediationPlan({ selectedActionIds })", () => {
       const res = applyRemediationPlan(fx.repo, {
         homeDir: fx.home,
         telemetry: fx.telemetry,
-        hasGhCli: false,
+        ghLogin: null,
         selectedActionIds: ["promote_workflow_to_skill"],
       });
       expect(res.actionsApplied).toEqual(["promote_workflow_to_skill"]);
@@ -352,7 +355,7 @@ describe("selective applyRemediationPlan({ selectedActionIds })", () => {
       const res = applyRemediationPlan(fx.repo, {
         homeDir: fx.home,
         telemetry: fx.telemetry,
-        hasGhCli: false,
+        ghLogin: null,
         selectedActionIds: ["slim_instructions"],
       });
       expect(res.actionsApplied).toEqual(["slim_instructions"]);
@@ -399,6 +402,7 @@ describe("selective applyRemediationPlan({ selectedActionIds })", () => {
         homeDir: fx.home,
         telemetry: fx.telemetry,
         global: true,
+        nowMs: Date.now() + 40 * 86_400_000,
         selectedActionIds: ["prune_unused_skills:project"],
       });
       expect(res.prunedSkills).toContain(".claude/skills/stale-proj");
@@ -426,7 +430,7 @@ describe("runInteractiveFix", () => {
       const plan = buildRemediationPlan(fx.repo, {
         homeDir: fx.home,
         telemetry: fx.telemetry,
-        hasGhCli: true,
+        ghLogin: GH_LOGIN,
       });
       // Project actionable order:
       // 1 volatile_header -> d, y
@@ -445,7 +449,7 @@ describe("runInteractiveFix", () => {
         targetDir: fx.repo,
         homeDir: fx.home,
         plan,
-        hasGhCli: true,
+        ghLogin: GH_LOGIN,
         stdin,
         stdout: out.stream,
         isInteractive: true,
@@ -485,7 +489,7 @@ describe("runInteractiveFix", () => {
       const plan = buildRemediationPlan(fx.repo, {
         homeDir: fx.home,
         telemetry: fx.telemetry,
-        hasGhCli: true,
+        ghLogin: GH_LOGIN,
       });
       // Preview via ㅇ, approve via ㅛ, skip via ㅜ, then quit via ㅂ.
       const stdin = makeInputStream(["ㅇ", "ㅛ", "ㅜ", "ㅂ"]);
@@ -494,7 +498,7 @@ describe("runInteractiveFix", () => {
         homeDir: fx.home,
         plan,
         lang: "ko",
-        hasGhCli: true,
+        ghLogin: GH_LOGIN,
         stdin,
         stdout: out.stream,
         isInteractive: true,
@@ -522,7 +526,7 @@ describe("runInteractiveFix", () => {
       const plan = buildRemediationPlan(fx.repo, {
         homeDir: fx.home,
         telemetry: fx.telemetry,
-        hasGhCli: true,
+        ghLogin: GH_LOGIN,
       });
       // First safe item -> "a" (auto-approves all safe project items)
       // Opt-in prune_unused_skills:project -> "" (default N)
@@ -532,7 +536,7 @@ describe("runInteractiveFix", () => {
         targetDir: fx.repo,
         homeDir: fx.home,
         plan,
-        hasGhCli: true,
+        ghLogin: GH_LOGIN,
         stdin,
         stdout: out.stream,
         isInteractive: true,
@@ -617,7 +621,7 @@ describe("runInitWizard and CLI subprocesses", () => {
         stdout: out1.stream,
         isInteractive: true,
         color: false,
-        hasGhCli: false,
+        ghLogin: null,
       });
 
       expect(res1.status).toBe("applied");
@@ -645,7 +649,7 @@ describe("runInitWizard and CLI subprocesses", () => {
         stdout: out2.stream,
         isInteractive: true,
         color: false,
-        hasGhCli: false,
+        ghLogin: null,
       });
       expect(res2.integrations.statusline.status).toBe("already_installed");
       expect(res2.integrations.doctorSkill.status).toBe("already_up_to_date");

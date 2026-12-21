@@ -15,7 +15,7 @@ export interface InitStreamOptions {
   color?: boolean;
   silent?: boolean;
   isInteractive?: boolean;
-  hasGhCli?: boolean;
+  ghLogin?: { ghPath: string; token: string } | null;
   cacheDir?: string;
   claudeProjectsDir?: string;
   codexSessionsDir?: string;

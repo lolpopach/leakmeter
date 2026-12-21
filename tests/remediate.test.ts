@@ -11,6 +11,8 @@ import {
   undoGlobalFixes,
 } from "../packages/cli/src/remediate.mjs";
 
+const GH_LOGIN = { ghPath: "/usr/bin/gh", token: "gho_TestSecretTokenValue1234567890AB" };
+
 describe("leakmeter 3-tier safe auto-remediation", () => {
   it("plans dry-run cleanly without touching files, applies all safe project fixes atomically, and rolls back byte-for-byte with one --undo", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lm-remediate-"));
@@ -74,14 +76,14 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
     );
 
     const savedKey = process.env.ANTHROPIC_API_KEY;
-    process.env.ANTHROPIC_API_KEY = "set-in-shell"; // the swap only runs once the env var exists
+    process.env.ANTHROPIC_API_KEY = rawToken; // only an env var with this same value makes the swap possible
     try {
       fs.writeFileSync(path.join(repo, "CLAUDE.md"), originalClaude, "utf8");
       fs.writeFileSync(path.join(repo, "MEMORY.md"), originalMemory, "utf8");
       fs.writeFileSync(path.join(repo, ".mcp.json"), originalMcp, "utf8");
 
       // 1. Dry-run plan mutates 0 files
-      const plan = buildRemediationPlan(repo, { homeDir: home, projectOnly: true, hasGhCli: false });
+      const plan = buildRemediationPlan(repo, { homeDir: home, projectOnly: true, ghLogin: null });
       const kinds = plan.projectActions.map((a) => a.kind);
       expect(kinds).toContain("volatile_header");
       expect(kinds).toContain("promote_workflow_to_skill");
@@ -94,7 +96,7 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
       expect(JSON.stringify(plan)).not.toContain(rawToken);
 
       // 2. Apply atomically under ONE .leakmeter-backup snapshot
-      const applied = applyRemediationPlan(repo, { homeDir: home, projectOnly: true, hasGhCli: false });
+      const applied = applyRemediationPlan(repo, { homeDir: home, projectOnly: true, ghLogin: null });
       expect(applied.status).toBe("applied");
       expect(applied.backupDir).toContain(".leakmeter-backup");
       expect(applied.movedLineNumbers).toEqual([2]);
@@ -114,8 +116,7 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
       expect(fs.existsSync(path.join(repo, "docs/memory-archive.md"))).toBe(true);
 
       const mcpAfter = fs.readFileSync(path.join(repo, ".mcp.json"), "utf8");
-      expect(mcpAfter).not.toContain(rawToken);
-      expect(mcpAfter).toContain("${ANTHROPIC_API_KEY}");
+      expect(mcpAfter).toBe(originalMcp); // opt-in: only when picked in `fix -i`
 
       const skillPath = path.join(repo, applied.promotedSkills[0]);
       expect(fs.existsSync(skillPath)).toBe(true);
@@ -166,7 +167,7 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
       };
 
       // Without --prune-unused-skills: skill stays untouched
-      applyRemediationPlan(repo, { homeDir: home, projectOnly: true, telemetry, pruneUnusedSkills: false });
+      applyRemediationPlan(repo, { homeDir: home, projectOnly: true, telemetry, pruneUnusedSkills: false, nowMs: Date.now() + 40 * 86_400_000 });
       expect(fs.existsSync(skillDir)).toBe(true);
 
       // With --prune-unused-skills: moved into .disabled/
@@ -175,6 +176,7 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
         projectOnly: true,
         telemetry,
         pruneUnusedSkills: true,
+        nowMs: Date.now() + 40 * 86_400_000,
       });
       expect(applied.prunedSkills).toContain(".claude/skills/stale-skill");
       expect(fs.existsSync(skillDir)).toBe(false);
@@ -218,7 +220,7 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
       const applied = applyRemediationPlan(repo, {
         homeDir: home,
         global: true,
-        hasGhCli: true,
+        ghLogin: GH_LOGIN,
       });
       expect(applied.globalResult?.actionsApplied).toContain("global_github_headers_helper");
 
@@ -231,7 +233,7 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
       expect(fs.existsSync(helperPath)).toBe(true);
       const mode = fs.statSync(helperPath).mode & 0o777;
       expect(mode).toBe(0o700);
-      expect(fs.readFileSync(helperPath, "utf8")).toContain("gh auth token");
+      expect(fs.readFileSync(helperPath, "utf8")).toContain("auth token");
 
       undoGlobalFixes(home);
       expect(fs.readFileSync(path.join(home, ".claude.json"), "utf8")).toBe(origClaudeJson);
@@ -251,10 +253,10 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
     const claudeJson = path.join(home, ".claude.json");
     fs.writeFileSync(
       claudeJson,
-      JSON.stringify({ mcpServers: { github: { type: "http", url: "https://x/mcp/", headers: { Authorization: auth } } } }),
+      JSON.stringify({ mcpServers: { github: { type: "http", url: "https://api.githubcopilot.com/mcp/", headers: { Authorization: auth } } } }),
     );
     try {
-      applyRemediationPlan(repo, { homeDir: home, global: true, hasGhCli: true });
+      applyRemediationPlan(repo, { homeDir: home, global: true, ghLogin: GH_LOGIN });
       // Claude Code writes its own state into the file after apply.
       const rewritten = JSON.parse(fs.readFileSync(claudeJson, "utf8"));
       rewritten.numStartups = 42;
@@ -286,8 +288,8 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
       expect(fs.existsSync(skillPath)).toBe(true);
 
       const second = installDoctorSkill({ homeDir: home, targetDir: repo });
-      expect(second.status).toBe("updated");
-      expect(second.backupPath).toBeTruthy();
+      expect(second.status).toBe("already_up_to_date");
+      expect(second.backupPath).toBeNull();
 
       const cliBin = path.resolve(process.cwd(), "packages/cli/bin/leakmeter.mjs");
       const promptOut = execFileSync(
@@ -313,7 +315,7 @@ describe("leakmeter 3-tier safe auto-remediation", () => {
       fs.symlinkSync(victim, path.join(repo, "docs/memory-archive.md"));
       fs.writeFileSync(
         path.join(repo, "MEMORY.md"),
-        Array.from({ length: 220 }, (_, i) => `- Entry ${i}`).join("\n"),
+        `# Memory\n\n## Old notes\n${Array.from({ length: 220 }, (_, i) => `- Entry ${i}`).join("\n")}\n`,
       );
       expect(() => applyRemediationPlan(repo, { projectOnly: true })).toThrow(/symlink|outside/i);
       expect(fs.readFileSync(victim, "utf8")).toBe("KEEP_SAFE\n");

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { writeFileAtomic } from "./applyDiet.mjs";
+import { withGlobalJournal } from "./globalJournal.mjs";
 import { fileURLToPath } from "node:url";
 import {
   defaultStatuslineCacheDir,
@@ -700,7 +700,7 @@ export function analyzeTranscriptForStatusline(options = {}) {
   let usedCache = false;
   let bytesReadThisCall = 0;
 
-  if (transcriptPath && fs.existsSync(transcriptPath)) {
+  if (transcriptPath && isReadableFile(transcriptPath)) {
     const absTranscript = path.resolve(transcriptPath);
     cachePath = path.join(cacheDir, `${shortHash(absTranscript)}.json`);
     const stat = fs.statSync(absTranscript);
@@ -1242,8 +1242,21 @@ export function classifyExistingStatusline(statusLine) {
   };
 }
 
-function backupTimestamp(nowMs) {
-  return new Date(nowMs).toISOString().replace(/[:.]/g, "-");
+/** Claude Code runs the command through a shell: keep $ and backticks in the path literal. */
+function shellQuote(value) {
+  return process.platform !== "win32" && /[$`"\\!]/.test(value)
+    ? `'${value.replaceAll("'", "'\\''")}'`
+    : JSON.stringify(value);
+}
+
+/** An odd transcript path must never break the user's status line. */
+function isReadableFile(file) {
+  try {
+    fs.accessSync(file, fs.constants.R_OK);
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -1253,7 +1266,6 @@ function backupTimestamp(nowMs) {
  */
 export function installStatusline(options = {}) {
   const homeDir = options.homeDir ?? os.homedir();
-  const nowMs = options.nowMs ?? Date.now();
   const claudeDir = path.join(homeDir, ".claude");
   const settingsPath = path.join(claudeDir, "settings.json");
   const resolvedBinPath = options.binPath
@@ -1261,7 +1273,7 @@ export function installStatusline(options = {}) {
     : defaultBinPath();
   const ephemeralPath = !options.command && isEphemeralBinPath(resolvedBinPath);
   const command =
-    options.command ?? `node ${JSON.stringify(resolvedBinPath)} statusline`;
+    options.command ?? `node ${shellQuote(resolvedBinPath)} statusline`;
 
   const statusLineConfig = {
     type: "command",
@@ -1269,11 +1281,16 @@ export function installStatusline(options = {}) {
     padding: 0,
   };
 
-  fs.mkdirSync(claudeDir, { recursive: true });
+  // Recorded, so `leakmeter fix --undo --global` can take it out again.
+  const writeSettings = (settings) =>
+    withGlobalJournal(homeDir, ({ record, writeFile }) => {
+      record.statusLineCommand = command;
+      writeFile(settingsPath, "statusline", `${JSON.stringify(settings, null, 2)}\n`);
+      return record.backups[0]?.backupPath ?? null;
+    });
 
   if (!fs.existsSync(settingsPath)) {
-    const nextSettings = { statusLine: statusLineConfig };
-    fs.writeFileSync(settingsPath, `${JSON.stringify(nextSettings, null, 2)}\n`, "utf8");
+    writeSettings({ statusLine: statusLineConfig });
     return {
       status: "installed",
       settingsPath,
@@ -1289,30 +1306,20 @@ export function installStatusline(options = {}) {
   try {
     parsed = rawExisting.trim() ? JSON.parse(rawExisting) : {};
   } catch (err) {
-    const backupPath = path.join(
-      claudeDir,
-      `settings.json.leakmeter-backup-${backupTimestamp(nowMs)}.json`,
-    );
-    fs.writeFileSync(backupPath, rawExisting, "utf8");
     return {
       status: "invalid_json",
       settingsPath,
-      backupPath,
+      backupPath: null,
       error: err instanceof Error ? err.message : "Invalid JSON",
       suggestedStatusLine: statusLineConfig,
     };
   }
 
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    const backupPath = path.join(
-      claudeDir,
-      `settings.json.leakmeter-backup-${backupTimestamp(nowMs)}.json`,
-    );
-    fs.writeFileSync(backupPath, rawExisting, "utf8");
     return {
       status: "invalid_json",
       settingsPath,
-      backupPath,
+      backupPath: null,
       error: "settings.json root is not a JSON object",
       suggestedStatusLine: statusLineConfig,
     };
@@ -1334,17 +1341,12 @@ export function installStatusline(options = {}) {
       };
     }
 
-    const backupPath = path.join(
-      claudeDir,
-      `settings.json.leakmeter-backup-${backupTimestamp(nowMs)}.json`,
-    );
-    fs.writeFileSync(backupPath, rawExisting, "utf8");
     return {
       status: "existing_preserved",
       isExistingOurs: ownership.isOwn,
       isLegacy: ownership.isLegacy,
       settingsPath,
-      backupPath,
+      backupPath: null,
       existingStatusLine: parsed.statusLine,
       suggestedStatusLine: statusLineConfig,
       binPath: resolvedBinPath,
@@ -1352,17 +1354,7 @@ export function installStatusline(options = {}) {
     };
   }
 
-  const backupPath = path.join(
-    claudeDir,
-    `settings.json.leakmeter-backup-${backupTimestamp(nowMs)}.json`,
-  );
-  fs.writeFileSync(backupPath, rawExisting, "utf8");
-
-  const nextSettings = {
-    ...parsed,
-    statusLine: statusLineConfig,
-  };
-  writeFileAtomic(settingsPath, `${JSON.stringify(nextSettings, null, 2)}\n`);
+  const backupPath = writeSettings({ ...parsed, statusLine: statusLineConfig });
   return {
     status: "installed",
     settingsPath,

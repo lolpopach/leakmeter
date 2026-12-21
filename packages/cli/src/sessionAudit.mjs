@@ -343,7 +343,10 @@ function buildPrescriptions({
  */
 // Per-file parse cache: numeric usage rows only (no prompt text). Unchanged files are not reread;
 // growing (append-only) session files are read from the last consumed byte offset.
-const CLAUDE_PARSE_CACHE_VERSION = 7;
+/** A key pasted where a skill name belongs must not be stored. */
+const LOOKS_SECRET_RE = /^(?:sk-|sk_|rk_|gh[pousr]_|github_pat_|AIza|AKIA|npm_|xox|eyJ)[\w-]{12,}/;
+
+const CLAUDE_PARSE_CACHE_VERSION = 8;
 
 function claudeParseCachePath(claudeProjectsDir, cacheDir) {
   const dir = cacheDir ?? defaultStatuslineCacheDir();
@@ -526,7 +529,7 @@ function parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry) {
       (!line.includes('"usage"') &&
         !line.includes('"tool_use"') &&
         !line.includes('"tool_result"') &&
-        !line.includes("<command-name>/") &&
+        !line.includes("<command-name>") &&
         !line.includes('"api-request-route"') &&
         !line.includes('"session-owner"') &&
         !line.includes('"diagnostics"'))
@@ -590,8 +593,11 @@ function parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry) {
           : Array.isArray(content) && typeof content[0]?.text === "string"
             ? content[0].text
             : "";
-      const cmd = /^\s*<command-name>\/([A-Za-z0-9][\w.:-]{0,79})<\/command-name>/.exec(text);
-      if (cmd) {
+      const cmd =
+        /^\s*(?:<command-(?:message|args|contents)>[^<]*<\/command-\w+>\s*)*<command-name>\s*\/?([A-Za-z0-9][\w.:-]{0,79})(?:\s[^<]*)?<\/command-name>/.exec(
+          text,
+        );
+      if (cmd && !LOOKS_SECRET_RE.test(cmd[1])) {
         const cKey = `cmd:${obj.uuid ?? `${fileKey}:${curLine}`}`;
         if (!bRowIdx.has(cKey)) {
           bRowIdx.set(cKey, bRows.length);
@@ -613,7 +619,7 @@ function parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry) {
           let skillName = null;
           if (toolName === "Skill" && typeof block.input?.skill === "string") {
             const trimmed = block.input.skill.trim();
-            if (trimmed && !/[\r\n\s]/.test(trimmed)) {
+            if (trimmed && !/[\r\n\s]/.test(trimmed) && !LOOKS_SECRET_RE.test(trimmed)) {
               skillName = trimmed.slice(0, 80);
             }
           }

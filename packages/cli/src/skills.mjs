@@ -32,7 +32,7 @@ export const SKILL_TEMPLATES = {
 Use this skill when \`CLAUDE.md\`, \`MEMORY.md\`, or startup context grows bloated or cache hit rates drop.
 
 ## Checklist
-1. Run \`leakmeter fix --plan --json\` to inspect volatile header lines, bloat, and duplicate prose.
+1. Run \`leakmeter fix --plan --json\` to inspect volatile header lines and bloat.
 2. Keep invariant rules (\`Never\`, \`Always\`, \`Must\`, security, build/test commands) intact at the top.
 3. Move changelogs, dated progress notes, and long code examples (>20 lines) to \`docs/\` and keep 1-line \`@docs/...\` pointers.
 4. Keep \`MEMORY.md\` strictly under 200 lines and 25 KB to avoid silent truncation.
@@ -486,11 +486,12 @@ function keyMatchesUsage(names, countMapObj) {
   const keys = Object.keys(countMapObj ?? {});
   if (keys.length === 0) return 0;
   let total = 0;
+  const plain = (n) => String(n ?? "").trim().replace(/^\//, "").toLowerCase().replace(/_/g, "-");
   const targets = names
-    .map((n) => String(n ?? "").trim().toLowerCase())
+    .map(plain)
     .filter(Boolean);
   for (const rawKey of keys) {
-    const lk = rawKey.toLowerCase();
+    const lk = plain(rawKey);
     const matched = targets.some(
       (t) => lk === t || lk.endsWith(`:${t}`) || lk.startsWith(`${t}:`),
     );

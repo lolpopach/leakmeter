@@ -19,6 +19,6 @@ if (op === "undo") {
   undoLastDiet(repo);
   undoGlobalFixes(home);
 } else {
-  applyRemediationPlan(repo, { homeDir: home, global: true, hasGhCli: true, pruneUnusedSkills: true });
+  applyRemediationPlan(repo, { homeDir: home, global: true, ghLogin: { ghPath: "/usr/bin/gh", token: `gho_${"A".repeat(30)}` }, pruneUnusedSkills: true });
 }
 process.exit(42);

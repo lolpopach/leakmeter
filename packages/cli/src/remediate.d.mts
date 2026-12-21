@@ -56,6 +56,7 @@ export interface RemediationApplyResult {
     actionsApplied: string[];
     backupsCount: number;
     movedSkillsCount: number;
+    movedSkills: string[];
   } | null;
 }
 
@@ -85,6 +86,7 @@ export function undoGlobalFixes(homeDir?: string): {
   snapshot: string;
   restoredFiles: string[];
   removedFiles: string[];
+  remaining: number;
 };
 
 export function installDoctorSkill(options?: {
@@ -92,7 +94,7 @@ export function installDoctorSkill(options?: {
   homeDir?: string;
   project?: boolean;
 }): {
-  status: "installed" | "updated";
+  status: "installed" | "updated" | "already_up_to_date";
   scope: "project" | "global";
   file: string;
   backupDir?: string;

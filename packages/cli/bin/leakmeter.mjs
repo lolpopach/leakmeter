@@ -2,6 +2,7 @@
 
 import module from "node:module";
 import process from "node:process";
+import { checkArgs } from "../src/cliArgs.mjs";
 
 // Reuse V8 bytecode across runs (statusline runs every turn); no-op on Node < 22.1.
 module.enableCompileCache?.();
@@ -49,6 +50,23 @@ Scan Options:
   -h, --help             Show help
   -v, --version          Show version
 `);
+}
+
+/** JSON for scripts and bug reports: home paths are shortened to ~. */
+async function printJson(value) {
+  const { anonymizePath } = await import("../src/scanner.mjs");
+  console.log(anonymizePath(JSON.stringify(value, null, 2)));
+}
+
+async function printUndone(undone, { json, scope = "", again }) {
+  if (json) return printJson(undone);
+  console.log(`\nRestored ${scope}snapshot ${undone.snapshot}`);
+  console.log(`  Restored files: ${undone.restoredFiles.join(", ") || "none"}`);
+  console.log(`  Removed created files: ${undone.removedFiles.join(", ") || "none"}`);
+  if (undone.remaining > 0) {
+    console.log(`  ${undone.remaining} older snapshot(s) left. Run \`${again}\` again to undo the one before.`);
+  }
+  console.log("");
 }
 
 function parseDaysArg(val) {
@@ -171,7 +189,7 @@ Options:
       process.exit(0);
     }
     console.error(
-      `Could not parse ${res.settingsPath} (${res.error}). Backup saved to ${res.backupPath}.`,
+      `Could not read ${res.settingsPath} as settings (${res.error}). It was left unchanged.`,
     );
     process.exit(1);
   }
@@ -444,9 +462,7 @@ Options:
   const result = await runInitWizard(opts);
 
   if (opts.json) {
-    console.log(
-      JSON.stringify(
-        {
+    await printJson({
           status: result.status,
           integrations: result.integrations,
           beforeScan: sanitizeScanSummary(result.beforeScan),
@@ -455,11 +471,7 @@ Options:
           applied: result.applied,
           selectedProjectIds: result.selectedProjectIds,
           selectedGlobalIds: result.selectedGlobalIds,
-        },
-        null,
-        2,
-      ),
-    );
+        });
   }
   process.exit(0);
 }
@@ -530,10 +542,10 @@ Options:
   -i, --interactive        Review each action with diff preview and approve item-by-item
   --plan / --dry-run       Show remediation plan only without modifying files
   --apply                  Execute safe [PROJECT] fixes atomically (.leakmeter-backup snapshot)
-  --global                 Opt in to global fixes (~/.claude.json headersHelper, settings TTL)
-  --prune-unused-skills    Opt in to move 0-call skills into skills.disabled/ (reversible via --undo)
+  --global                 With --apply/--undo: global fixes (~/.claude.json headersHelper, settings TTL)
+  --prune-unused-skills    Opt in to move skills with 0 calls in 30 days into skills.disabled/ (reversible via --undo)
   --include-low-impact     Also move date-only (low-impact) header lines with --apply
-  --undo                   Restore latest .leakmeter-backup (add --global for global backups)
+  --undo                   Undo the latest apply (add --global for ~/.claude changes, incl. statusLine/skill installs)
   --agent <id>             claude | codex | opencode | all (default: all)
   --mode <subscriber|api>  Override display mode (default: auto from limits / JSONL login auth)
   --opencode-dir           Override OpenCode data directory
@@ -549,25 +561,15 @@ Options:
   if (opts.undo) {
     if (opts.global) {
       const { undoGlobalFixes } = await import("../src/remediate.mjs");
-      const undone = undoGlobalFixes(opts.homeDir);
-      if (opts.json) {
-        console.log(JSON.stringify(undone, null, 2));
-      } else {
-        console.log(`\nRestored global snapshot ${undone.snapshot}`);
-        console.log(`  Restored files: ${undone.restoredFiles.join(", ") || "none"}`);
-        console.log(`  Removed created files: ${undone.removedFiles.join(", ") || "none"}\n`);
-      }
+      await printUndone(undoGlobalFixes(opts.homeDir), {
+        json: opts.json,
+        scope: "global ",
+        again: "leakmeter fix --undo --global",
+      });
       process.exit(0);
     }
     const { undoLastDiet } = await import("../src/applyDiet.mjs");
-    const undone = undoLastDiet(opts.targetDir);
-    if (opts.json) {
-      console.log(JSON.stringify(undone, null, 2));
-    } else {
-      console.log(`\nRestored snapshot ${undone.snapshot}`);
-      console.log(`  Restored files: ${undone.restoredFiles.join(", ") || "none"}`);
-      console.log(`  Removed created files: ${undone.removedFiles.join(", ") || "none"}\n`);
-    }
+    await printUndone(undoLastDiet(opts.targetDir), { json: opts.json, again: "leakmeter fix --undo" });
     process.exit(0);
   }
 
@@ -592,7 +594,7 @@ Options:
   if (opts.plan) {
     const { formatRemediationPlan } = await import("../src/remediate.mjs");
     if (opts.json) {
-      console.log(JSON.stringify(report.remediationPlan, null, 2));
+      await printJson(report.remediationPlan);
     } else {
       process.stdout.write(
         formatRemediationPlan(report.remediationPlan, {
@@ -613,9 +615,7 @@ Options:
       plan: report.remediationPlan,
     });
     if (opts.json) {
-      console.log(
-        JSON.stringify(
-          {
+      await printJson({
             status: interactiveResult.status,
             beforeScan: sanitizeScanSummary(interactiveResult.beforeScan),
             afterScan: sanitizeScanSummary(interactiveResult.afterScan),
@@ -623,11 +623,7 @@ Options:
             applied: interactiveResult.applied,
             selectedProjectIds: interactiveResult.selectedProjectIds,
             selectedGlobalIds: interactiveResult.selectedGlobalIds,
-          },
-          null,
-          2,
-        ),
-      );
+          });
     }
     process.exit(0);
   }
@@ -646,7 +642,7 @@ Options:
     : null;
 
   if (opts.json) {
-    console.log(JSON.stringify({ ...report, applied }, null, 2));
+    await printJson({ ...report, applied });
     process.exit(0);
   }
 
@@ -672,7 +668,7 @@ Options:
         console.log(`  Promoted skills: ${applied.promotedSkills.join(", ")}`);
       }
       if (applied.prunedSkills?.length > 0) {
-        console.log(`  Pruned skills (.disabled/): ${applied.prunedSkills.join(", ")}`);
+        console.log(`  Moved to .claude/skills.disabled/: ${applied.prunedSkills.join(", ")}`);
       }
       if (applied.backupDir) {
         console.log(
@@ -680,6 +676,9 @@ Options:
         );
       }
       if (applied.globalResult) {
+        if (applied.globalResult.movedSkills.length > 0) {
+          console.log(`  Moved to ~/.claude/skills.disabled/: ${applied.globalResult.movedSkills.join(", ")}`);
+        }
         console.log(
           `  Global snapshot: ${applied.globalResult.backupRecord} (rollback with \`leakmeter fix --undo --global\`)`,
         );
@@ -747,7 +746,7 @@ Options:
   --days <N>                  Behavior log window in days (default: 14)
   --all                       Show all unused assets & matching recommendations
   --include-directory-cache   Also verify against local plugin-directory-cache-v2.json
-  --prune-dry-run             Show what --prune-unused-skills would move to .disabled/
+  --prune-dry-run             Show what --prune-unused-skills would move to skills.disabled/
   --init <template>           Scaffold local skill (context-hygiene | release-check | session-handoff)
   --project-only              Scan only target project configs
   --lang <en|ko>              Output language (default: en)
@@ -763,7 +762,7 @@ Options:
   if (opts.initTemplate) {
     const res = scaffoldLocalSkill(opts.targetDir, opts.initTemplate);
     if (opts.json) {
-      console.log(JSON.stringify(res, null, 2));
+      await printJson(res);
     } else {
       console.log(
         `\nScaffolded local skill (${res.status}): ${res.file} (L1 ~${res.l1Tokens}t)`,
@@ -784,11 +783,17 @@ Options:
   });
 
   if (opts.pruneDryRun) {
-    const targets = report.ghostAudit?.unusedSkills ?? [];
+    const { findPrunableSkills } = await import("../src/remediate.mjs");
+    const path = await import("node:path");
+    const os = await import("node:os");
+    const targets = findPrunableSkills({
+      absRoot: path.resolve(opts.targetDir),
+      homeDir: opts.homeDir ?? os.homedir(),
+      claudeProjectsDir: opts.claudeProjectsDir,
+      projectOnly: opts.projectOnly,
+    }).filter((s) => !opts.projectOnly || s.scope === "project");
     if (opts.json) {
-      console.log(
-        JSON.stringify(
-          {
+      await printJson({
             dryRun: true,
             status: report.ghostAudit?.status,
             wouldDisable: targets.map((s) => ({
@@ -797,18 +802,14 @@ Options:
               relPath: s.relPath,
               l1Tokens: s.l1Tokens,
             })),
-          },
-          null,
-          2,
-        ),
-      );
+          });
     } else {
-      console.log(`Prune dry-run (${report.days}d, 0 files modified):`);
+      console.log(`Prune dry-run (30d of logs, 0 files modified):`);
       if (targets.length === 0) {
-        console.log("  No 0-call skills found to disable.");
+        console.log("  No skill is safe to call unused (needs 30 days without a call, and no mention in settings, hooks, agents or commands).");
       } else {
         for (const s of targets) {
-          console.log(`  [would move] ${s.relPath} (${s.l1Tokens}t L1) -> .disabled/${s.dirName}`);
+          console.log(`  [would move] ${s.relPath} (${s.l1Tokens}t L1) -> skills.disabled/${s.dirName}`);
         }
       }
     }
@@ -816,7 +817,7 @@ Options:
   }
 
   if (opts.json) {
-    console.log(JSON.stringify(report, null, 2));
+    await printJson(report);
   } else {
     process.stdout.write(
       formatSkillsReport(report, {
@@ -888,7 +889,7 @@ Options:
       project: opts.project,
     });
     if (opts.json) {
-      console.log(JSON.stringify(res, null, 2));
+      await printJson(res);
     } else {
       console.log(`\nLeakmeter doctor skill ${res.status} (${res.scope}): ${res.file}`);
       if (res.backupDir) console.log(`  Backup snapshot: ${res.backupDir}`);
@@ -914,7 +915,7 @@ Options:
   });
   const prompt = buildDoctorPrompt(plan, { lang: opts.lang === "ko" ? "ko" : "en" });
   if (opts.json) {
-    console.log(JSON.stringify({ plan, prompt }, null, 2));
+    await printJson({ plan, prompt });
   } else {
     console.log(`\n${prompt}\n`);
   }
@@ -1001,8 +1002,23 @@ Options:
   process.exit(0);
 }
 
-const rawArgs = process.argv.slice(2);
+process.on("uncaughtException", (err) => {
+  console.error(`leakmeter: ${err?.message ?? err}`);
+  process.exit(1);
+});
+
+let rawArgs = process.argv.slice(2);
 const subcmd = rawArgs[0];
+const command = ["init", "statusline", "watch", "fix", "skills", "doctor", "report"].includes(subcmd) ? subcmd : "scan";
+// The status line runs on every turn: an option from another version must not blank it.
+if (command !== "statusline" || rawArgs.includes("--install")) {
+  try {
+    rawArgs = command === "scan" ? checkArgs(command, rawArgs) : [subcmd, ...checkArgs(command, rawArgs.slice(1))];
+  } catch (err) {
+    console.error(`leakmeter: ${err.message}`);
+    process.exit(2);
+  }
+}
 
 if (subcmd === "init") {
   await runInitSubcommand(rawArgs.slice(1));
@@ -1038,14 +1054,7 @@ const [{ applyDietToProject, undoLastDiet }, { scanProject, writeStrictMcpProfil
   ]);
 
 if (opts.undo) {
-  const undone = undoLastDiet(opts.targetDir);
-  if (opts.json) {
-    console.log(JSON.stringify(undone, null, 2));
-  } else {
-    console.log(`\nRestored snapshot ${undone.snapshot}`);
-    console.log(`  Restored files: ${undone.restoredFiles.join(", ") || "none"}`);
-    console.log(`  Removed created files: ${undone.removedFiles.join(", ") || "none"}\n`);
-  }
+  await printUndone(undoLastDiet(opts.targetDir), { json: opts.json, again: "leakmeter --undo" });
   process.exit(0);
 }
 
@@ -1069,17 +1078,11 @@ const writtenProfiles = opts.strictMcpOut
 const appliedResult = opts.apply ? applyDietToProject(opts.targetDir, result) : null;
 
 if (opts.json) {
-  console.log(
-    JSON.stringify(
-      {
+  await printJson({
         ...result,
         writtenProfiles,
         applied: appliedResult,
-      },
-      null,
-      2,
-    ),
-  );
+      });
   process.exit(0);
 }
 
