@@ -718,9 +718,11 @@ Options:
       if (applied.prunedSkills?.length > 0) {
         console.log(`  Moved to .claude/skills.disabled/: ${applied.prunedSkills.join(", ")}`);
       }
-      const { formatLinesKept } = await import("../src/applyDiet.mjs");
+      const { formatLinesKept, formatMovedNote } = await import("../src/applyDiet.mjs");
       const kept = formatLinesKept(applied, opts.lang);
       if (kept) console.log(`  ${kept}`);
+      const movedNote = formatMovedNote(applied, opts.lang);
+      if (movedNote) console.log(`  ${movedNote}`);
       if (applied.backupDir) {
         console.log(
           `  Backup snapshot: ${applied.backupDir} (rollback anytime with \`leakmeter fix --undo\`)`,
@@ -1113,7 +1115,7 @@ if (opts.version) {
 
 if (opts.hide) (await import("../src/levers.mjs")).hideAdvice(opts.hide, opts.homeDir);
 
-const [{ applyDietToProject, formatLinesKept, undoLastDiet }, { scanProject, writeStrictMcpProfiles }] =
+const [{ applyDietToProject, formatLinesKept, formatMovedNote, undoLastDiet }, { scanProject, writeStrictMcpProfiles }] =
   await Promise.all([
     import("../src/applyDiet.mjs"),
     import("../src/scanner.mjs"),
@@ -1249,6 +1251,8 @@ if (appliedResult) {
   );
   const kept = formatLinesKept(appliedResult, opts.lang);
   if (kept) console.log(`  ${kept}`);
+  const movedNote = formatMovedNote(appliedResult, opts.lang);
+  if (movedNote) console.log(`  ${movedNote}`);
   console.log(`  Backup snapshot: ${appliedResult.backupDir} (rollback anytime with --undo)`);
 }
 

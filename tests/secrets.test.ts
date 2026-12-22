@@ -56,7 +56,7 @@ describe("secrets scanner and redactor (v3.0)", () => {
     expect(redacted).not.toContain("alice");
     expect(redacted).not.toContain("ghp_9xK2mP7qR4vW8zL1nB6cT3yF5hJ0dS4aE8uQ");
     expect(redacted).toContain("[REDACTED:");
-    expect(maskSecretValue("12345")).toBe("12••••");
+    expect(maskSecretValue("hunter2hunter")).toBe("••••••"); // no character of it
   });
 
   it("detects PEM private keys and JWT bearer tokens accurately", () => {

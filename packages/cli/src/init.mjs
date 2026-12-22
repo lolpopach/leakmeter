@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import readline from "node:readline";
-import { formatLinesKept } from "./applyDiet.mjs";
+import { formatLinesKept, formatMovedNote } from "./applyDiet.mjs";
 import { buildFixReport } from "./fix.mjs";
 import {
   applyRemediationPlan,
@@ -249,6 +249,8 @@ function printBeforeAfterSummary(stdout, { beforeScan, afterScan, applied, c, la
   }
   const kept = formatLinesKept(applied, lang);
   if (kept) stdout.write(`  ${c.green(kept)}\n`);
+  const movedNote = formatMovedNote(applied, lang);
+  if (movedNote) stdout.write(`  ${c.yellow(movedNote)}\n`);
   if (applied?.backupDir) {
     stdout.write(
       `  ${L("백업 스냅샷", "Backup")}: ${applied.backupDir} (${L("원복", "Undo")}: \`leakmeter fix --undo\`)\n`,

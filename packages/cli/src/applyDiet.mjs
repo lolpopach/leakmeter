@@ -157,7 +157,7 @@ export function dropLines(content, lineNumbers) {
 /** Block text without surrounding blank lines; indentation of the first line stays. */
 export const tidyBlock = (text) => text.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
 
-const POINTER_HEADING = "## On-Demand Context (`@docs/` / `.claude/skills/`)";
+const POINTER_HEADING = "## On-Demand Context";
 
 /** Joins kept blocks and adds pointers, extending the pointer list of an earlier run. */
 export function joinWithPointers(blocks, pointers) {
@@ -591,6 +591,16 @@ export function applyDietToProject(targetDir = ".", scanResult) {
     savedTokens: Math.max(0, beforeTokens - afterTokens),
     linesKept,
   };
+}
+
+/** Even a dated log can hold a fact the agent needs, and no word list can tell. */
+export function formatMovedNote(applied, lang) {
+  const files = [...(applied?.createdFiles ?? []), ...(applied?.modifiedFiles ?? [])];
+  const moved = files.find((f) => f.endsWith("docs/context-archive.md"));
+  if (!moved) return "";
+  return lang === "ko"
+    ? `한번 훑어보기: ${moved} · 옮긴 글은 에이전트가 시작할 때 더는 읽지 않음. 매번 필요한 내용이 있으면 다시 옮기기`
+    : `Skim ${moved}: your agent no longer reads the moved text at startup. Copy back anything it needs every time`;
 }
 
 /** Result of the check above, for people who fear losing text. Empty when no text file changed. */

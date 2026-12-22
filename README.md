@@ -57,7 +57,7 @@ npm i -g leakmeter
 leakmeter init
 ```
 
-`init` connects the Claude Code status line, then walks you through suggested fixes one at a time. Nothing changes until you say yes.
+`init` connects the Claude Code status line, then walks you through suggested fixes one at a time. It asks before every change. For the status line and the `/leakmeter-doctor` skill, Enter means yes; for fixes, Enter means no.
 
 ## What it does
 
@@ -97,10 +97,11 @@ You put work into your `CLAUDE.md`, so here is what Leakmeter can and cannot do 
 
 | | |
 | :-- | :-- |
-| **Looking changes nothing** | `leakmeter`, `watch`, `fix`, `skills` and `report` only read your files. Changes need your approval, or a flag such as `--apply` |
+| **Looking changes nothing** | `leakmeter`, `watch`, `fix`, `skills` and `report` only read your files. Changes need your approval, or a flag such as `--apply`. Leakmeter does save its own cache in `~/.cache/leakmeter` |
 | **Your text is never deleted** | Sections move to `docs/` or a skill. Leakmeter then checks every line, and puts everything back if one is missing |
 | **Your code is never touched** | In a project it changes only `CLAUDE.md`, `AGENTS.md`, `docs/`, `.claude/` and, if you approve it, tokens in `.mcp.json` |
-| **Global settings need a clear yes** | `~/.claude` and `~/.claude.json` change only if you approve it, or add a flag such as `--global` |
+| **Global settings need a clear yes** | If you approve it, or add a flag such as `--global`, it can change `~/.claude/settings.json`, `~/.claude.json` and your skills, and add a small script that gets your GitHub token from `gh` instead of storing it as plain text |
+| **You choose how much to see first** | `fix -i` can show the exact change before each step. `--apply`, `--global` and the `y` key in `watch` act without showing it |
 | **Undo is exact** | `leakmeter fix --undo` restores the original files byte for byte. If you edited one since, it stops, so your edits are safe |
 
 After a fix, you see the result of the check:
@@ -108,6 +109,7 @@ After a fix, you see the result of the check:
 ```text
 Applied remediation actions: slim_instructions (est. -1,042t)
   Checked: all 65 lines of text from the changed files are still in your project (0 deleted)
+  Skim docs/context-archive.md: your agent no longer reads the moved text at startup. Copy back anything it needs every time
   Backup snapshot: .leakmeter-backup/2026-12-22T07-47-53-963Z (rollback anytime with `leakmeter fix --undo`)
 ```
 
@@ -177,7 +179,7 @@ If undoing is best, tell me to run "leakmeter fix --undo" (add --global for glob
 
 Found a problem? [Open an issue](https://github.com/lolpopach/leakmeter/issues), or [report it privately](https://github.com/lolpopach/leakmeter/security/advisories/new) if it is about security.
 
-**The trade-off:** the agent no longer reads moved text at startup, only when it opens that file. That is why only dated history and timestamps can move without you reading them first.
+**The trade-off:** the agent no longer reads moved text at startup, only when it opens that file. That is why only dated history and timestamps can move without you reading them first. Even a dated log can hold a fact it needs, so skim what moved.
 
 ## How much does it help?
 
@@ -242,11 +244,11 @@ These tools do different jobs. Claude Code shows one status line at a time, and 
 Leakmeter makes no network requests.
 
 - **It reads** your agents' session logs, config files and instruction files, and T3 Code's saved usage limits if you use it. All on your machine.
-- **It keeps** token counts, timestamps, IDs, project paths, and the names of models, tools and skills, in `~/.cache/leakmeter`. Advice you hide is remembered in `~/.config/leakmeter`.
+- **It keeps** token counts, timestamps, IDs, project paths, the names of models, tools, skills and shell commands (`git`, not its arguments), and file extensions, in `~/.cache/leakmeter`. Advice you hide is remembered in `~/.config/leakmeter`.
 - **It never saves or prints** your prompts or the model's replies. Secrets in config files are masked on screen.
 - **It may ask the GitHub CLI for your token.** This happens only if `~/.claude.json` holds a GitHub token in plain text. Leakmeter runs `gh auth token` to see if the two match, and never saves or sends the result.
 - **It starts no other programs** except `git`, to see which files git ignores, and `gh`, as described above.
-- **Backups are full copies.** `fix` saves the original files in `.leakmeter-backup/`, which git ignores. If a file held a token, so does its backup.
+- **Backups are full copies.** `fix` saves the original files in `.leakmeter-backup/`, which git ignores. If a file held a token, so does its backup. Backups of global files are in `~/.claude/.leakmeter-global-backups`.
 
 ## FAQ
 

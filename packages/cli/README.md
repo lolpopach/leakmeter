@@ -9,7 +9,7 @@
 Claude Code shows the cache hit rate of your main conversation, but leaves out your subagents. Leakmeter measures both, names the cause of each miss, and helps you fix the ones you can.
 
 - **Local only.** No uploads, no telemetry, no runtime dependencies.
-- **Asks first.** You can see a diff before each change, and undo it with one command.
+- **Asks first.** `fix -i` can show the exact change before each step, and one command undoes it.
 
 ## Quick start
 
@@ -43,13 +43,13 @@ npm i -g leakmeter
 leakmeter init
 ```
 
-`init` connects the Claude Code status line, then walks you through suggested fixes one at a time. Nothing changes until you say yes.
+`init` connects the Claude Code status line, then walks you through suggested fixes one at a time. It asks before every change. For the status line and the `/leakmeter-doctor` skill, Enter means yes; for fixes, Enter means no.
 
 ## Is it safe to run?
 
 - **Looking changes nothing.** Changes need your approval, or a flag such as `--apply`.
 - **Your text is never deleted.** Sections move to `docs/` or a skill. Every line is checked afterwards, and everything is put back if one is missing.
-- **Your code is never touched.** Only `CLAUDE.md`, `AGENTS.md`, `docs/`, `.claude/` and, if you approve it, tokens in `.mcp.json`.
+- **Your code is never touched.** Only `CLAUDE.md`, `AGENTS.md`, `docs/`, `.claude/` and, if you approve it, tokens in `.mcp.json`. With your approval or `--global`, also Claude Code's settings and skills in your home folder.
 - **Undo is exact.** `leakmeter fix --undo` restores the original files byte for byte, and stops if you edited one since.
 
 Don't take our word for it: [paste this prompt into your own agent](https://github.com/lolpopach/leakmeter#ask-your-own-agent) and let it look for problems.
@@ -70,7 +70,7 @@ Run any command with `--help` for its options. Add `--lang ko` for Korean.
 
 ## Privacy
 
-Leakmeter makes no network requests. It reads session logs and config files on your machine, and keeps token counts, timestamps, IDs, project paths, and model, tool and skill names in `~/.cache/leakmeter`. It never saves or prints your prompts or the model's replies.
+Leakmeter makes no network requests. It reads session logs and config files on your machine, and keeps token counts, timestamps, IDs, project paths, the names of models, tools, skills and shell commands, and file extensions in `~/.cache/leakmeter`. It never saves or prints your prompts or the model's replies.
 
 If `~/.claude.json` holds a GitHub token in plain text, Leakmeter runs `gh auth token` to see if the two match. It never saves or sends the result.
 

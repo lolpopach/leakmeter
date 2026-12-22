@@ -56,11 +56,23 @@ it("changes no file when you only look", () => {
   }
 }, 60_000);
 
+it("shows no part of a password and keeps rule text out of the share link", () => {
+  const rule = "- Log in to staging with DB_PASSWORD=Tr0ub4dor&3xy before you run the import job";
+  fs.writeFileSync(path.join(repo, "CLAUDE.md"), `# App\n\n## A\n\n${rule}\n\n## B\n\n${rule}\n`);
+  const scan = run(".", "--json") + run(".") + run("fix", "--json");
+  expect(scan).toContain("Log in to staging");
+  expect(scan).not.toMatch(/Tr0u|&3xy/);
+  const link = Buffer.from(run(".", "--url").trim().split("report=")[1], "base64url").toString();
+  expect(link).toContain("DUPLICATE_RULES");
+  expect(link).not.toContain("Log in to staging");
+}, 60_000);
+
 it("proves that no line was deleted, touches nothing else, and undoes exactly", () => {
   const before = everything();
   const out = run("fix", "--apply");
   expect(out).toMatch(/Checked: all 6\d lines of text from the changed files are still in your project \(0 deleted\)/);
   expect(out).not.toContain("only a check");
+  expect(out).toContain("Skim docs/context-archive.md");
 
   const after = everything();
   expect(Object.keys(before).filter((f) => after[f] !== before[f])).toEqual([path.join("repo", "CLAUDE.md")]);

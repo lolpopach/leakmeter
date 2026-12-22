@@ -12,6 +12,7 @@ export function applyDietToProject(
   linesKept: number;
 };
 
+export function formatMovedNote(applied: { createdFiles?: string[]; modifiedFiles?: string[] } | null, lang?: string): string;
 export function formatLinesKept(applied: { linesKept?: number } | null, lang?: string): string;
 
 export function undoLastDiet(targetDir?: string): {

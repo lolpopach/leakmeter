@@ -89,10 +89,9 @@ const INLINE_PLACEHOLDER_RE =
 const STRICT_PREFIX_PLACEHOLDER_RE =
   /(?:your[_-]|example|fake|demo|sample|placeholder|dummy|changeme|replace[_-]?me|redact|process\.env|\$\{|<[a-z_]+>|x{6,})/i;
 
-export function maskSecretValue(raw) {
-  const trimmed = raw.trim();
-  if (trimmed.length <= 10) return `${trimmed.slice(0, 2)}••••`;
-  return `${trimmed.slice(0, 6)}••••••${trimmed.slice(-4)}`;
+/** Shows no character of it: a few at each end give most of a short password away. */
+export function maskSecretValue(_raw) {
+  return "••••••";
 }
 
 export function anonymizePath(inputPath, homeDir = os.homedir()) {
@@ -1534,10 +1533,12 @@ export function scanProject(targetDir = ".", options = {}) {
     mcpCount: mcpServers.length,
     secretCount: secrets.length,
     topCulprits: topCulprits.slice(0, 8),
-    // A shared link says that a secret exists, never where it is or how it starts and ends.
-    findings: findings.slice(0, 12).map((f) =>
-      f.ruleId === "SECRET_EXPOSURE_RISK" ? { ...f, affected: [`${secrets.length} secret(s)`] } : f,
-    ),
+    // A shared link says that a secret or a repeated rule exists, never where the secret is or what the rule says.
+    findings: findings.slice(0, 12).map((f) => {
+      if (f.ruleId === "SECRET_EXPOSURE_RISK") return { ...f, affected: [`${secrets.length} secret(s)`] };
+      if (f.ruleId === "DUPLICATE_RULES") return { ...f, affected: f.affected.map((a) => a.split(': "')[0]) };
+      return f;
+    }),
     afterTokens,
     afterGrade: afterInfo.grade,
     // Skill and MCP names stay out of a link that may be shared.
