@@ -68,7 +68,11 @@ Unknown or contradictory options stop the command with exit code 2 before anythi
 
 ### `open`
 
-`leakmeter open [path]` saves one HTML page in `~/.cache/leakmeter/leakmeter.html`, readable only by you, and opens it in your default browser. It covers the savings ranking and unused skills (30 days), cache hit rates (7 days), your limits if known, and config problems in the project. The page is a snapshot: run the command again to refresh it. It only shows things; fixes stay in `leakmeter fix -i`.
+`leakmeter open [path]` saves one HTML page in `~/.cache/leakmeter/leakmeter.html`, readable only by you, and opens it in your default browser. It covers what was wasted, the savings ranking and unused skills (all 30 days), and config problems in the project.
+
+**Wasted** is the share of your cost, at API prices, that went to text the request before had in the cache and that had to be paid for again. It counts only the difference to the cached price. Text that is new, and the re-read after `/compact` or a rewind, is not waste. The `report` command's older "cache bust" numbers also include those, so they are higher.
+
+The page is a snapshot: run the command again to refresh it. It only shows things; fixes stay in `leakmeter fix -i`.
 
 | Option | Meaning |
 | :-- | :-- |

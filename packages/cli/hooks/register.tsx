@@ -1,43 +1,40 @@
 import { atom, read, update } from 'claude-code'
 import type { PromptCacheMissCause, Register } from 'claude-code'
 
-import type { Hits, Session } from '../types'
+import { costUsd, wasteOf } from '../src/waste.mjs'
+import type { Cause, Session } from '../types'
 
-const MIN_REQUESTS = 5 // the same minimum as `leakmeter report`
-const SOON_MS = { '5m': 60_000, '1h': 5 * 60_000 }
-const NONE: Hits = { read: 0, total: 0, requests: 0 }
-const EMPTY: Session = { main: NONE, sub: NONE, started: [] }
+const EMPTY: Session = { cost: 0, causes: {}, latest: {} }
 
 const session = atom({ plugin: 'leakmeter', key: 'session' } as const, EMPTY)
 const isSmall = atom({ plugin: 'leakmeter', key: 'isSmall' } as const, false)
 
-type Cell = { key: string; label: string; value: string; sub: string; level?: number; isWarning?: boolean }
+type Cell = { key: string; label: string; value: string; sub: string; isWarning?: boolean }
 
-const LIMITS: Record<string, string> = { five_hour: '5h limit', seven_day: '7d limit' }
-
-const CAUSES: Partial<Record<PromptCacheMissCause, string>> = {
-  ttl_expired_5m: 'a break over 5 minutes',
-  ttl_expired_1h: 'a break over an hour',
-  tools_changed: 'the tool list changed',
-  model_changed: 'the model changed',
-  effort_changed: 'the effort level changed',
-  system_prompt_changed: 'the instructions changed',
-  messages_rewritten: 'the conversation was rewritten',
-  likely_server_side: 'probably the server',
+/** Claude Code knows better than the token counts what changed. */
+const KNOWN: Partial<Record<PromptCacheMissCause, Cause>> = {
+  tools_changed: 'tools',
+  effort_changed: 'effort',
+  system_prompt_changed: 'instructions',
 }
 
-/** 47m, 2h 10m, 4d 3h */
-function span(ms: number): string {
-  const minutes = Math.max(1, Math.ceil(ms / 60_000))
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.floor(minutes / 60)
-  return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d ${hours % 24}h`
-}
+export const register: Register = (on, options) => {
+  const isKorean = options.language === 'ko'
+  const L = (ko: string, en: string) => (isKorean ? ko : en)
+  const CAUSES: Record<Cause, string> = {
+    break: L('오래 쉼', 'a long break'),
+    model: L('모델을 바꿈', 'the model was switched'),
+    tools: L('도구 목록이 바뀜', 'the tool list changed'),
+    effort: L('생각 강도를 바꿈', 'the effort level changed'),
+    instructions: L('지침이 바뀜', 'the instructions changed'),
+    changed: L('대화 앞부분이 바뀜', 'something earlier changed'),
+  }
+  const span = (ms: number) => {
+    const minutes = Math.max(1, Math.floor(ms / 60_000))
+    return L(`${minutes}분`, `${minutes} min`)
+  }
+  const share = (n: number) => (n > 0 && n < 1 ? L('1% 미만', 'under 1%') : `${Math.round(n)}%`)
 
-const rate = (h: Hits) => (h.requests < MIN_REQUESTS || h.total === 0 ? undefined : (h.read / h.total) * 100)
-const percent = (n: number) => `${Math.round(n)}%`
-
-export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     // The countdown moves without anything else happening. A reload stops this timer and starts a new one.
     $.clock.every(60_000, () => $.ui.invalidate('ui.render'))
@@ -55,13 +52,26 @@ export const register: Register = on => {
     const u = step.usage
     if (u) {
       const id = e.agentId ?? 'main'
-      const total = u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens
+      const eph1h = u.ephemeral_1h_input_tokens ?? 0
+      const turn = {
+        ts: await $.clock.now(),
+        model: u.model,
+        uncachedInput: u.input_tokens,
+        cacheRead: u.cache_read_input_tokens,
+        cacheWrite: u.cache_creation_input_tokens,
+        eph5m: u.cache_creation_input_tokens - eph1h,
+        eph1h,
+        output: u.output_tokens,
+      }
+      const known = e.agentId === undefined ? (await $.session.usage()).promptCache?.lastMissCauses?.map(c => KNOWN[c]).find(c => c !== undefined) : undefined
       await update($, session, s => {
-        // Nothing can be cached yet on a first request, so it says nothing about leaks.
-        if (!s.started.includes(id)) return { ...s, started: [...s.started, id] }
-        const kind = e.agentId === undefined ? 'main' : 'sub'
-        const h = s[kind]
-        return { ...s, [kind]: { read: h.read + u.cache_read_input_tokens, total: h.total + total, requests: h.requests + 1 } }
+        const before = s.latest[id]
+        const waste = before ? wasteOf(before, turn) : null
+        const counted = { ...s, cost: s.cost + costUsd(turn), latest: { ...s.latest, [id]: turn } }
+        if (!waste) return counted
+        const cause = waste.reason === 'changed' ? (known ?? 'changed') : waste.reason
+        const old = s.causes[cause] ?? { usd: 0, times: 0 }
+        return { ...counted, causes: { ...s.causes, [cause]: { usd: old.usd + waste.usd, times: old.times + 1 } } }
       })
     }
     return step
@@ -71,45 +81,52 @@ export const register: Register = on => {
     if (e.props.hasSurvey) return next(e)
 
     const [s, small, usage, now] = await Promise.all([read($, session), read($, isSmall), $.session.usage(), $.clock.now()])
-    const cells: Cell[] = []
+    const causes = Object.entries(s.causes).sort((a, b) => b[1].usd - a[1].usd) as [Cause, { usd: number; times: number }][]
+    const wasted = causes.reduce((n, [, c]) => n + c.usd, 0)
+    const percent = s.cost > 0 ? (wasted / s.cost) * 100 : 0
+    const top = causes[0]
 
-    for (const w of usage.rateLimits) {
-      const label = LIMITS[w.kind]
-      const left = w.resetsAt === undefined ? undefined : Date.parse(w.resetsAt) - now
-      // A window that has reset since says nothing about now.
-      if (label === undefined || (left !== undefined && left <= 0)) continue
+    const cells: Cell[] = [
+      {
+        key: 'wasted',
+        label: L('이 대화에서 낭비', 'Wasted in this session'),
+        value: s.cost === 0 ? '--' : share(percent),
+        sub: wasted > 0 ? L('같은 내용을 또 읽느라 씀', 'spent on reading the same text again') : L('아직 낭비 없음', 'nothing so far'),
+        isWarning: percent >= 10,
+      },
+    ]
+    if (top) {
+      const [cause, { times }] = top
       cells.push({
-        key: w.kind,
-        label,
-        value: percent(w.percentUsed),
-        sub: left === undefined ? '' : `resets in ${span(left)}`,
-        level: w.percentUsed,
-        isWarning: w.percentUsed >= 80,
+        key: 'why',
+        label: L('가장 큰 원인', 'Main reason'),
+        value: CAUSES[cause],
+        sub: L(`${times}번`, times === 1 ? 'once' : `${times} times`),
       })
     }
 
-    const main = rate(s.main)
-    const sub = rate(s.sub)
-    cells.push({
-      key: 'cache',
-      label: 'from cache',
-      value: main === undefined ? '--' : percent(main),
-      sub: sub !== undefined ? `subagents ${percent(sub)}` : main === undefined ? 'measuring' : 'this session',
-      level: main,
-    })
-
     const cache = usage.promptCache
-    if (cache) {
+    // Little to read again: nothing worth a warning.
+    if (cache?.recacheTokens !== undefined && cache.recacheTokens >= 5_000) {
       const left = cache.isWarm && cache.expiresAt !== undefined ? cache.expiresAt - now : 0
-      const again = cache.recacheTokens === undefined ? '' : `${Math.round(cache.recacheTokens / 1000)}k tokens`
-      const cause = cache.lastMissCauses?.map(c => CAUSES[c]).find(c => c !== undefined)
-      cells.push({
-        key: 'expires',
-        label: 'cache expires',
-        value: left > 0 ? `in ${span(left)}` : 'expired',
-        sub: cause ? `last miss: ${cause}` : again ? `then ${again} are paid again` : '',
-        isWarning: left <= SOON_MS[cache.ttl],
-      })
+      const size = L(`${Math.round(cache.recacheTokens / 1000)}k 토큰`, `${Math.round(cache.recacheTokens / 1000)}k tokens`)
+      cells.push(
+        left > 0
+          ? {
+              key: 'next',
+              label: L('이만큼 더 쉬면 낭비', 'Waste starts after a break of'),
+              value: span(left),
+              sub: L('오래 비울 거면 먼저 /compact', 'leaving for longer? /compact first'),
+              isWarning: left <= (cache.ttl === '1h' ? 5 : 1) * 60_000,
+            }
+          : {
+              key: 'next',
+              label: L('지금 이어서 쓰면', 'If you go on now'),
+              value: L(`${size} 다시 읽음`, `${size} read again`),
+              sub: L('새 주제면 /clear가 더 아껴요', 'new topic? /clear is cheaper'),
+              isWarning: true,
+            },
+      )
     }
 
     const { Box, Button, Text } = $.ui.resolve(e)
@@ -119,27 +136,29 @@ export const register: Register = on => {
     const openReport = async () => {
       // The CLI ships in this plugin's own folder. `cwd` keeps Windows from picking up a `node.exe` of the project.
       const ran = await $.process
-        .run(['node', `${$.plugin.root}/bin/leakmeter.mjs`, 'open', '--', await $.session.cwd()], { cwd: $.plugin.root, timeoutMs: 120_000 })
+        .run(['node', `${$.plugin.root}/bin/leakmeter.mjs`, 'open', '--lang', isKorean ? 'ko' : 'en', '--', await $.session.cwd()], { cwd: $.plugin.root, timeoutMs: 120_000 })
         .catch(() => undefined)
-      if (ran?.exitCode !== 0) $.ui.toast('Could not open the report. It needs Node.js 22 or newer.')
+      if (ran?.exitCode !== 0) $.ui.toast(L('화면을 열지 못했어요. Node.js 22 이상이 필요해요.', 'Could not open the report. It needs Node.js 22 or newer.'))
     }
     // Only fills the box: compacting loses details, so the person sends it.
-    const compact = () => $.prompt.fill({ text: '/compact keep exact values and decisions' })
+    const compact = () => $.prompt.fill({ text: L('/compact 꼭 지킬 값은 남겨 줘', '/compact keep exact values and decisions') })
     const toggle = () => update($, isSmall, x => !x)
 
     const buttons = [
-      <Button key="report" plain label="Report" onPress={openReport} />,
+      <Button key="report" plain label={L('자세히', 'Report')} onPress={openReport} />,
       <Button key="compact" plain label="/compact" onPress={compact} />,
-      <Button key="size" plain label={small ? 'More' : 'Less'} onPress={toggle} />,
+      <Button key="size" plain label={small ? L('펼치기', 'More') : L('줄이기', 'Less')} onPress={toggle} />,
     ]
 
     const mine = small ? (
       <Box key="leakmeter" flexDirection="row" alignItems="center" gap={2} width={width}>
-        {cells.map(c => (
-          <Text key={c.key} color={c.isWarning ? 'warning' : undefined} wrap="truncate-end">
-            <Text dimColor>{c.label}</Text> {c.value}
-          </Text>
-        ))}
+        {cells
+          .filter(c => c.key !== 'why')
+          .map(c => (
+            <Text key={c.key} color={c.isWarning ? 'warning' : undefined} wrap="truncate-end">
+              <Text dimColor>{c.label}</Text> {c.value}
+            </Text>
+          ))}
         <Box flexGrow={1} />
         {buttons}
       </Box>
@@ -162,11 +181,6 @@ export const register: Register = on => {
               <Text bold color={c.isWarning ? 'warning' : undefined}>
                 {c.value}
               </Text>
-              {!isTerminal && c.level !== undefined && (
-                <Box backgroundColor="promptBorder" height={0.3} width="100%">
-                  <Box backgroundColor={c.isWarning ? 'warning' : 'suggestion'} height={0.3} width={`${Math.min(100, Math.round(c.level))}%`} />
-                </Box>
-              )}
               <Text dimColor wrap="truncate-end">
                 {c.sub}
               </Text>

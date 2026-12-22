@@ -75,7 +75,7 @@ Replays your last 30 days of Claude Code, Codex and OpenCode logs and ranks what
 leakmeter open
 ```
 
-Shows the ranking, the skills and MCP servers you don't use, and problems in your config as one page, with buttons to copy each command. The page is a file on your computer. It loads nothing from the internet and sends nothing.
+Shows how much of your last 30 days was wasted and why, the ranking, the skills and MCP servers you don't use, and problems in your config as one page, with buttons to copy each command. The page is a file on your computer. It loads nothing from the internet and sends nothing.
 
 ### Keep it above the prompt in Claude Code
 
@@ -85,12 +85,12 @@ Shows the ranking, the skills and MCP servers you don't use, and problems in you
 
 ```text
 Leakmeter                                                      Report  /compact  Less
-5h limit            7d limit            from cache          cache expires
-42%                 61%                 94%                 in 47m
-resets in 2h 10m    resets in 3d 4h     subagents 48%       then 120k tokens are paid again
+Wasted in this session              Main reason       Waste starts after a break of
+12%                                 a long break      47 min
+spent on reading the same text again  3 times         leaving for longer? /compact first
 ```
 
-A small panel in the terminal and in the desktop app's Code tab. **Report** opens the browser page. **/compact** only writes the command into the prompt box, so you decide whether to send it. In the desktop app, install it with **+ → Plugins → Add marketplace** and `lolpopach/leakmeter`. To remove it, run `claude plugin uninstall leakmeter`.
+A small panel in the terminal and in the desktop app's Code tab. **Wasted** is the share of this session's cost (at API prices) spent on reading again what the cache had already held. New text and the re-read after `/compact` don't count. **Report** opens the browser page. **/compact** only writes the command into the prompt box, so you decide whether to send it. It counts from the moment the panel is on. For Korean, set the plugin's `language` option to `ko`. In the desktop app, install it with **+ → Plugins → Add marketplace** and `lolpopach/leakmeter`. To remove it, run `claude plugin uninstall leakmeter`.
 
 ### Watch your cache live
 
@@ -237,7 +237,7 @@ Leakmeter measures your pauses and suggests the 1-hour cache only when many are 
 | Command | What it does |
 | :-- | :-- |
 | `leakmeter init` | Set up the status line and review fixes, step by step |
-| `leakmeter open` | The ranking, unused skills and config problems as a page in your browser |
+| `leakmeter open` | What was wasted, the ranking, unused skills and config problems as a page in your browser |
 | `leakmeter watch` | Live dashboard |
 | `leakmeter fix` | Rank what would save you the most and explain cache misses. Add `-i` to review fixes, `--undo` to revert |
 | `leakmeter skills` | Find skills and MCP servers you have not used lately |

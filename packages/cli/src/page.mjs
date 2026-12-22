@@ -63,10 +63,8 @@ h2{font-size:27px;margin:52px 0 6px}
 h3{font-size:16px;margin:0}
 p{margin:0}
 .soft{color:var(--soft)}small,.small{font-size:14px}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);margin-top:28px}
-.stats+p{margin-top:8px}
-.stats div{background:var(--card);padding:14px 16px}
-.stats b{display:block;font-size:28px;font-weight:600;line-height:1.25}
+.big{font-size:clamp(72px,16vw,120px);font-weight:600;line-height:1;margin-top:28px;color:var(--red);letter-spacing:-.03em}
+.lead{font-size:20px;margin:8px 0 14px;text-wrap:balance}
 ol,ul{list-style:none;margin:16px 0 0;padding:0}
 li{padding:16px 0;border-top:1px solid var(--line)}
 .top{display:flex;justify-content:space-between;gap:16px;align-items:baseline}
@@ -91,25 +89,29 @@ footer{margin-top:56px;border-top:1px solid var(--ink);padding-top:16px}
 `;
 
 /** One HTML page from what the other commands measure. It loads nothing and can send nothing (see the CSP). */
-export function renderPage({ advice, skills, report, scan, nowMs = Date.now(), lang = "en" }) {
+export function renderPage({ advice, skills, scan, nowMs = Date.now(), lang = "en" }) {
   const L = (ko, en) => (lang === "ko" ? ko : en);
   const cmd = (text) =>
     text ? `<div class="cmd"><code>${esc(text)}</code><button type="button" data-done="${L("복사됨", "Copied")}">${L("복사", "Copy")}</button></div>` : "";
   const code = (text) => esc(text).replace(/`([^`]+)`/g, "<code>$1</code>");
 
-  // Limits: a value from a window that has since reset says nothing about now.
-  const live = (w) => (w && w.resetsAt * 1000 > nowMs ? w : null);
-  const stats = [
-    [live(report.limitSummary.latestFiveHour), L("5시간 한도 사용", "of your 5-hour limit used")],
-    [live(report.limitSummary.latestSevenDay), L("7일 한도 사용", "of your 7-day limit used")],
-  ]
-    .filter(([w]) => w)
-    .map(([w, label]) => [`${Math.round(w.usedPct)}%`, label]);
-  for (const a of report.agents.filter((x) => x.turnsCount > 0)) {
-    const who = report.agents.length > 1 ? `${a.label}: ` : "";
-    if (a.mainCacheHitRatePct !== null) stats.push([`${a.mainCacheHitRatePct}%`, who + L(`메인 대화 캐시 적중 (${report.days}일)`, `main conversation read from cache (${report.days} days)`)]);
-    if (a.subagentCacheHitRatePct !== null && !a.smallSubSample) stats.push([`${a.subagentCacheHitRatePct}%`, who + L(`서브에이전트 캐시 적중 (${report.days}일)`, `subagents read from cache (${report.days} days)`)]);
-  }
+  const share = (n) => (n > 0 && n < 1 ? L("1% 미만", "under 1%") : `${Math.round(n)}%`);
+  const REASONS = {
+    break: L("쉬는 동안 잊어버림", "It forgot during a break"),
+    changed: L("도구나 지침 등이 바뀜", "Tools, instructions or something else changed"),
+    model: L("대화 중에 모델을 바꿈", "The model was switched midway"),
+  };
+  const total = (advice.waste ?? []).reduce((n, w) => n + w.pct, 0);
+  const waste =
+    advice.status !== "ok"
+      ? ""
+      : `<section><p class="big">${share(total)}</p><p class="lead">${
+          total > 0
+            ? L(`최근 ${advice.days}일 동안 쓴 양 중 <b>낭비된 비율</b>이에요. 이미 읽은 대화를 또 읽느라 썼어요.`, `of what you used in the last ${advice.days} days was <b>wasted</b> on reading the same conversation again.`)
+            : L(`최근 ${advice.days}일 동안 낭비가 없었어요.`, `was wasted in the last ${advice.days} days.`)
+        }</p>
+<p class="soft">${L("에이전트는 읽은 대화를 5분에서 1시간쯤 기억해요. 그 안에 이어서 쓰면 싸게 다시 써요. 잊어버리면 처음부터 다시 읽어서 훨씬 비싸요.", "Your agent remembers a conversation for 5 minutes to an hour. Within that time, going on is cheap. Once it has forgotten, it reads everything again at a much higher price.")}</p>
+${total > 0 ? `<ul>${advice.waste.map((w) => `<li><div class="top"><h3>${REASONS[w.reason]}</h3><span class="pct">${share(w.pct)}</span></div><div class="bar" aria-hidden="true"><i style="width:${(w.pct / advice.waste[0].pct) * 100}%"></i></div><p class="soft">${L(`${w.times}번`, `${w.times} ${w.times === 1 ? "time" : "times"}`)}</p></li>`).join("")}</ul>` : ""}</section>`;
 
   // Bars share one scale, so their lengths can be compared between the two lists.
   const widest = Math.max(1, ...advice.levers.map((l) => l.savedPct));
@@ -128,7 +130,7 @@ export function renderPage({ advice, skills, report, scan, nowMs = Date.now(), l
       : `${keep.length > 0 ? `<ol>${keep.map(row).join("")}</ol>` : `<p class="box">${L("지금 방식에서 크게 줄일 곳은 없어요.", "Nothing big to save in the way you work now.")}</p>`}
 ${advice.combinedPct > 0 ? `<p>${L(`새 대화로 시작하기를 빼고 모두 함께 하면 약 <b>-${advice.combinedPct}%</b>`, `All of them together, without the fresh starts: about <b>-${advice.combinedPct}%</b>`)}</p>` : ""}
 ${optional.length > 0 ? `<h2>${L("원하면", "Only if you want to")}</h2><p class="soft">${L("답의 품질이 달라질 수 있어요.", "These can change the answers you get.")}</p><ol class="quiet">${optional.map(row).join("")}</ol>` : ""}
-${advice.levers.length > 0 ? `<p class="soft small">${L(`최근 ${advice.days}일 요청 ${advice.requests.toLocaleString()}개를 API 가격으로 다시 계산한 추정치예요. 서로 겹치니 더하지 마세요.`, `Estimates: your last ${advice.days} days (${advice.requests.toLocaleString()} requests) replayed at API prices. They overlap, so don't add them up.`)}</p>` : ""}
+${advice.levers.length > 0 ? `<p class="soft small">${L(`최근 ${advice.days}일 요청 ${advice.requests.toLocaleString()}개를 API 가격으로 다시 계산한 추정치예요. 위의 방법들은 앞으로의 대화도 짧게 만들어서 낭비보다 더 아낄 수 있어요. 서로 겹치니 더하지 마세요.`, `Estimates: your last ${advice.days} days (${advice.requests.toLocaleString()} requests) replayed at API prices. Some of these also keep later conversations shorter, so they can save more than what was wasted. They overlap, so don't add them up.`)}</p>` : ""}
 ${few ? `<p class="soft small">${L(`요청이 100개보다 적어 뺀 에이전트: ${few}`, `Left out, fewer than 100 requests: ${few}`)}</p>` : ""}
 ${advice.unpriced > 0 ? `<p class="soft small">${L(`공식 가격을 확인하지 못해 뺀 요청: ${advice.unpriced.toLocaleString()}개`, `Left out, no official price: ${advice.unpriced.toLocaleString()} requests`)}</p>` : ""}
 ${advice.hidden?.length > 0 ? `<p class="soft small">${L("숨긴 조언", "Hidden advice")}: ${esc(advice.hidden.join(", "))}</p>` : ""}`;
@@ -163,10 +165,10 @@ ${recent.length > 0 ? `<details><summary>${L(`최근 ${g.days}일 동안 안 썼
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Leakmeter</title><style>${STYLE}</style></head>
 <body><main>
-<header><p class="soft">Leakmeter</p><h1>${L("한도를 어디에 많이 쓰고 있을까요?", "Where do your limits go?")}</h1>
+<header><p class="soft">Leakmeter</p><h1>${L("얼마나 낭비되고 있을까요?", "How much is being wasted?")}</h1>
 <p class="soft">${esc(new Date(nowMs).toLocaleString(lang === "ko" ? "ko-KR" : "en-US", { dateStyle: "medium", timeStyle: "short" }))} · ${L("새로 고치려면 leakmeter open을 다시 실행하세요", "run leakmeter open again to refresh")}</p></header>
-${stats.length > 0 ? `<div class="stats">${stats.map(([n, label]) => `<div><b>${n}</b><span class="soft small">${esc(label)}</span></div>`).join("")}</div><p class="soft small">${L("캐시에서 읽으면 훨씬 싸요. 높을수록 좋아요. 각 대화의 첫 요청은 뺐어요.", "Reading from the cache is much cheaper, so higher is better. The first request of each conversation is left out.")}</p>` : ""}
-<section><h2>${L("같은 모델로 가장 많이 줄이는 방법", "What would save you the most, on the same model")}</h2>${savings}</section>
+${waste}
+<section><h2>${L("같은 모델로 가장 많이 아끼는 방법", "What would save you the most, on the same model")}</h2>${savings}</section>
 <section><h2>${L("안 쓰는 스킬과 MCP", "Skills and MCP servers you don't use")}</h2>${unused}</section>
 <section><h2>${L("설정 파일에서 고칠 것", "Worth fixing in your files")}</h2><p class="soft">${esc(path.basename(scan.targetDir))}</p>${findings ? `<ul>${findings}</ul>` : `<p class="box">${L("고칠 것이 없어요.", "Nothing to fix.")}</p>`}</section>
 <footer class="soft small"><p>${L("이 화면은 보기만 해요. 프로젝트 파일과 설정은 바뀌지 않았어요.", "This page only shows things. Your project files and settings were not changed.")}</p>

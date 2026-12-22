@@ -16,6 +16,8 @@ export interface Advice {
   tooFew: Array<{ agent: string; requests: number }>;
   unpriced: number;
   levers: Lever[];
+  /** Share of the whole cost, largest first; missing without enough data. */
+  waste?: Array<{ reason: "break" | "model" | "changed"; times: number; pct: number }>;
   hidden?: string[];
   combinedPct?: number;
   highEffortSharePct?: number;

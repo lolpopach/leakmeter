@@ -1100,12 +1100,11 @@ Options:
     else opts.targetDir = argv[i];
   }
 
-  const [{ scanProject }, { adviseFromLogs }, { analyzeSkills }, { buildLeakmeterReport }, { openInBrowser, renderPage, savePage }] =
+  const [{ scanProject }, { adviseFromLogs }, { analyzeSkills }, { openInBrowser, renderPage, savePage }] =
     await Promise.all([
       import("../src/scanner.mjs"),
       import("../src/levers.mjs"),
       import("../src/skills.mjs"),
-      import("../src/report.mjs"),
       import("../src/page.mjs"),
     ]);
   const scan = scanProject(opts.targetDir, { homeDir: opts.homeDir });
@@ -1115,7 +1114,6 @@ Options:
       scan,
       advice: adviseFromLogs(shared),
       skills: analyzeSkills({ ...shared, days: 30 }),
-      report: buildLeakmeterReport(opts),
       lang: opts.lang,
     }),
     opts.cacheDir,

@@ -2,10 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseSettings } from "./globalJournal.mjs";
-import { CACHE_WRITE_1H_MULT, CACHE_WRITE_5M_MULT, computeTurnActualCostUsd, resolveModelRate, resolveProviderBillingProfile } from "./pricing.mjs";
+import { resolveModelRate } from "./pricing.mjs";
 import { mcpRecordFile, readClaudeHistory, readOtherAgentTurns } from "./sessionAudit.mjs";
 import { writeFileAtomic } from "./applyDiet.mjs";
 import { mcpEvidence, updateMcpRecord } from "./usageEvidence.mjs";
+import { contextOf, costUsd, isAnthropic, wasteOf, writeMultOf } from "./waste.mjs";
 
 const DAYS = 30;
 const MIN_REQUESTS = 100;
@@ -37,35 +38,8 @@ export function hideAdvice(names, homeDir = os.homedir()) {
   writeFileAtomic(hiddenPath(homeDir), `${JSON.stringify(list)}\n`);
 }
 
-const contextOf = (t) => t.uncachedInput + t.cacheRead + t.cacheWrite;
 export const AGENTS = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
 const agentOf = (t) => t.agent ?? "claude";
-const isAnthropic = (t) => (t.provider ?? "anthropic") === "anthropic";
-
-/** Price of writing to the cache, relative to normal input. */
-function writeMultOf(t) {
-  if (isAnthropic(t)) return t.eph1h > t.eph5m ? CACHE_WRITE_1H_MULT : CACHE_WRITE_5M_MULT;
-  return resolveProviderBillingProfile(t.provider, t.model, { nowMs: t.ts }).defaultWriteMult ?? 1;
-}
-
-function costUsd(t, model = t.model) {
-  if (!isAnthropic(t)) {
-    const rate = resolveModelRate(model, contextOf(t));
-    const input = t.uncachedInput + t.cacheRead * rate.cacheReadMult + t.cacheWrite * writeMultOf(t);
-    return (input * rate.inputPerM + t.output * rate.outputPerM) / 1e6;
-  }
-  return computeTurnActualCostUsd(
-    {
-      inputTokens: t.uncachedInput,
-      cacheReadTokens: t.cacheRead,
-      cacheCreationTokens: t.cacheWrite,
-      eph5m: t.eph5m,
-      eph1h: t.eph1h,
-      outputTokens: t.output,
-    },
-    resolveModelRate(model, contextOf(t)),
-  );
-}
 
 const median = (xs) => (xs.length === 0 ? null : [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]);
 const sum = (xs, fn) => xs.reduce((n, x) => n + fn(x), 0);
@@ -216,6 +190,24 @@ function codexWindow(homeDir) {
   }
 }
 
+/** What was paid again for text that had dropped out of the cache, per reason. */
+function measureWaste(histories) {
+  const waste = {};
+  for (const h of histories) {
+    const subagents = Map.groupBy(h.turns.filter((t) => t.isSidechain && t.ts > 0), (t) => `${t.sessionId}:${t.chainId}`);
+    for (const chain of [...h.chains, ...[...subagents.values()].map((c) => c.sort((a, b) => a.ts - b.ts))]) {
+      for (let i = 1; i < chain.length; i++) {
+        const w = chain[i].compactedBefore ? null : wasteOf(chain[i - 1], chain[i]);
+        if (!w) continue;
+        const r = (waste[w.reason] ??= { reason: w.reason, usd: 0, times: 0 });
+        r.usd += w.usd;
+        r.times += 1;
+      }
+    }
+  }
+  return Object.values(waste).sort((a, b) => b.usd - a.usd);
+}
+
 /** Largest savings first. Percentages are of the real cost of all agents at API prices; they overlap. */
 export function rankLevers(raw, { unusedMcp = null, hidden = [], autoCompact = { current: Infinity, blocker: null }, codexCurrent = Infinity } = {}) {
   // A cost made up from a guessed price would skew every percentage.
@@ -291,6 +283,7 @@ export function rankLevers(raw, { unusedMcp = null, hidden = [], autoCompact = {
     status: "ok",
     agents: used.map((h) => ({ agent: h.agent, requests: h.turns.length, sharePct: Math.round(pct(h.total)) })).sort((a, b) => b.sharePct - a.sharePct),
     levers,
+    waste: measureWaste(used).map(({ usd, ...w }) => ({ ...w, pct: pct(usd) })),
     combinedPct: together > Math.max(0, ...levers.filter((l) => !l.optional && l.id !== "clear").map((l) => l.savedPct)) ? Math.round(together) : 0,
     highEffortSharePct: hidden.includes("effort") ? 0 : Math.round(pct(sum(turns.filter((t) => t.effort === "xhigh" || t.effort === "max"), (t) => costUsd(t)))),
   };
