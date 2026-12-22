@@ -8,8 +8,9 @@ import {
   toSlug,
   withSnapshot,
 } from "./applyDiet.mjs";
-import { estimateTokens, scanProject } from "./scanner.mjs";
-import { auditSessionsByAgent } from "./sessionAudit.mjs";
+import { estimateTokens, redactSecrets, scanProject } from "./scanner.mjs";
+import { auditSessionsByAgent, mcpRecordFile } from "./sessionAudit.mjs";
+import { mcpEvidence, readSkillRecord, skillEvidence, updateMcpRecord } from "./usageEvidence.mjs";
 
 const SKILL_CATALOG_PATH = new URL("../data/skill-catalog.json", import.meta.url);
 const PASSIVE_PLUGIN_RE =
@@ -308,7 +309,8 @@ function scanSkillDir(skillsDir, scope, absRootForRel) {
       ent.name.startsWith(".") ||
       ent.name === ".disabled" ||
       ent.name === ".trash" ||
-      ent.name === "synced"
+      ent.name === "synced" ||
+      redactSecrets(ent.name) !== ent.name // control characters, or a key pasted as a name
     ) {
       continue;
     }
@@ -328,7 +330,8 @@ function scanSkillDir(skillsDir, scope, absRootForRel) {
           : `~/.claude/skills/${ent.name}`;
       out.push({
         dirName: ent.name,
-        name: fm.name || ent.name,
+        name: redactSecrets(fm.name || ent.name),
+        addedMs: fs.statSync(path.join(skillsDir, ent.name)).birthtimeMs || stat.mtimeMs,
         scope,
         relPath,
         l1Tokens,
@@ -692,6 +695,21 @@ export function analyzeSkills(options = {}) {
     behaviorTelemetry,
     days,
   });
+  const nowMs = options.nowMs ?? Date.now();
+  const skillRecord = readSkillRecord(homeDir, nowMs);
+  for (const s of ghostAudit.unusedSkills) s.evidence = skillEvidence(s, skillRecord, { nowMs, logDays: days });
+  // Only `leakmeter` and `fix` read enough days of logs to start or extend the record.
+  const mcpRecord = updateMcpRecord({
+    file: mcpRecordFile(options.claudeProjectsDir ?? path.join(homeDir, ".claude", "projects"), options.parseCacheDir),
+    serverNames: ghostAudit.ghostMcps.map((m) => m.cleanKey),
+    history: behaviorTelemetry ?? {},
+    homeDir,
+    nowMs,
+    save: false,
+  });
+  for (const m of ghostAudit.ghostMcps) m.evidence = mcpEvidence(m.cleanKey, mcpRecord, nowMs);
+  // Longest unused first: those are the easiest to let go.
+  ghostAudit.unusedSkills.sort((a, b) => (b.evidence.idleDays ?? 0) - (a.evidence.idleDays ?? 0));
   const promotionCandidates = findPromotionCandidates(scan);
   const findingIds = new Set((scan?.findings ?? []).map((f) => f.ruleId));
 
@@ -986,26 +1004,21 @@ export function formatSkillsReport(report, options = {}) {
         : `   설치 스킬(${g.unusedSkills.length + g.activeSkills.length}개): 미사용 ${g.unusedSkills.length}개 (L1 ~${g.unusedSkillL1Tokens.toLocaleString()}t/세션) · 활성 ${g.activeSkills.length}개 · 미사용 MCP: ${g.ghostMcps.length}개`,
     );
     if (g.unusedSkills.length > 0) {
-      const sample = g.unusedSkills
-        .slice(0, showAll ? 30 : 8)
-        .map((s) => `${s.dirName}(${s.l1Tokens}t)`)
-        .join(", ");
-      const extra =
-        !showAll && g.unusedSkills.length > 8
-          ? lang === "en"
-            ? ` +${g.unusedSkills.length - 8} more`
-            : ` 외 ${g.unusedSkills.length - 8}개`
-          : "";
-      lines.push(c.yellow(`   • ${sample}${extra}`));
+      const shown = showAll ? g.unusedSkills : g.unusedSkills.slice(0, 8);
+      for (const s of shown) {
+        lines.push(`   ${c.yellow(`• ${s.dirName}`)} ${c.dim(`${lang === "en" ? s.evidence.en : s.evidence.ko} · ${s.l1Tokens}t`)}`);
+      }
+      const more = g.unusedSkills.length - shown.length;
+      if (more > 0) lines.push(c.dim(lang === "en" ? `     +${more} more: leakmeter skills --all` : `     외 ${more}개: leakmeter skills --all`));
     }
     if (g.ghostMcps.length > 0) {
       const sample = g.ghostMcps
         .slice(0, showAll ? 20 : 6)
-        .map((m) => m.cleanKey)
+        .map((m) => `${m.cleanKey} (${lang === "en" ? m.evidence.en : m.evidence.ko})`)
         .join(", ");
       lines.push(
         c.yellow(
-          `   • ${lang === "en" ? "Unused MCP:" : "미사용 MCP:"} ${sample} (${lang === "en" ? "together" : "합계"} ~${g.ghostMcpStartupTokens.toLocaleString()}t ${lang === "en" ? "at startup" : "시작 시"})`,
+          `   • ${lang === "en" ? `MCP not called in ${report.days} days:` : `${report.days}일 동안 안 부른 MCP:`} ${sample} (${lang === "en" ? "together" : "합계"} ~${g.ghostMcpStartupTokens.toLocaleString()}t ${lang === "en" ? "at startup" : "시작 시"})`,
         ),
       );
     }

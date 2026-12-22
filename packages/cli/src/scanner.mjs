@@ -79,7 +79,7 @@ export const SECRET_PATTERNS = [
 const BEARER_HEADER_RE = /Authorization\s*:\s*(?:Bearer|Basic)\s+([A-Za-z0-9._+/=-]{16,})/gi;
 
 const INLINE_ENV_ASSIGNMENT =
-  /(?:^|\s|["'])([A-Z0-9_]*(?:API_KEY|SECRET_KEY|AUTH_TOKEN|ACCESS_TOKEN|PRIVATE_KEY|PASSWORD|DATABASE_URL|SUPABASE_SERVICE_ROLE_KEY|SUPABASE_KEY|NPM_TOKEN|_TOKEN|_KEY))["']?\s*[:=]\s*["']?([^\s"'`,;}{]{12,})(["']?)/g;
+  /(?<=^|\s|["'])([A-Z0-9_]*(?:API_KEY|SECRET_KEY|AUTH_TOKEN|ACCESS_TOKEN|PRIVATE_KEY|PASSWORD|DATABASE_URL|SUPABASE_SERVICE_ROLE_KEY|SUPABASE_KEY|NPM_TOKEN|_TOKEN|_KEY))["']?\s*[:=]\s*["']?([^\s"'`,;}{]{12,})(["']?)/g;
 
 const IGNORED_ENV_KEY_PREFIX = /^(?:SHA256|SHA512|MD5|HASH|CHECKSUM|PUBLIC)_/i;
 
@@ -109,8 +109,12 @@ export function redactSensitiveText(text, homeDir = os.homedir()) {
   return redactSecrets(anonymizePath(text, homeDir));
 }
 
+/** Escape codes and text-direction marks in a repository someone else wrote could rewrite the screen. */
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g;
+
 export function redactSecrets(text) {
-  let out = text;
+  let out = text.replace(CONTROL_CHARS_RE, "");
   for (const p of SECRET_PATTERNS) {
     out = out.replace(p.regex, (m) =>
       STRICT_PREFIX_PLACEHOLDER_RE.test(m)
@@ -909,8 +913,8 @@ function parseMcpServers(content, fileName, homeDir) {
         const match = matchMcpServer(key, raw);
         out.push({
           id: `mcp-${fileName}-${key}`.replace(/[^a-zA-Z0-9_-]/g, "_"),
-          name: scope === "global" || scope === "mcp" ? key : `${key} (${scope})`,
-          cleanKey: key,
+          name: scope === "global" || scope === "mcp" ? redactSecrets(key) : `${redactSecrets(key)} (${scope})`,
+          cleanKey: redactSecrets(key),
           fileName,
           ...match,
           rawConfig: shareableMcpConfig(raw),
@@ -1045,7 +1049,7 @@ export function scanProject(targetDir = ".", options = {}) {
       const srvs = parseMcpServers(rf.content, rf.label, homeDir);
       mcpServers.push(...srvs.map((m) => ({ ...m, scope: rf.scope ?? "project" })));
       files.push({
-        name: rf.label,
+        name: redactSecrets(rf.label),
         scope: rf.scope ?? "project",
         kind,
         loadMode: "mcp_config",
@@ -1073,7 +1077,7 @@ export function scanProject(targetDir = ".", options = {}) {
         frontmatter,
       );
       files.push({
-        name: rf.label,
+        name: redactSecrets(rf.label),
         scope: rf.scope ?? "project",
         kind,
         loadMode: load.loadMode,
@@ -1600,6 +1604,7 @@ export function scanProject(targetDir = ".", options = {}) {
     })),
     mcpServers: mcpServers.map((m) => ({
       name: m.name,
+      cleanKey: m.cleanKey,
       estimatedTools: m.estimatedTools,
       estimatedTokens: m.estimatedTokens,
       recommendedProfile: m.recommendedProfile,

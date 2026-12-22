@@ -7,6 +7,14 @@ export interface InstalledSkillInfo {
   l2Tokens: number;
   isHeavyL2: boolean;
   calls?: number;
+  addedMs?: number;
+  evidence?: UsageEvidence;
+}
+
+export interface UsageEvidence {
+  idleDays: number | null;
+  en: string;
+  ko: string;
 }
 
 export interface InstalledPluginInfo {
@@ -25,6 +33,7 @@ export interface GhostMcpInfo {
   cleanKey: string;
   estimatedFullTokens: number;
   recommendedProfile: string;
+  evidence?: UsageEvidence;
 }
 
 export interface GhostAuditSummary {

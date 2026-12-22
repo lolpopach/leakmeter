@@ -51,7 +51,7 @@ Useful flags: `--days <N>`, `--once` to print one frame and exit, `--mode subscr
 | `--plan` | Show the plan, change nothing |
 | `--apply` | Apply the safe project fixes. Moving other long sections or `.mcp.json` secrets needs `-i` |
 | `--global` | Also allow changes under `~/.claude` and `~/.claude.json` |
-| `--prune-unused-skills` | Move skills with no use in 30 days of logs to `skills.disabled/`. New skills and skills that other config mentions stay |
+| `--prune-unused-skills` | Move skills unused for 3 months to `skills.disabled/`, and show when each was last used. New skills and skills that other config mentions stay |
 | `--include-low-impact` | Also move header lines that contain only a date |
 | `--undo` | Restore the latest backup. Add `--global` for global changes, including the status line and skills Leakmeter installed |
 
@@ -69,6 +69,7 @@ Unknown or contradictory options stop the command with exit code 2 before anythi
 ### `skills`, `doctor`, `report`
 
 - `skills` lists skills, MCP servers and plugins with no recorded use in the last 14 days. `--init <template>` creates a small starter skill.
+- **Where the dates come from.** For skills: the record Claude Code keeps in `~/.claude.json`, which goes back further than its logs. Without that record, Leakmeter uses the last 30 days of logs and says so. For MCP servers there is no such record, so Leakmeter saves the dates it sees each time you run `leakmeter` or `fix`. The first run can prove 30 days at most, and it grows from there. If you do not run it for a month, the count starts again. All dates are for this computer only.
 - `doctor --install-skill` adds `/leakmeter-doctor` to Claude Code. `--project` installs it in the current project only.
 - `report --json` prints cache data per agent and project. `--cwd <path>` limits it to one project. `--hide-paths` replaces project paths with `project 1`, `project 2` and so on, so you can share the output.
 
@@ -84,7 +85,7 @@ Each percentage comes from replaying your real requests with one habit changed, 
 | Compact before breaks over an hour | You do it every time the conversation is over 120k tokens |
 | Compact automatically | At 300k tokens, or 200k if that saves at least 5 points more |
 | `/clear` or `/new` when you come back | Half of your returns are new topics |
-| Turn off unused MCP servers | Servers with no call in 30 days, with estimated tool sizes |
+| Turn off unused MCP servers | Servers with no call in about 30 days, with estimated tool sizes. Needs that many days of logs |
 | Call the advisor half as often | Half of the recorded advisor cost |
 
 - The size of a conversation after compacting comes from your own compactions. With fewer than three, it is a typical first request plus 45k tokens. Every compaction also pays for a 5k-token summary and 20k tokens of reading files again.

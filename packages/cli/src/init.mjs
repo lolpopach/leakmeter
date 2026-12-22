@@ -8,6 +8,7 @@ import { buildFixReport } from "./fix.mjs";
 import {
   applyRemediationPlan,
   DOCTOR_SKILL_CONTENT,
+  evidenceLines,
   formatRemediationPlan,
   installDoctorSkill,
   previewRemediationAction,
@@ -425,6 +426,7 @@ export async function runInteractiveFix(options = {}) {
           `\n  ${idx + 1}. ${badge} ${c.bold(L(action.titleKo, action.titleEn))}${saveTag}\n`,
         );
         writeOut(`     ${c.dim(L(action.detailKo, action.detailEn))}\n`);
+        for (const line of evidenceLines(action, lang)) writeOut(`     • ${line}\n`);
 
         if (approveAllSafe && action.risk === "safe") {
           selectedProjectIds.push(action.id);
@@ -519,6 +521,7 @@ export async function runInteractiveFix(options = {}) {
             `\n  ${num}. ${c.yellow("[GLOBAL]")} ${c.bold(L(action.titleKo, action.titleEn))}${saveTag}\n`,
           );
           writeOut(`     ${c.dim(L(action.detailKo, action.detailEn))}\n`);
+          for (const line of evidenceLines(action, lang)) writeOut(`     • ${line}\n`);
 
           while (true) {
             const prompt = L(

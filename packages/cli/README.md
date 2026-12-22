@@ -50,6 +50,7 @@ leakmeter init
 - **Looking changes nothing.** Changes need your approval, or a flag such as `--apply`.
 - **Your text is never deleted.** Sections move to `docs/` or a skill. Every line is checked afterwards, and everything is put back if one is missing.
 - **Your code is never touched.** Only `CLAUDE.md`, `AGENTS.md`, `docs/`, `.claude/` and, if you approve it, tokens in `.mcp.json`. With your approval or `--global`, also Claude Code's settings and skills in your home folder.
+- **It shows why something counts as unused,** such as "last used 10 months ago (5 uses in total)". Skills are set aside in a folder, never deleted.
 - **Undo is exact.** `leakmeter fix --undo` restores the original files byte for byte, and stops if you edited one since.
 
 Don't take our word for it: [paste this prompt into your own agent](https://github.com/lolpopach/leakmeter#ask-your-own-agent) and let it look for problems.

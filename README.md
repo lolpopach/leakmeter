@@ -102,6 +102,7 @@ You put work into your `CLAUDE.md`, so here is what Leakmeter can and cannot do 
 | **Your code is never touched** | In a project it changes only `CLAUDE.md`, `AGENTS.md`, `docs/`, `.claude/` and, if you approve it, tokens in `.mcp.json` |
 | **Global settings need a clear yes** | If you approve it, or add a flag such as `--global`, it can change `~/.claude/settings.json`, `~/.claude.json` and your skills, and add a small script that gets your GitHub token from `gh` instead of storing it as plain text |
 | **You choose how much to see first** | `fix -i` can show the exact change before each step. `--apply`, `--global` and the `y` key in `watch` act without showing it |
+| **It shows why something counts as unused** | Every skill comes with its date, such as "last used 10 months ago (5 uses in total)". Leakmeter offers to set a skill aside only after 3 months without use, and moves it to a folder instead of deleting it |
 | **Undo is exact** | `leakmeter fix --undo` restores the original files byte for byte. If you edited one since, it stops, so your edits are safe |
 
 After a fix, you see the result of the check:
@@ -244,7 +245,7 @@ These tools do different jobs. Claude Code shows one status line at a time, and 
 Leakmeter makes no network requests.
 
 - **It reads** your agents' session logs, config files and instruction files, and T3 Code's saved usage limits if you use it. All on your machine.
-- **It keeps** token counts, timestamps, IDs, project paths, the names of models, tools, skills and shell commands (`git`, not its arguments), and file extensions, in `~/.cache/leakmeter`. Advice you hide is remembered in `~/.config/leakmeter`.
+- **It keeps** token counts, timestamps, IDs, project paths, the names of models, tools, skills and shell commands (`git`, not its arguments), and file extensions, in `~/.cache/leakmeter`. It also remembers when each MCP server was last called, because Claude Code deletes its logs after 30 days. Advice you hide is remembered in `~/.config/leakmeter`.
 - **It never saves or prints** your prompts or the model's replies. Secrets in config files are masked on screen.
 - **It may ask the GitHub CLI for your token.** This happens only if `~/.claude.json` holds a GitHub token in plain text. Leakmeter runs `gh auth token` to see if the two match, and never saves or sends the result.
 - **It starts no other programs** except `git`, to see which files git ignores, and `gh`, as described above.

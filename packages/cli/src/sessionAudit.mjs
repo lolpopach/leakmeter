@@ -370,12 +370,17 @@ const LOOKS_SECRET_RE = /^(?:sk-|sk_|rk_|gh[pousr]_|github_pat_|AIza|AKIA|npm_|x
 const CLAUDE_PARSE_CACHE_VERSION = 9;
 const MAX_WINDOW_MS = 91 * 86_400_000; // --days is capped at 90
 
-function claudeParseCachePath(claudeProjectsDir, cacheDir) {
+/** Null for a temporary projects folder without its own cacheDir: that must never pollute ~/.cache/leakmeter. */
+function claudeCacheFile(claudeProjectsDir, cacheDir, prefix = `claude-parse-v${CLAUDE_PARSE_CACHE_VERSION}`) {
+  if (cacheDir == null && isPathInsideTmpDir(claudeProjectsDir)) return null;
   const dir = cacheDir ?? defaultStatuslineCacheDir();
   let h = 0;
   for (const ch of path.resolve(claudeProjectsDir)) h = (Math.imul(h, 31) + ch.charCodeAt(0)) | 0;
-  return path.join(dir, `claude-parse-v${CLAUDE_PARSE_CACHE_VERSION}-${(h >>> 0).toString(36)}.json`);
+  return path.join(dir, `${prefix}-${(h >>> 0).toString(36)}.json`);
 }
+
+/** Where the dates of MCP calls are remembered. */
+export const mcpRecordFile = (claudeProjectsDir, cacheDir) => claudeCacheFile(claudeProjectsDir, cacheDir, "mcp-usage");
 
 /** The cache as this process last read or wrote it, so `watch` and `fix` do not re-parse megabytes of JSON. */
 let parseCacheMemo = null;
@@ -805,12 +810,7 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
     }
   };
 
-  // Never pollute ~/.cache/leakmeter when callers pass a temp projects directory without an explicit cacheDir.
-  const skipDefaultCacheForTmp = cacheDir == null && isPathInsideTmpDir(claudeProjectsDir);
-  const cachePath =
-    useCache && !skipDefaultCacheForTmp
-      ? claudeParseCachePath(claudeProjectsDir, cacheDir)
-      : null;
+  const cachePath = useCache ? claudeCacheFile(claudeProjectsDir, cacheDir) : null;
   const oldCache = cachePath ? loadClaudeParseCache(cachePath) : {};
   // A shorter time window or a --cwd filter must not evict files another run needs (`watch` reads 7 and 30 days in turn).
   const newCache = {};
@@ -974,6 +974,7 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
   const toolCounts = new Map();
   const skillCounts = new Map();
   const mcpServerCounts = new Map();
+  const mcpServerLastMs = {};
   const editedExtensions = new Map();
   const bashVerbs = new Map();
   let toolCallCount = 0;
@@ -984,7 +985,10 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
     if (toolName) toolCallCount++; // slash-command rows have no tool
     if (toolName) toolCounts.set(toolName, (toolCounts.get(toolName) ?? 0) + 1);
     if (skillName) skillCounts.set(skillName, (skillCounts.get(skillName) ?? 0) + 1);
-    if (mcpServer) mcpServerCounts.set(mcpServer, (mcpServerCounts.get(mcpServer) ?? 0) + 1);
+    if (mcpServer) {
+      mcpServerCounts.set(mcpServer, (mcpServerCounts.get(mcpServer) ?? 0) + 1);
+      mcpServerLastMs[mcpServer] = Math.max(mcpServerLastMs[mcpServer] ?? 0, tsMs);
+    }
     if (editedExt) editedExtensions.set(editedExt, (editedExtensions.get(editedExt) ?? 0) + 1);
     if (bashVerb) bashVerbs.set(bashVerb, (bashVerbs.get(bashVerb) ?? 0) + 1);
   }
@@ -1001,6 +1005,7 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
     toolCounts: sortCountMap(toolCounts),
     skillCounts: sortCountMap(skillCounts),
     mcpServerCounts: sortCountMap(mcpServerCounts),
+    mcpServerLastMs,
     editedExtensions: sortCountMap(editedExtensions),
     bashVerbs: sortCountMap(bashVerbs),
     toolCallCount,
@@ -2257,7 +2262,8 @@ export function readClaudeHistory({ days = 30, nowMs = Date.now(), homeDir = os.
     turns: r.turns,
     advisorCalls: r.advisorCalls,
     compactions: r.compactions,
-    mcpServerCounts: r.extra.behaviorTelemetry.mcpServerCounts,
+    mcpServerLastMs: r.extra.behaviorTelemetry.mcpServerLastMs,
+    earliestLogMs: r.extra.behaviorTelemetry.earliestLogMs,
     authSummary: r.extra.authSummary,
   };
 }

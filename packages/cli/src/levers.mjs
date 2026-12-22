@@ -3,9 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { parseSettings } from "./globalJournal.mjs";
 import { CACHE_WRITE_1H_MULT, CACHE_WRITE_5M_MULT, computeTurnActualCostUsd, resolveModelRate, resolveProviderBillingProfile } from "./pricing.mjs";
-import { readClaudeHistory, readOtherAgentTurns } from "./sessionAudit.mjs";
+import { mcpRecordFile, readClaudeHistory, readOtherAgentTurns } from "./sessionAudit.mjs";
 import { writeFileAtomic } from "./applyDiet.mjs";
-import { mcpKeyMatchesUsage } from "./skills.mjs";
+import { mcpEvidence, updateMcpRecord } from "./usageEvidence.mjs";
 
 const DAYS = 30;
 const MIN_REQUESTS = 100;
@@ -270,7 +270,7 @@ export function rankLevers(raw, { unusedMcp = null, hidden = [], autoCompact = {
     { id: "breaks", savedPct: saving({ compactBeforeBreaks: true }) },
     ...windows,
     { id: "clear", savedPct: saving({ clearOnReturn: true }) / 2 },
-    { id: "mcp", savedPct: mcpTokens > 0 ? sum(used, (h) => savingOf(h, { startupCut: startupCut(h) })) : 0, servers: unusedMcp?.names ?? [] },
+    { id: "mcp", savedPct: mcpTokens > 0 ? sum(used, (h) => savingOf(h, { startupCut: startupCut(h) })) : 0, servers: unusedMcp?.names ?? [], evidence: unusedMcp?.evidence ?? [] },
     { id: "advisor", optional: true, savedPct: pct(advisorUsd / 2), calls: sum(used, (h) => h.advisorCalls) },
   ]
     .filter((l) => l.savedPct >= MIN_SAVED_PCT && !hidden.includes(l.id))
@@ -301,13 +301,17 @@ export function adviseFromLogs({ homeDir = os.homedir(), agent = "all", claudePr
   const history = readClaudeHistory({ days: DAYS, nowMs, homeDir, claudeProjectsDir, parseCacheDir });
   const others = agent === "claude" ? [] : readOtherAgentTurns({ days: DAYS, nowMs, homeDir, codexSessionsDir, opencodeDir });
   const hidden = readHidden(homeDir);
-  const unused = (scan?.mcpServers ?? []).filter((m) => mcpKeyMatchesUsage(m.name, history.mcpServerCounts) === 0);
+  const servers = scan?.mcpServers ?? []; // `cleanKey` is the name in the logs
+  const record = updateMcpRecord({ file: mcpRecordFile(claudeProjectsDir ?? path.join(homeDir, ".claude", "projects"), parseCacheDir), serverNames: servers.map((m) => m.cleanKey), history, homeDir, nowMs });
+  const unused = servers
+    .map((m) => ({ ...m, evidence: mcpEvidence(m.cleanKey, record, nowMs) }))
+    .filter((m) => m.evidence.idleDays >= DAYS - 1); // logs rarely start at midnight
   const startupShare = scan?.mcpFullSchemaTokens > 0 ? scan.mcpTokens / scan.mcpFullSchemaTokens : 0;
   const advice = rankLevers({ ...history, turns: [...history.turns, ...others].filter((t) => agent === "all" || agentOf(t) === agent) }, {
     hidden,
     autoCompact: autoCompactState(homeDir),
     codexCurrent: codexWindow(homeDir),
-    unusedMcp: { names: unused.map((m) => m.name), tokens: Math.round(sum(unused, (m) => m.estimatedTokens) * startupShare) },
+    unusedMcp: { names: unused.map((m) => m.name), evidence: unused.map((m) => m.evidence), tokens: Math.round(sum(unused, (m) => m.estimatedTokens) * startupShare) },
   });
   return { ...advice, hidden, beforeAfter: ["all", "claude"].includes(agent) ? compareWindowChange(history.turns, homeDir, nowMs) : null };
 }
@@ -391,8 +395,8 @@ function describe(l, L, agents) {
       ];
     case "mcp":
       return [
-        L("안 쓰는 MCP 서버 끄기", "Turn off MCP servers you never called"),
-        `/mcp: ${l.servers.slice(0, 4).join(", ")}${l.servers.length > 4 ? ` +${l.servers.length - 4}` : ""}`,
+        L("안 쓰는 MCP 서버 끄기", "Turn off MCP servers you do not use"),
+        `/mcp: ${l.servers.slice(0, 4).map((name, i) => `${name} (${L(l.evidence[i].ko, l.evidence[i].en)})`).join(", ")}${l.servers.length > 4 ? ` +${l.servers.length - 4}` : ""}`,
       ];
     default:
       return [

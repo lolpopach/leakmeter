@@ -124,3 +124,5 @@ export function findPrunableSkills(options: {
   skillsAudit?: Record<string, unknown>;
   nowMs?: number;
 }): Array<Record<string, unknown>>;
+
+export function evidenceLines(action: { skills?: Array<Record<string, unknown>> }, lang: string, max?: number): string[];

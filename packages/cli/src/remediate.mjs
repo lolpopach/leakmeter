@@ -1,3 +1,4 @@
+import { isLongUnused } from "./usageEvidence.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -424,7 +425,13 @@ export function estimateInstructionSavings(targetDir, homeDir) {
 const skillL1Tokens = (sec, rel) =>
   estimateTokens(buildSkillContentFromSection(sec, rel).split("\n").slice(0, 4).join("\n"));
 
-const skillNames = (skills) => skills.map((s) => redactSecrets(s.dirName)).join(", ");
+
+/** One line per skill saying when it was last used, for `max` skills. */
+export function evidenceLines(action, lang, max = Infinity) {
+  const skills = (action.skills ?? []).filter((s) => s.evidence);
+  const lines = skills.slice(0, max).map((s) => `${s.dirName}: ${lang === "ko" ? s.evidence.ko : s.evidence.en}`);
+  return skills.length > max ? [...lines, lang === "ko" ? `외 ${skills.length - max}개` : `+${skills.length - max} more`] : lines;
+}
 
 /** Skills that something other than a logged call depends on. */
 function isReferencedSkill(skill, haystack) {
@@ -494,6 +501,7 @@ export function findPrunableSkills({ absRoot, homeDir, telemetry, scan, projectO
       targetDir: absRoot,
       homeDir,
       days: PRUNE_MIN_DAYS,
+      nowMs,
       scan,
       telemetry: longTelemetry,
       projectOnly,
@@ -512,6 +520,7 @@ export function findPrunableSkills({ absRoot, homeDir, telemetry, scan, projectO
   const linked = linkedSkillDirs(homeDir, absRoot);
   const newest = nowMs - PRUNE_MIN_DAYS * 86_400_000;
   return audit.ghostAudit.unusedSkills.filter((s) => {
+    if (!isLongUnused(s.evidence)) return false;
     const dir = path.join(s.scope === "global" ? homeDir : absRoot, ".claude", "skills", s.dirName);
     try {
       const parentStat = fs.lstatSync(path.dirname(dir));
@@ -655,13 +664,14 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
         skills: unusedProjectSkills.map((s) => ({
           dirName: s.dirName,
           l1Tokens: s.l1Tokens,
+          evidence: s.evidence,
         })),
         // Claude Code caps the skill list it loads, so another description takes the freed room.
         estimatedSavedTokens: 0,
         titleKo: `프로젝트 미사용 스킬 ${unusedProjectSkills.length}개 .claude/skills.disabled/ 이동 (옵트인)`,
         titleEn: `Move ${unusedProjectSkills.length} unused project skill(s) to .claude/skills.disabled/ (opt-in)`,
-        detailKo: `${skillNames(unusedProjectSkills)} · 목록 정리용(스킬 목록 크기에 상한이 있어 토큰은 거의 안 줄어듦) · \`leakmeter fix --apply --prune-unused-skills\`로 이동 (--undo 복원 가능)`,
-        detailEn: `${skillNames(unusedProjectSkills)} · tidies the list; saves few tokens, because Claude Code caps its size · pass --prune-unused-skills with --apply (reversible via --undo)`,
+        detailKo: `목록 정리용(스킬 목록 크기에 상한이 있어 토큰은 거의 안 줄어듦) · \`leakmeter fix --apply --prune-unused-skills\`로 이동 (--undo 복원 가능)`,
+        detailEn: `Tidies the list; saves few tokens, because Claude Code caps its size · pass --prune-unused-skills with --apply (reversible via --undo)`,
       });
     }
     if (!projectOnly && unusedGlobalSkills.length > 0) {
@@ -675,12 +685,13 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
         skills: unusedGlobalSkills.map((s) => ({
           dirName: s.dirName,
           l1Tokens: s.l1Tokens,
+          evidence: s.evidence,
         })),
         estimatedSavedTokens: 0, // same cap
         titleKo: `전역 미사용 스킬 ${unusedGlobalSkills.length}개 ~/.claude/skills.disabled/ 이동 (옵트인)`,
         titleEn: `Move ${unusedGlobalSkills.length} unused global skill(s) to ~/.claude/skills.disabled/ (opt-in)`,
-        detailKo: `${skillNames(unusedGlobalSkills)} · 목록 정리용(스킬 목록 크기에 상한이 있어 토큰은 거의 안 줄어듦) · \`leakmeter fix --apply --global --prune-unused-skills\` (--undo --global 복원)`,
-        detailEn: `${skillNames(unusedGlobalSkills)} · tidies the list; saves few tokens, because Claude Code caps its size · pass --global --prune-unused-skills with --apply (reversible via --undo --global)`,
+        detailKo: `목록 정리용(스킬 목록 크기에 상한이 있어 토큰은 거의 안 줄어듦) · \`leakmeter fix --apply --global --prune-unused-skills\` (--undo --global 복원)`,
+        detailEn: `Tidies the list; saves few tokens, because Claude Code caps its size · pass --global --prune-unused-skills with --apply (reversible via --undo --global)`,
       });
     }
   }
@@ -1245,7 +1256,7 @@ export function previewRemediationAction(targetDir = ".", action, options = {}) 
     const skills = action.skills ?? [];
     for (const sk of skills) {
       diffLines.push(
-        `- ${base}/skills/${sk.dirName}/ (0 calls, ~${sk.l1Tokens ?? 0}t L1)`,
+        `- ${base}/skills/${sk.dirName}/ (${sk.evidence?.en ?? "0 calls"}, ~${sk.l1Tokens ?? 0}t L1)`,
       );
       diffLines.push(`+ ${base}/${DISABLED_SKILLS_DIRNAME}/${sk.dirName}/`);
     }
@@ -1460,6 +1471,7 @@ export function formatRemediationPlan(plan, options = {}) {
       `  ${badge} ${c.bold(lang === "en" ? a.titleEn : a.titleKo)}${save}`,
     );
     lines.push(`           ${c.dim(lang === "en" ? a.detailEn : a.detailKo)}`);
+    for (const line of evidenceLines(a, lang, 6)) lines.push(`           • ${line}`);
   }
 
   for (const a of plan.globalActions) {
@@ -1471,6 +1483,7 @@ export function formatRemediationPlan(plan, options = {}) {
       `  ${c.yellow("[GLOBAL]")}  ${c.bold(lang === "en" ? a.titleEn : a.titleKo)}${save}`,
     );
     lines.push(`           ${c.dim(lang === "en" ? a.detailEn : a.detailKo)}`);
+    for (const line of evidenceLines(a, lang, 6)) lines.push(`           • ${line}`);
   }
 
   if (plan.hasProjectFixes) {

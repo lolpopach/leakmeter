@@ -865,10 +865,10 @@ Options:
     } else {
       console.log(`Prune dry-run (30d of logs, 0 files modified):`);
       if (targets.length === 0) {
-        console.log("  No skill is safe to call unused (needs 30 days without a call, and no mention in settings, hooks, agents or commands).");
+        console.log("  No skill is safe to call unused (needs months without use, and no mention in settings, hooks, agents or commands).");
       } else {
         for (const s of targets) {
-          console.log(`  [would move] ${s.relPath} (${s.l1Tokens}t L1) -> skills.disabled/${s.dirName}`);
+          console.log(`  [would move] ${s.relPath} (${s.l1Tokens}t L1) -> skills.disabled/${s.dirName} · ${s.evidence.en}`);
         }
       }
     }
