@@ -52,6 +52,8 @@ leakmeter init
 - **Your code is never touched.** Only `CLAUDE.md`, `AGENTS.md`, `docs/`, `.claude/` and, if you approve it, tokens in `.mcp.json`.
 - **Undo is exact.** `leakmeter fix --undo` restores the original files byte for byte, and stops if you edited one since.
 
+Don't take our word for it: [paste this prompt into your own agent](https://github.com/lolpopach/leakmeter#ask-your-own-agent) and let it look for problems.
+
 ## Commands
 
 | Command | What it does |
