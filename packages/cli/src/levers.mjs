@@ -125,9 +125,16 @@ export function prepareHistory({ turns, advisorCalls = [], compactions = [] }) {
   };
 }
 
+/** 200000, "200k" or "0.5M" as tokens; Infinity for anything else ("auto", unset). */
+function parseWindow(value) {
+  const m = /^(\d+(?:\.\d+)?)([km]?)$/i.exec(String(value ?? "").trim());
+  return m ? Number(m[1]) * { "": 1, k: 1e3, m: 1e6 }[m[2].toLowerCase()] : Infinity;
+}
+
 /**
  * Whether writing `autoCompactWindow` to the user settings would take effect.
- * `current` is the window already in force (Infinity when auto-compact picks its own).
+ * `current` is the window already in force (Infinity when Claude Code picks its own).
+ * `blocker` names what stops the setting from working: "off", "env", "model" or "unreadable".
  */
 export function autoCompactState(homeDir, env = process.env) {
   let s = {};
@@ -135,20 +142,22 @@ export function autoCompactState(homeDir, env = process.env) {
     const file = path.join(homeDir, ".claude", "settings.json");
     if (fs.existsSync(file)) s = parseSettings(fs.readFileSync(file, "utf8"), file);
   } catch {
-    return { current: Infinity, editable: false }; // not plain JSON: leave it alone
+    return { current: Infinity, blocker: "unreadable" }; // not plain JSON: leave it alone
   }
-  const off = s.autoCompactEnabled === false || env.DISABLE_AUTO_COMPACT || s.env?.DISABLE_AUTO_COMPACT;
-  // These win over the setting, so changing it would do nothing.
-  const overridden =
-    env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ||
-    s.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW ||
-    Object.values(s.modelSettings ?? {}).some((m) => m?.autoCompactWindow !== undefined);
-  const current = typeof s.autoCompactWindow === "number" ? s.autoCompactWindow : Infinity;
-  return { current: off ? Infinity : current, editable: !off && !overridden };
+  // Strongest first: each of these wins over the ones below it.
+  if (s.autoCompactEnabled === false || env.DISABLE_AUTO_COMPACT || s.env?.DISABLE_AUTO_COMPACT) {
+    return { current: Infinity, blocker: "off" };
+  }
+  const fromEnv = env.CLAUDE_CODE_AUTO_COMPACT_WINDOW || s.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+  if (fromEnv) return { current: parseWindow(fromEnv), blocker: "env" };
+  const perModel = Object.values(s.modelSettings ?? {}).filter((m) => m?.autoCompactWindow !== undefined);
+  // The largest one: a model that still runs long is worth the advice.
+  if (perModel.length > 0) return { current: Math.max(...perModel.map((m) => parseWindow(m.autoCompactWindow))), blocker: "model" };
+  return { current: parseWindow(s.autoCompactWindow), blocker: null };
 }
 
 /** Largest savings first. Percentages are of the real cost at API prices; they overlap. */
-export function rankLevers(raw, { unusedMcp = null, autoCompact = { current: Infinity, editable: false } } = {}) {
+export function rankLevers(raw, { unusedMcp = null, autoCompact = { current: Infinity, blocker: null } } = {}) {
   const h = prepareHistory(raw);
   const base = {
     days: DAYS,
@@ -171,10 +180,10 @@ export function rankLevers(raw, { unusedMcp = null, autoCompact = { current: Inf
   const mcpTokens = unusedMcp?.tokens ?? 0;
 
   const levers = [
-    { id: "cheaper_model", savedPct: pct(sum(pricey, cheaper) / 2), sharePct: pct(sum(pricey, (t) => costUsd(t))) },
+    { id: "cheaper_model", savedPct: pct(sum(pricey, cheaper) / 2), models: [...new Set(pricey.map((t) => /opus|fable|mythos/i.exec(t.model)[0].toLowerCase()))].map((m) => m[0].toUpperCase() + m.slice(1)) },
     { id: "compact_before_breaks", savedPct: saving({ compactBeforeBreaks: true }) },
     // Logs from before the setting was changed would keep suggesting it.
-    { id: "auto_compact_window", ...best, savedPct: autoCompact.current <= best.window ? 0 : best.savedPct, viaFix: autoCompact.editable },
+    { id: "auto_compact_window", ...best, savedPct: autoCompact.current <= best.window ? 0 : best.savedPct, blocker: autoCompact.blocker },
     { id: "clear_on_return", savedPct: saving({ clearOnReturn: true }) / 2 },
     { id: "unused_mcp", savedPct: mcpTokens > 0 ? saving({ startupCut: mcpTokens }) : 0, servers: unusedMcp?.names ?? [] },
     { id: "fewer_advisor_calls", savedPct: pct(h.advisorUsd / 2), calls: h.advisorCalls },
@@ -252,8 +261,9 @@ function describe(l, L) {
   switch (l.id) {
     case "cheaper_model":
       return [
-        L("Opus 작업의 절반을 Sonnet으로", "Do half of your Opus work with Sonnet"),
-        L("평소 작업은 /model sonnet, 막히면 Opus (같은 토큰 수로 계산)", "/model sonnet for everyday work, Opus when it gets stuck (assumes the same token count)"),
+        L(`${l.models.join("/")} 작업의 절반을 Sonnet으로`, `Do half of your ${l.models.join("/")} work with Sonnet`),
+        // Switching inside a conversation rebuilds its whole cache.
+        L("평소 작업은 새 대화를 열 때 Sonnet으로, 막히면 새 대화에서 다시 (중간에 바꾸면 캐시가 깨짐)", "start everyday conversations on Sonnet; if it gets stuck, start a new one (switching midway rebuilds the cache)"),
       ];
     case "compact_before_breaks":
       return [
@@ -263,7 +273,11 @@ function describe(l, L) {
     case "auto_compact_window":
       return [
         L(`대화가 ${tokens(l.window)}를 넘으면 자동 압축`, `Compact automatically at ${tokens(l.window)} tokens`),
-        l.viaFix
+        l.blocker === "off"
+          ? L("자동 압축이 꺼져 있음: /config에서 먼저 켜기 (압축하면 세부 내용이 빠질 수 있음)", "auto-compact is off: turn it on in /config first (a summary can lose details)")
+          : l.blocker === "env"
+          ? L(`환경 변수 CLAUDE_CODE_AUTO_COMPACT_WINDOW를 ${l.window}로 (압축하면 세부 내용이 빠질 수 있음)`, `set the variable CLAUDE_CODE_AUTO_COMPACT_WINDOW to ${l.window} (a summary can lose details)`)
+          : l.blocker === null
           ? L("leakmeter fix -i 에서 켜기 (되돌릴 수 있음, 압축하면 세부 내용이 빠질 수 있음)", "turn it on in leakmeter fix -i (reversible; a summary can lose details)")
           : L(`/autocompact ${tokens(l.window)} (압축하면 세부 내용이 빠질 수 있음)`, `/autocompact ${tokens(l.window)} (a summary can lose details)`),
       ];

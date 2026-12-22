@@ -149,7 +149,21 @@ describe("auto-compact setting", () => {
     expect(offered({ autoCompactEnabled: false })).toBe(false);
     expect(offered({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "500k" } })).toBe(false);
     expect(offered({ modelSettings: { "claude-opus-5-6": { autoCompactWindow: 500_000 } } })).toBe(false);
-    expect(autoCompactState(home([], {}), { DISABLE_AUTO_COMPACT: "1" }).editable).toBe(false);
+    expect(autoCompactState(home([], {}), { DISABLE_AUTO_COMPACT: "1" }).blocker).toBe("off");
+  });
+
+  // This conversation is long enough for the smaller window to be suggested.
+  it("names the step that really works for each setup, and stops once the window is small enough", () => {
+    const text = (settings: object) => formatAdvice(adviseFromLogs({ homeDir: home(longConversation(), settings), nowMs: NOW }), { max: 9 });
+    const perModel = (v: unknown) => ({ modelSettings: { "claude-opus-5-6": { autoCompactWindow: v } } });
+    const env = (v: string) => ({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: v } });
+    expect(text(perModel(600_000))).toContain("/autocompact 200k");
+    expect(text(perModel("auto"))).toContain("/autocompact 200k");
+    expect(text(env("0.6M"))).toContain("CLAUDE_CODE_AUTO_COMPACT_WINDOW to 200000");
+    expect(text({ autoCompactEnabled: false })).toContain("turn it on in /config first");
+    for (const done of [perModel(200_000), env("200k"), { autoCompactWindow: 200_000 }]) {
+      expect(text(done)).not.toContain("Compact automatically");
+    }
   });
 
   it("compares cost before and after, and admits when it did not help", () => {
@@ -172,7 +186,7 @@ describe("auto-compact setting", () => {
 });
 
 describe("scan output", () => {
-  it("shows the advice first and never prints or encodes where a secret is", () => {
+  it("shows the advice first, never prints token characters, and keeps a secret's place out of shared links", () => {
     const dir = home(longConversation());
     const token = `ghp_${"Ab12".repeat(9)}`;
     fs.writeFileSync(path.join(dir, "repo/.mcp.json"), JSON.stringify({ mcpServers: { gh: { command: "x", env: { GITHUB_TOKEN: token } } } }));
@@ -182,6 +196,9 @@ describe("scan output", () => {
     expect(out.indexOf("What would save you the most")).toBeGreaterThan(-1);
     expect(out.indexOf("What would save you the most")).toBeLessThan(out.indexOf("Grade:"));
     expect(out).not.toContain("#report=");
+    expect(out).toContain(".mcp.json");
+    expect(out).not.toMatch(/ghp_|Ab12/);
+    expect(cli("--lang", "ko")).toContain("가장 많이 줄이는 방법");
     const payload = Buffer.from(cli("--url").trim().replace("#report=", ""), "base64url").toString("utf8");
     expect(payload).toContain("SECRET_EXPOSURE_RISK");
     expect(payload).not.toMatch(/ghp_|\.mcp\.json:\d/);

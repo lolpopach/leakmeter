@@ -324,6 +324,7 @@ function parseScanArgs(argv) {
     includeSystemBaseline: true,
     json: false,
     urlOnly: false,
+    lang: "en",
     baseUrl: undefined,
     strictMcpOut: undefined,
     help: false,
@@ -345,6 +346,7 @@ function parseScanArgs(argv) {
     else if (a === "--no-baseline") opts.includeSystemBaseline = false;
     else if (a === "--json") opts.json = true;
     else if (a === "--url") opts.urlOnly = true;
+    else if (a === "--lang" && argv[i + 1]) opts.lang = argv[++i];
     else if (a === "--agent" && argv[i + 1]) {
       const val = argv[++i];
       if (["claude", "codex", "opencode", "all"].includes(val.toLowerCase())) {
@@ -1162,7 +1164,7 @@ console.log(
 );
 console.log(c.dim("────────────────────────────────────────────────────────────────────────"));
 if (advice) {
-  console.log(formatAdvice(advice, { color: tty }));
+  console.log(formatAdvice(advice, { color: tty, lang: opts.lang }));
   if (advice.sessions > 0) {
     console.log(
       `Real startup size: ${c.bold(advice.startupTokens.toLocaleString())} tokens ${c.dim(`(first request, median of ${advice.sessions} session${advice.sessions === 1 ? "" : "s"}). The part from your files:`)}`,
@@ -1224,7 +1226,7 @@ if (appliedResult) {
 if (result.secrets.length > 0) {
   console.log(`\n${c.red(`SECURITY WARNING: ${result.secrets.length} potential secret(s) detected:`)}`);
   for (const s of result.secrets) {
-    console.log(`  ! ${s.fileName}:${s.line} (${s.kind}: ${s.maskedPreview})`);
+    console.log(`  ! ${s.fileName}:${s.line} (${s.kind})`);
   }
 }
 
@@ -1249,7 +1251,7 @@ if (result.findings.length > 0) {
           ? c.yellow("[WARNING]")
           : c.dim("[INFO]");
     const save = f.saveableTokens > 0 ? c.green(` (-${f.saveableTokens.toLocaleString()}t est.)`) : "";
-    const [what, todo] = describeFinding(f, "en");
+    const [what, todo] = describeFinding(f, opts.lang);
     console.log(`  ${tag} ${what}${save}\n         ${c.cyan("→")} ${todo}`);
   }
 }

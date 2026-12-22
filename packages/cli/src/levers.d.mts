@@ -2,7 +2,7 @@ export interface Lever {
   id: string;
   savedPct: number;
   window?: number;
-  viaFix?: boolean;
+  blocker?: string | null;
   [key: string]: unknown;
 }
 export interface Advice {
@@ -23,7 +23,7 @@ export interface Advice {
 }
 export function prepareHistory(raw: Record<string, unknown>): Record<string, unknown> & { advisorUsd: number };
 export function replay(history: Record<string, unknown>, options?: Record<string, unknown>): number;
-export function autoCompactState(homeDir: string, env?: Record<string, string | undefined>): { current: number; editable: boolean };
+export function autoCompactState(homeDir: string, env?: Record<string, string | undefined>): { current: number; blocker: string | null };
 export function rankLevers(raw: Record<string, unknown>, options?: Record<string, unknown>): Advice;
 export function adviseFromLogs(options?: Record<string, unknown>): Advice;
 export function compareWindowChange(turns: unknown[], homeDir: string, nowMs?: number): Advice["beforeAfter"];

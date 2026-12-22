@@ -80,7 +80,7 @@ Each percentage comes from replaying your real requests with one habit changed, 
 
 | Suggestion | What the replay assumes |
 | :-- | :-- |
-| Half of your Opus work with Sonnet | The same number of tokens at Sonnet prices. It does not measure quality |
+| Half of your Opus work with Sonnet | The same number of tokens at Sonnet prices, chosen when a conversation starts: switching midway rebuilds the cache. It does not measure quality |
 | Compact before breaks over an hour | You do it every time the conversation is over 120k tokens |
 | Compact automatically | At 300k tokens, or 200k if that saves at least 5 points more |
 | `/clear` when you come back | Half of your returns are new topics |

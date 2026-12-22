@@ -1332,7 +1332,7 @@ export function scanProject(targetDir = ".", options = {}) {
       saveableTokens: 0,
       affected: secrets
         .slice(0, 6)
-        .map((s) => `${s.fileName}:${s.line} (${s.maskedPreview})`),
+        .map((s) => `${s.fileName}:${s.line} (${s.kind})`),
     });
   }
 
