@@ -1,7 +1,7 @@
 {
   "name": "leakmeter",
-  "version": "0.2.5",
-  "description": "See which habits use up your Claude Code limits, ranked from your own logs, and fix them. Prompt-cache status line and dashboard for main chats and subagents. Local only, no dependencies.",
+  "version": "0.2.6",
+  "description": "See which habits use up your coding agent's limits, ranked from your own logs, and fix them. Prompt-cache status line and dashboard for main chats and subagents. Local only, no dependencies.",
   "type": "module",
   "license": "MIT",
   "keywords": [
