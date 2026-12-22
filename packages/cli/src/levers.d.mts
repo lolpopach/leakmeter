@@ -1,5 +1,6 @@
 export interface Lever {
   id: string;
+  optional?: boolean;
   savedPct: number;
   window?: number;
   blocker?: string | null;
@@ -12,6 +13,7 @@ export interface Advice {
   sessions: number;
   startupTokens: number;
   levers: Lever[];
+  hidden?: string[];
   combinedPct?: number;
   highEffortSharePct?: number;
   beforeAfter?: {
@@ -25,6 +27,8 @@ export function prepareHistory(raw: Record<string, unknown>): Record<string, unk
 export function replay(history: Record<string, unknown>, options?: Record<string, unknown>): number;
 export function autoCompactState(homeDir: string, env?: Record<string, string | undefined>): { current: number; blocker: string | null };
 export function rankLevers(raw: Record<string, unknown>, options?: Record<string, unknown>): Advice;
+export function readHidden(homeDir?: string): string[];
+export function hideAdvice(names: string, homeDir?: string): void;
 export function adviseFromLogs(options?: Record<string, unknown>): Advice;
 export function compareWindowChange(turns: unknown[], homeDir: string, nowMs?: number): Advice["beforeAfter"];
 export function formatAdvice(advice: Advice, options?: { lang?: "ko" | "en"; color?: boolean; max?: number }): string;

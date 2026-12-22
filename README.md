@@ -44,7 +44,7 @@ leakmeter init
 leakmeter
 ```
 
-Replays your last 30 days of Claude Code logs and ranks what would have saved the most: a cheaper model for everyday work, compacting before long breaks, a smaller auto-compact window, `/clear` for new topics, unused MCP servers. The percentages are estimates from your own logs, so they differ from person to person. If nothing would save much, it says so.
+Replays your last 30 days of Claude Code logs and ranks what would have saved the most without changing your model: compacting before long breaks, a smaller auto-compact window, `/clear` for new topics, unused MCP servers. Changes that can affect answers, such as using Sonnet for some of the work, are listed apart. Hide any advice you don't want with `leakmeter --hide model`. The percentages are estimates from your own logs, so they differ from person to person. If nothing would save much, it says so.
 
 ### Watch your cache live
 

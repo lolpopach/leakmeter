@@ -81,9 +81,9 @@ describe("savings ranking", () => {
     expect(long.status).toBe("ok");
     const pcts = long.levers.map((l) => l.savedPct);
     expect(pcts).toEqual([...pcts].sort((a, b) => b - a));
-    expect(long.levers.map((l) => l.id)).toEqual(expect.arrayContaining(["cheaper_model", "auto_compact_window", "compact_before_breaks"]));
+    expect(long.levers.map((l) => l.id)).toEqual(expect.arrayContaining(["model", "window", "breaks"]));
     // Sonnet costs half of Opus for the same tokens, and half of the work moves.
-    expect(long.levers.find((l) => l.id === "cheaper_model")?.savedPct).toBe(25);
+    expect(long.levers.find((l) => l.id === "model")?.savedPct).toBe(25);
 
     const short = adviseFromLogs({
       homeDir: home(Array.from({ length: 120 }, (_, i) => ({ minute: i, read: i ? 50_000 : 0, write: i ? 100 : 50_000, model: "claude-sonnet-5-6" }))),
@@ -182,6 +182,28 @@ describe("auto-compact setting", () => {
     expect(report(600_000)).toMatch(/up \d+%\. If it does not help: leakmeter fix --undo --global/);
     expect(report(400_000)).toContain("about the same");
     expect(report(200_000, 5)).toContain("Too early to compare");
+  });
+});
+
+describe("advice that fits the user", () => {
+  it("keeps model and advisor changes apart, and never brings back hidden advice", () => {
+    const dir = home(longConversation());
+    const run = (...args: string[]) =>
+      execFileSync("node", ["packages/cli/bin/leakmeter.mjs", ...args], { encoding: "utf8", stdio: "pipe" });
+    const scan = (...args: string[]) => run(path.join(dir, "repo"), "--home-dir", dir, ...args);
+    const first = scan();
+    expect(first.indexOf("Sonnet")).toBeGreaterThan(first.indexOf("Only if you want to"));
+
+    scan("--hide", "model");
+    scan("--hide", "window");
+    const later = scan();
+    expect(later).not.toMatch(/Sonnet|Compact automatically/);
+    expect(later).toContain("Hidden: model, window");
+    const fix = run("fix", path.join(dir, "repo"), "--home-dir", dir);
+    expect(fix).not.toMatch(/Sonnet|Compact conversations automatically/);
+
+    expect(scan("--hide", "none")).toContain("Sonnet");
+    expect(() => scan("--hide", "modle")).toThrow();
   });
 });
 

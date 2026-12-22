@@ -754,7 +754,7 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
   }
 
   // 10. Auto-compact window, only when this reader's own logs say it pays off
-  const windowLever = projectOnly ? null : options.advice?.levers?.find((l) => l.id === "auto_compact_window" && l.blocker === null);
+  const windowLever = projectOnly ? null : options.advice?.levers?.find((l) => l.id === "window" && l.blocker === null);
   if (windowLever) {
     const k = `${windowLever.window / 1000}k`;
     globalActions.push({

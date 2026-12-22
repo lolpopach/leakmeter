@@ -4,6 +4,7 @@ import path from "node:path";
 import { parseSettings } from "./globalJournal.mjs";
 import { CACHE_WRITE_1H_MULT, CACHE_WRITE_5M_MULT, computeTurnActualCostUsd, resolveModelRate } from "./pricing.mjs";
 import { readClaudeHistory } from "./sessionAudit.mjs";
+import { writeFileAtomic } from "./applyDiet.mjs";
 import { mcpKeyMatchesUsage } from "./skills.mjs";
 
 const DAYS = 30;
@@ -16,6 +17,25 @@ const MIN_IDLE_TOKENS = 120_000; // compacting a shorter conversation is not wor
 const CHEAPER_MODEL = "claude-sonnet-5-6";
 const WINDOWS = [300_000, 200_000]; // gentlest first
 const WINDOW_MARGIN_PCT = 5; // a smaller window must save this much more to be suggested
+
+const hiddenPath = (homeDir) => path.join(homeDir, ".config", "leakmeter", "hidden-advice.json");
+
+/** Advice the user does not want. A missing or broken file hides nothing. */
+export function readHidden(homeDir = os.homedir()) {
+  try {
+    const list = JSON.parse(fs.readFileSync(hiddenPath(homeDir), "utf8"));
+    return Array.isArray(list) ? list.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Adds "model,advisor" to the hidden advice; "none" shows everything again. */
+export function hideAdvice(names, homeDir = os.homedir()) {
+  const list = names === "none" ? [] : [...new Set([...readHidden(homeDir), ...names.split(",")])];
+  fs.mkdirSync(path.dirname(hiddenPath(homeDir)), { recursive: true });
+  writeFileAtomic(hiddenPath(homeDir), `${JSON.stringify(list)}\n`);
+}
 
 const contextOf = (t) => t.uncachedInput + t.cacheRead + t.cacheWrite;
 
@@ -157,7 +177,7 @@ export function autoCompactState(homeDir, env = process.env) {
 }
 
 /** Largest savings first. Percentages are of the real cost at API prices; they overlap. */
-export function rankLevers(raw, { unusedMcp = null, autoCompact = { current: Infinity, blocker: null } } = {}) {
+export function rankLevers(raw, { unusedMcp = null, hidden = [], autoCompact = { current: Infinity, blocker: null } } = {}) {
   const h = prepareHistory(raw);
   const base = {
     days: DAYS,
@@ -180,47 +200,49 @@ export function rankLevers(raw, { unusedMcp = null, autoCompact = { current: Inf
   const mcpTokens = unusedMcp?.tokens ?? 0;
 
   const levers = [
-    { id: "cheaper_model", savedPct: pct(sum(pricey, cheaper) / 2), models: [...new Set(pricey.map((t) => /opus|fable|mythos/i.exec(t.model)[0].toLowerCase()))].map((m) => m[0].toUpperCase() + m.slice(1)) },
-    { id: "compact_before_breaks", savedPct: saving({ compactBeforeBreaks: true }) },
+    { id: "model", optional: true, savedPct: pct(sum(pricey, cheaper) / 2), models: [...new Set(pricey.map((t) => /opus|fable|mythos/i.exec(t.model)[0].toLowerCase()))].map((m) => m[0].toUpperCase() + m.slice(1)) },
+    { id: "breaks", savedPct: saving({ compactBeforeBreaks: true }) },
     // Logs from before the setting was changed would keep suggesting it.
-    { id: "auto_compact_window", ...best, savedPct: autoCompact.current <= best.window ? 0 : best.savedPct, blocker: autoCompact.blocker },
-    { id: "clear_on_return", savedPct: saving({ clearOnReturn: true }) / 2 },
-    { id: "unused_mcp", savedPct: mcpTokens > 0 ? saving({ startupCut: mcpTokens }) : 0, servers: unusedMcp?.names ?? [] },
-    { id: "fewer_advisor_calls", savedPct: pct(h.advisorUsd / 2), calls: h.advisorCalls },
+    { id: "window", ...best, savedPct: autoCompact.current <= best.window ? 0 : best.savedPct, blocker: autoCompact.blocker },
+    { id: "clear", savedPct: saving({ clearOnReturn: true }) / 2 },
+    { id: "mcp", savedPct: mcpTokens > 0 ? saving({ startupCut: mcpTokens }) : 0, servers: unusedMcp?.names ?? [] },
+    { id: "advisor", optional: true, savedPct: pct(h.advisorUsd / 2), calls: h.advisorCalls },
   ]
-    .filter((l) => l.savedPct >= MIN_SAVED_PCT)
+    .filter((l) => l.savedPct >= MIN_SAVED_PCT && !hidden.includes(l.id))
     .sort((a, b) => b.savedPct - a.savedPct)
     .map((l) => ({ ...l, savedPct: Math.round(l.savedPct) }));
   const has = (id) => levers.some((l) => l.id === id);
 
   const together = {
-    window: has("auto_compact_window") ? best.window : 0,
-    compactBeforeBreaks: has("compact_before_breaks"),
-    startupCut: has("unused_mcp") ? mcpTokens : 0,
+    window: has("window") ? best.window : 0,
+    compactBeforeBreaks: has("breaks"),
+    startupCut: has("mcp") ? mcpTokens : 0,
   };
   return {
     ...base,
     status: "ok",
     levers,
-    // Every row except the model change and /clear, replayed at once.
+    // The rows that keep the model and advisor, except /clear, replayed at once.
     combinedPct:
-      levers.filter((l) => l.id !== "cheaper_model" && l.id !== "clear_on_return").length < 2
+      levers.filter((l) => !l.optional && l.id !== "clear").length < 2
         ? 0
-        : Math.round(saving(together) + (has("fewer_advisor_calls") ? pct(h.advisorUsd / 2) : 0)),
-    highEffortSharePct: Math.round(pct(sum(h.turns.filter((t) => t.effort === "xhigh" || t.effort === "max"), (t) => costUsd(t)))),
+        : Math.round(saving(together)),
+    highEffortSharePct: hidden.includes("effort") ? 0 : Math.round(pct(sum(h.turns.filter((t) => t.effort === "xhigh" || t.effort === "max"), (t) => costUsd(t)))),
   };
 }
 
 /** Reads the last 30 days of Claude Code logs and ranks what would have saved the most. */
 export function adviseFromLogs({ homeDir = os.homedir(), claudeProjectsDir, parseCacheDir, nowMs = Date.now(), scan = null } = {}) {
   const history = readClaudeHistory({ days: DAYS, nowMs, homeDir, claudeProjectsDir, parseCacheDir });
+  const hidden = readHidden(homeDir);
   const unused = (scan?.mcpServers ?? []).filter((m) => mcpKeyMatchesUsage(m.name, history.mcpServerCounts) === 0);
   const startupShare = scan?.mcpFullSchemaTokens > 0 ? scan.mcpTokens / scan.mcpFullSchemaTokens : 0;
   const advice = rankLevers(history, {
+    hidden,
     autoCompact: autoCompactState(homeDir),
     unusedMcp: { names: unused.map((m) => m.name), tokens: Math.round(sum(unused, (m) => m.estimatedTokens) * startupShare) },
   });
-  return { ...advice, beforeAfter: compareWindowChange(history.turns, homeDir, nowMs) };
+  return { ...advice, hidden, beforeAfter: compareWindowChange(history.turns, homeDir, nowMs) };
 }
 
 /** Requests before and after `fix -i` set the auto-compact window. Observed, not proof of a cause. */
@@ -259,18 +281,18 @@ const tokens = (n) => `${Math.round(n / 1000)}k`;
 
 function describe(l, L) {
   switch (l.id) {
-    case "cheaper_model":
+    case "model":
       return [
         L(`${l.models.join("/")} 작업의 절반을 Sonnet으로`, `Do half of your ${l.models.join("/")} work with Sonnet`),
         // Switching inside a conversation rebuilds its whole cache.
         L("평소 작업은 새 대화를 열 때 Sonnet으로, 막히면 새 대화에서 다시 (중간에 바꾸면 캐시가 깨짐)", "start everyday conversations on Sonnet; if it gets stuck, start a new one (switching midway rebuilds the cache)"),
       ];
-    case "compact_before_breaks":
+    case "breaks":
       return [
         L("1시간 넘게 쉬기 전에 대화 압축", "Compact before breaks longer than an hour"),
         L("자리를 비우기 전에 /compact 꼭 지킬 값은 남겨 줘", "/compact keep exact values and decisions, before you step away"),
       ];
-    case "auto_compact_window":
+    case "window":
       return [
         L(`대화가 ${tokens(l.window)}를 넘으면 자동 압축`, `Compact automatically at ${tokens(l.window)} tokens`),
         l.blocker === "off"
@@ -281,12 +303,12 @@ function describe(l, L) {
           ? L("leakmeter fix -i 에서 켜기 (되돌릴 수 있음, 압축하면 세부 내용이 빠질 수 있음)", "turn it on in leakmeter fix -i (reversible; a summary can lose details)")
           : L(`/autocompact ${tokens(l.window)} (압축하면 세부 내용이 빠질 수 있음)`, `/autocompact ${tokens(l.window)} (a summary can lose details)`),
       ];
-    case "clear_on_return":
+    case "clear":
       return [
         L("쉬었다 와서 새 주제면 새 대화로", "Start fresh when you come back to a new topic"),
         L("/clear (돌아온 횟수의 절반이 새 주제라고 가정)", "/clear (assumes half of your returns are new topics)"),
       ];
-    case "unused_mcp":
+    case "mcp":
       return [
         L("안 쓰는 MCP 서버 끄기", "Turn off MCP servers you never called"),
         `/mcp: ${l.servers.slice(0, 4).join(", ")}${l.servers.length > 4 ? ` +${l.servers.length - 4}` : ""}`,
@@ -311,42 +333,51 @@ export function formatAdvice(advice, { lang = "en", color = false, max = 3 } = {
         `Not enough Claude Code history for advice yet (${advice.requests} requests in ${advice.days} days; needs ${MIN_REQUESTS}).`,
       ),
     );
-  } else if (advice.levers.length === 0) {
-    lines.push(green(L("크게 줄일 곳이 없습니다. 지금 방식 그대로 쓰세요.", "Nothing big to save. Keep working the way you do.")));
   } else {
-    lines.push(bold(L("가장 많이 줄이는 방법", "What would save you the most")));
-    advice.levers.slice(0, max).forEach((l, i) => {
+    const all = max >= advice.levers.length;
+    const row = (l, n) => {
       const [title, how] = describe(l, L);
-      lines.push(`  ${i + 1}. ${bold(title)}  ${green(L(`약 -${l.savedPct}%`, `about -${l.savedPct}%`))}`, `     ${how}`);
-    });
-    const hidden = advice.levers.length - max;
-    if (hidden > 0) lines.push(dim(L(`  외 ${hidden}개: leakmeter fix`, `  ${hidden} more: leakmeter fix`)));
-    if (max >= advice.levers.length) {
-      if (advice.highEffortSharePct >= 10) {
-        lines.push(
-          L(
-            `  · 비용의 ${advice.highEffortSharePct}%가 xhigh/max 강도입니다. 평소 작업은 /effort medium을 써 보세요.`,
-            `  · ${advice.highEffortSharePct}% of your cost ran at xhigh/max effort. Try /effort medium for everyday work.`,
-          ),
-        );
+      return [`  ${n} ${bold(title)}  ${green(L(`약 -${l.savedPct}%`, `about -${l.savedPct}%`))} ${dim(`[${l.id}]`)}`, `     ${how}`];
+    };
+    const keep = advice.levers.filter((l) => !l.optional);
+    const optional = advice.levers.filter((l) => l.optional);
+    if (keep.length === 0) {
+      lines.push(green(L("지금 방식에서 크게 줄일 곳은 없습니다.", "Nothing big to save in the way you work now.")));
+    } else {
+      lines.push(bold(L("같은 모델을 쓰면서 가장 많이 줄이는 방법", "What would save you the most, on the same model")));
+      keep.slice(0, max).forEach((l, i) => lines.push(...row(l, `${i + 1}.`)));
+      if (keep.length > max) lines.push(dim(L(`  외 ${keep.length - max}개: leakmeter fix`, `  ${keep.length - max} more: leakmeter fix`)));
+      if (all && advice.combinedPct > 0) {
+        lines.push(L(`  · /clear를 빼고 모두 함께 하면: 약 -${advice.combinedPct}%`, `  · All of them together, without /clear: about -${advice.combinedPct}%`));
       }
-      if (advice.combinedPct > 0) {
+    }
+    const effort = all && advice.highEffortSharePct >= 10;
+    if (optional.length > 0 || effort) {
+      lines.push(bold(L("원하면 (답의 품질이 달라질 수 있음)", "Only if you want to (answers may change)")));
+      for (const l of optional) lines.push(...row(l, "·"));
+      if (effort) {
         lines.push(
           L(
-            `  · 모델 변경과 /clear를 빼고 모두 함께 하면: 약 -${advice.combinedPct}%`,
-            `  · All of them together, without the model change and /clear: about -${advice.combinedPct}%`,
-          ),
+            `  · 비용의 ${advice.highEffortSharePct}%가 xhigh/max 강도입니다. 평소 작업은 /effort medium도 있습니다.`,
+            `  · ${advice.highEffortSharePct}% of your cost ran at xhigh/max effort. /effort medium is there for everyday work.`,
+          ) + dim(" [effort]"),
         );
       }
     }
-    lines.push(
-      dim(
-        L(
-          `  최근 ${advice.days}일 요청 ${advice.requests.toLocaleString()}개로 다시 계산한 추정치(API 가격 기준). 서로 겹치므로 더하지 마세요.`,
-          `  Estimates: your last ${advice.days} days (${advice.requests.toLocaleString()} requests) replayed at API prices. They overlap, so don't add them up.`,
+    if (advice.levers.length > 0) {
+      lines.push(
+        dim(
+          L(
+            `  최근 ${advice.days}일 요청 ${advice.requests.toLocaleString()}개로 다시 계산한 추정치(API 가격 기준). 서로 겹치므로 더하지 마세요.`,
+            `  Estimates: your last ${advice.days} days (${advice.requests.toLocaleString()} requests) replayed at API prices. They overlap, so don't add them up.`,
+          ),
         ),
-      ),
-    );
+        dim(L(`  원하지 않는 조언 숨기기: leakmeter --hide ${advice.levers.at(-1).id}`, `  Not for you? Hide it for good: leakmeter --hide ${advice.levers.at(-1).id}`)),
+      );
+    }
+  }
+  if (advice.hidden?.length > 0) {
+    lines.push(dim(L(`  숨긴 조언: ${advice.hidden.join(", ")} (다시 보기: leakmeter --hide none)`, `  Hidden: ${advice.hidden.join(", ")} (show all: leakmeter --hide none)`)));
   }
   const ba = advice.beforeAfter;
   if (ba) {

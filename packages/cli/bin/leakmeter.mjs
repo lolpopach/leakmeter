@@ -41,6 +41,8 @@ Scan Options:
                          (default when flag used: 7d; zero prompt text read or printed)
   --opencode-dir <dir>   Override OpenCode data directory (also scans Orca managed path if present)
   --apply                Safely apply slim CLAUDE.md, docs/INDEX.md & MCP profiles after backup
+  --hide <names>         Stop showing advice you don't want: model, breaks, window, clear, mcp, advisor,
+                         effort (comma-separated, remembered; --hide none shows everything again)
   --undo                 Restore the latest .leakmeter-backup (or legacy .contextdiet-backup) snapshot byte-for-byte
   --no-baseline          Exclude ~3,500 est. agent system prompt baseline
   --json                 Output sanitized JSON summary (secrets & home paths redacted)
@@ -347,6 +349,7 @@ function parseScanArgs(argv) {
     else if (a === "--json") opts.json = true;
     else if (a === "--url") opts.urlOnly = true;
     else if (a === "--lang" && argv[i + 1]) opts.lang = argv[++i];
+    else if (a === "--hide" && argv[i + 1]) opts.hide = argv[++i];
     else if (a === "--agent" && argv[i + 1]) {
       const val = argv[++i];
       if (["claude", "codex", "opencode", "all"].includes(val.toLowerCase())) {
@@ -1088,6 +1091,8 @@ if (opts.version) {
   console.log(VERSION);
   process.exit(0);
 }
+
+if (opts.hide) (await import("../src/levers.mjs")).hideAdvice(opts.hide, opts.homeDir);
 
 const [{ applyDietToProject, undoLastDiet }, { scanProject, writeStrictMcpProfiles }] =
   await Promise.all([

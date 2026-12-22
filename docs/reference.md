@@ -88,7 +88,9 @@ Each percentage comes from replaying your real requests with one habit changed, 
 | Call the advisor half as often | Half of the recorded advisor cost |
 
 - The size of a conversation after compacting comes from your own compactions. With fewer than three, it is a typical first request plus 45k tokens. Every compaction also pays for a 5k-token summary and 20k tokens of reading files again.
-- The rows overlap, so they do not add up. `leakmeter fix` also replays them together, without the model change and `/clear`.
+- The rows overlap, so they do not add up. `leakmeter fix` also replays the ones that keep your model and advisor together, without `/clear`.
+- Sonnet, the advisor and effort can change the answers you get, so they are listed apart under "Only if you want to".
+- `--hide <names>` stops showing advice for good: `model`, `breaks`, `window`, `clear`, `mcp`, `advisor`, `effort`. Hidden advice is not offered in `fix -i` either. `--hide none` shows everything again. The choice is stored in `~/.config/leakmeter`.
 - Subscriptions: Anthropic does not publish how limits are weighted, so your limits may move differently.
 
 `leakmeter fix -i` can set `autoCompactWindow` in `~/.claude/settings.json`. It never happens with `--apply` or `--yes`. It is not offered if another setting would override it. `leakmeter fix --undo --global` reverts it. Afterwards, `leakmeter` compares the cost per request before and after once each side has 100 requests, and tells you if it did not help.

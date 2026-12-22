@@ -41,7 +41,7 @@ const SPECS = {
   },
   scan: {
     flags: `${COMMON.flags} -v --version --apply --include-low-impact --undo --no-baseline --url`,
-    values: `${COMMON.values} ${AGENT_VALUES} --base-url --strict-mcp-out`,
+    values: `${COMMON.values} ${AGENT_VALUES} --base-url --strict-mcp-out --hide`,
     optional: "--sessions",
     conflicts: [["--undo", "--apply"]],
   },
@@ -53,6 +53,7 @@ const VALUE_RULES = {
   "--days": /^[1-9]\d{0,3}d?$/i,
   "--sessions": /^[1-9]\d{0,3}d?$/i,
   "--interval": /^\d+$/,
+  "--hide": /^(?:none|(?:model|breaks|window|clear|mcp|advisor|effort)(?:,(?:model|breaks|window|clear|mcp|advisor|effort))*)$/,
 };
 
 /**
