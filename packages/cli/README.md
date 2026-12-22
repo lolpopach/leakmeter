@@ -60,6 +60,7 @@ Don't take our word for it: [paste this prompt into your own agent](https://gith
 | Command | What it does |
 | :-- | :-- |
 | `leakmeter init` | Set up the status line and review fixes, step by step |
+| `leakmeter open` | The ranking, unused skills and config problems as a page in your browser |
 | `leakmeter watch` | Live dashboard |
 | `leakmeter fix` | Rank what would save you the most and explain cache misses. Add `-i` to review fixes, `--undo` to revert |
 | `leakmeter skills` | Find skills and MCP servers you have not used lately |

@@ -1,0 +1,203 @@
+import crypto from "node:crypto";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { writeFileAtomic } from "./applyDiet.mjs";
+import { AGENTS, describeLever } from "./levers.mjs";
+import { defaultStatuslineCacheDir } from "./limitLog.mjs";
+import { redactSensitiveText } from "./scanner.mjs";
+import { LONG_UNUSED_DAYS } from "./usageEvidence.mjs";
+import { describeFinding } from "./watch.mjs";
+
+const SHOWN = 8; // rows before the rest folds away
+
+// Names in here come from repositories and packages other people wrote.
+const esc = (s) =>
+  redactSensitiveText(String(s)).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+
+/** What to type for one piece of advice, or null when there is no single command. */
+function commandFor(l, L, agents) {
+  switch (l.id) {
+    case "breaks":
+      return agents.some((a) => a.agent === "claude") ? L("/compact 꼭 지킬 값은 남겨 줘", "/compact keep exact values and decisions") : "/compact";
+    case "window":
+      if (l.blocker === null) return "leakmeter fix -i";
+      if (l.blocker === "codex") return `model_auto_compact_token_limit = ${l.window}`;
+      if (l.blocker === "env") return `CLAUDE_CODE_AUTO_COMPACT_WINDOW=${l.window}`;
+      if (l.blocker === "off") return "/config";
+      return l.blocker === "opencode" ? null : `/autocompact ${l.window / 1000}k`;
+    case "clear":
+      return agents.some((a) => a.agent === "claude") ? "/clear" : "/new";
+    case "mcp":
+      return "/mcp";
+    case "model":
+      return agents.some((a) => a.agent === "claude") ? "/model sonnet" : null;
+    default:
+      return null;
+  }
+}
+
+const SCRIPT = `document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-done]");
+  if (!b) return;
+  const code = b.previousElementSibling;
+  let ok = true;
+  try { await navigator.clipboard.writeText(code.textContent); }
+  catch { getSelection().selectAllChildren(code); ok = document.execCommand("copy"); }
+  if (!ok) return;
+  const label = b.textContent;
+  b.textContent = b.dataset.done;
+  b.disabled = true;
+  setTimeout(() => { b.textContent = label; b.disabled = false; }, 1500);
+});`;
+
+const STYLE = `
+:root{color-scheme:light dark;--paper:#F1ECE2;--card:#F8F5EE;--ink:#16140F;--soft:#5C564A;--line:#CFC7B6;--red:#D9412B;--track:#E3DCCD}
+@media(prefers-color-scheme:dark){:root{--paper:#171510;--card:#201D17;--ink:#F1ECE2;--soft:#B0A898;--line:#423D32;--red:#E8604B;--track:#322E25}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+main{max-width:860px;margin:0 auto;padding:40px 20px 64px}
+h1,h2{font-family:"Instrument Serif",Georgia,"AppleMyungjo",serif;font-weight:400;line-height:1.15;text-wrap:balance}
+h1{font-size:clamp(32px,6vw,48px);margin:4px 0 8px}
+h2{font-size:27px;margin:52px 0 6px}
+h3{font-size:16px;margin:0}
+p{margin:0}
+.soft{color:var(--soft)}small,.small{font-size:14px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);margin-top:28px}
+.stats+p{margin-top:8px}
+.stats div{background:var(--card);padding:14px 16px}
+.stats b{display:block;font-size:28px;font-weight:600;line-height:1.25}
+ol,ul{list-style:none;margin:16px 0 0;padding:0}
+li{padding:16px 0;border-top:1px solid var(--line)}
+.top{display:flex;justify-content:space-between;gap:16px;align-items:baseline}
+.pct{font-weight:600;white-space:nowrap}
+.bar{height:10px;background:var(--track);margin:8px 0 10px}
+.bar i{display:block;height:100%;background:var(--red);border-radius:0 4px 4px 0}
+.quiet .bar i{background:var(--soft)}
+.cmd{display:flex;gap:8px;margin-top:10px;align-items:stretch}
+code{font:14px/1.5 "IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;background:var(--card);border:1px solid var(--line);padding:6px 10px}
+p code{padding:1px 5px;overflow-wrap:normal}
+button{font:inherit;font-size:14px;min-height:36px;padding:0 14px;border:1px solid var(--ink);background:none;color:var(--ink);cursor:pointer}
+button:hover{background:var(--ink);color:var(--paper)}
+:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;margin-top:14px;font-size:15px}
+th,td{text-align:left;padding:9px 12px 9px 0;border-top:1px solid var(--line);vertical-align:top}
+th{white-space:nowrap;font-weight:600;font-size:14px;color:var(--soft)}
+td.kind{white-space:nowrap}
+summary{cursor:pointer;padding:12px 0}
+.box{border:1px solid var(--line);background:var(--card);padding:14px 16px;margin-top:16px}
+footer{margin-top:56px;border-top:1px solid var(--ink);padding-top:16px}
+`;
+
+/** One HTML page from what the other commands measure. It loads nothing and can send nothing (see the CSP). */
+export function renderPage({ advice, skills, report, scan, nowMs = Date.now(), lang = "en" }) {
+  const L = (ko, en) => (lang === "ko" ? ko : en);
+  const cmd = (text) =>
+    text ? `<div class="cmd"><code>${esc(text)}</code><button type="button" data-done="${L("복사됨", "Copied")}">${L("복사", "Copy")}</button></div>` : "";
+  const code = (text) => esc(text).replace(/`([^`]+)`/g, "<code>$1</code>");
+
+  // Limits: a value from a window that has since reset says nothing about now.
+  const live = (w) => (w && w.resetsAt * 1000 > nowMs ? w : null);
+  const stats = [
+    [live(report.limitSummary.latestFiveHour), L("5시간 한도 사용", "of your 5-hour limit used")],
+    [live(report.limitSummary.latestSevenDay), L("7일 한도 사용", "of your 7-day limit used")],
+  ]
+    .filter(([w]) => w)
+    .map(([w, label]) => [`${Math.round(w.usedPct)}%`, label]);
+  for (const a of report.agents.filter((x) => x.turnsCount > 0)) {
+    const who = report.agents.length > 1 ? `${a.label}: ` : "";
+    if (a.mainCacheHitRatePct !== null) stats.push([`${a.mainCacheHitRatePct}%`, who + L(`메인 대화 캐시 적중 (${report.days}일)`, `main conversation read from cache (${report.days} days)`)]);
+    if (a.subagentCacheHitRatePct !== null && !a.smallSubSample) stats.push([`${a.subagentCacheHitRatePct}%`, who + L(`서브에이전트 캐시 적중 (${report.days}일)`, `subagents read from cache (${report.days} days)`)]);
+  }
+
+  // Bars share one scale, so their lengths can be compared between the two lists.
+  const widest = Math.max(1, ...advice.levers.map((l) => l.savedPct));
+  const row = (l) => {
+    const [title, how] = describeLever(l, L, advice.agents);
+    return `<li><div class="top"><h3>${esc(title)}</h3><span class="pct">${L(`약 -${l.savedPct}%`, `about -${l.savedPct}%`)}</span></div>
+<div class="bar" aria-hidden="true"><i style="width:${(l.savedPct / widest) * 100}%"></i></div>
+<p class="soft">${esc(how)}</p>${cmd(commandFor(l, L, advice.agents))}</li>`;
+  };
+  const keep = advice.levers.filter((l) => !l.optional);
+  const optional = advice.levers.filter((l) => l.optional);
+  const few = advice.tooFew.map((f) => `${AGENTS[f.agent]} ${f.requests}`).join(", ");
+  const savings =
+    advice.status !== "ok"
+      ? `<p class="box">${L(`아직 조언하기엔 기록이 적어요 (최근 ${advice.days}일: ${few || "요청 0개"}, 한 에이전트에서 100개부터).`, `Not enough history for advice yet (requests in ${advice.days} days: ${few || "0"}; needs 100 from one agent).`)}</p>`
+      : `${keep.length > 0 ? `<ol>${keep.map(row).join("")}</ol>` : `<p class="box">${L("지금 방식에서 크게 줄일 곳은 없어요.", "Nothing big to save in the way you work now.")}</p>`}
+${advice.combinedPct > 0 ? `<p>${L(`새 대화로 시작하기를 빼고 모두 함께 하면 약 <b>-${advice.combinedPct}%</b>`, `All of them together, without the fresh starts: about <b>-${advice.combinedPct}%</b>`)}</p>` : ""}
+${optional.length > 0 ? `<h2>${L("원하면", "Only if you want to")}</h2><p class="soft">${L("답의 품질이 달라질 수 있어요.", "These can change the answers you get.")}</p><ol class="quiet">${optional.map(row).join("")}</ol>` : ""}
+${advice.levers.length > 0 ? `<p class="soft small">${L(`최근 ${advice.days}일 요청 ${advice.requests.toLocaleString()}개를 API 가격으로 다시 계산한 추정치예요. 서로 겹치니 더하지 마세요.`, `Estimates: your last ${advice.days} days (${advice.requests.toLocaleString()} requests) replayed at API prices. They overlap, so don't add them up.`)}</p>` : ""}
+${few ? `<p class="soft small">${L(`요청이 100개보다 적어 뺀 에이전트: ${few}`, `Left out, fewer than 100 requests: ${few}`)}</p>` : ""}
+${advice.unpriced > 0 ? `<p class="soft small">${L(`공식 가격을 확인하지 못해 뺀 요청: ${advice.unpriced.toLocaleString()}개`, `Left out, no official price: ${advice.unpriced.toLocaleString()} requests`)}</p>` : ""}
+${advice.hidden?.length > 0 ? `<p class="soft small">${L("숨긴 조언", "Hidden advice")}: ${esc(advice.hidden.join(", "))}</p>` : ""}`;
+
+  const g = skills.ghostAudit;
+  const idle = [
+    ...g.unusedSkills.map((s) => ({ kind: L("스킬", "Skill"), name: s.dirName, evidence: s.evidence })),
+    ...g.ghostMcps.map((m) => ({ kind: "MCP", name: m.name, evidence: m.evidence })),
+  ].sort((a, b) => (b.evidence.idleDays ?? -1) - (a.evidence.idleDays ?? -1));
+  const table = (items) => `<div class="scroll"><table><thead><tr><th>${L("이름", "Name")}</th><th>${L("종류", "Type")}</th><th>${L("증거", "Evidence")}</th></tr></thead><tbody>${items
+    .map((i) => `<tr><td>${esc(i.name)}</td><td class="kind">${i.kind}</td><td>${esc(L(i.evidence.ko, i.evidence.en))}</td></tr>`)
+    .join("")}</tbody></table></div>`;
+  const old = idle.filter((i) => i.evidence.idleDays >= LONG_UNUSED_DAYS);
+  const recent = idle.filter((i) => !old.includes(i));
+  const unused =
+    g.status !== "ok"
+      ? `<p class="box">${L("기록이 부족해서 아직 판단하지 않아요.", "Not enough logs to tell yet.")}</p>`
+      : `${old.length > 0 ? table(old.slice(0, SHOWN)) + (old.length > SHOWN ? `<details><summary>${L(`${old.length - SHOWN}개 더 보기`, `Show ${old.length - SHOWN} more`)}</summary>${table(old.slice(SHOWN))}</details>` : "") : `<p class="box">${L("3개월 넘게 안 쓴 것은 없어요.", "Nothing has gone unused for 3 months or more.")}</p>`}
+${old.length > 0 ? `<div class="box"><p>${L("스킬은 허락하면 한꺼번에 옮겨 둬요. 지우지 않아서 되돌릴 수 있어요. MCP는 /mcp에서 꺼요.", "Skills are set aside together, and only after you say yes. They are moved, not deleted, so you can undo it. Turn MCP servers off with /mcp.")}</p>${cmd("leakmeter fix -i")}</div>` : ""}
+${recent.length > 0 ? `<details><summary>${L(`최근 ${g.days}일 동안 안 썼지만 아직 두고 볼 것 ${recent.length}개`, `${recent.length} more not used in the last ${g.days} days: too early to say`)}</summary>${table(recent)}</details>` : ""}`;
+
+  const findings = scan.findings
+    .map((f) => {
+      const [what, todo] = describeFinding(f, lang);
+      return `<li><h3>${esc(what)}</h3><p class="soft">${code(todo)}</p></li>`;
+    })
+    .join("");
+
+  const hash = crypto.createHash("sha256").update(SCRIPT).digest("base64");
+  return `<!DOCTYPE html>
+<html lang="${lang}"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Leakmeter</title><style>${STYLE}</style></head>
+<body><main>
+<header><p class="soft">Leakmeter</p><h1>${L("한도를 어디에 많이 쓰고 있을까요?", "Where do your limits go?")}</h1>
+<p class="soft">${esc(new Date(nowMs).toLocaleString(lang === "ko" ? "ko-KR" : "en-US", { dateStyle: "medium", timeStyle: "short" }))} · ${L("새로 고치려면 leakmeter open을 다시 실행하세요", "run leakmeter open again to refresh")}</p></header>
+${stats.length > 0 ? `<div class="stats">${stats.map(([n, label]) => `<div><b>${n}</b><span class="soft small">${esc(label)}</span></div>`).join("")}</div><p class="soft small">${L("캐시에서 읽으면 훨씬 싸요. 높을수록 좋아요. 각 대화의 첫 요청은 뺐어요.", "Reading from the cache is much cheaper, so higher is better. The first request of each conversation is left out.")}</p>` : ""}
+<section><h2>${L("같은 모델로 가장 많이 줄이는 방법", "What would save you the most, on the same model")}</h2>${savings}</section>
+<section><h2>${L("안 쓰는 스킬과 MCP", "Skills and MCP servers you don't use")}</h2>${unused}</section>
+<section><h2>${L("설정 파일에서 고칠 것", "Worth fixing in your files")}</h2><p class="soft">${esc(path.basename(scan.targetDir))}</p>${findings ? `<ul>${findings}</ul>` : `<p class="box">${L("고칠 것이 없어요.", "Nothing to fix.")}</p>`}</section>
+<footer class="soft small"><p>${L("이 화면은 보기만 해요. 프로젝트 파일과 설정은 바뀌지 않았어요.", "This page only shows things. Your project files and settings were not changed.")}</p>
+<p>${L("내 컴퓨터에 저장된 파일이고, 인터넷으로 아무것도 보내지 않아요.", "It is a file on your computer and sends nothing over the internet.")}</p></footer>
+</main><script>${SCRIPT}</script></body></html>
+`;
+}
+
+/** Saves the page where only this user can read it. Returns its path. */
+export function savePage(html, cacheDir = defaultStatuslineCacheDir()) {
+  fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+  const file = path.join(path.resolve(cacheDir), "leakmeter.html");
+  writeFileAtomic(file, html, 0o600);
+  return file;
+}
+
+/** Opens the file in the default browser. False when there is no program to do it, as over SSH. */
+export function openInBrowser(file) {
+  // shortcut: a browser installed as a Snap cannot read ~/.cache; docs/reference.md names --cache-dir as the way out.
+  const program =
+    process.platform === "darwin"
+      ? "/usr/bin/open"
+      : process.platform === "win32" // full path: Windows would also look in the project folder
+        ? path.join(process.env.SystemRoot ?? "C:\\Windows", "explorer.exe")
+        : "xdg-open";
+  return new Promise((resolve) => {
+    const child = spawn(program, [file], { detached: true, stdio: "ignore" });
+    child.once("error", () => resolve(false));
+    child.once("spawn", () => {
+      child.unref();
+      resolve(true);
+    });
+  });
+}

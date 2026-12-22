@@ -33,6 +33,7 @@ const SPECS = {
     flags: `${COMMON.flags} --once --api`,
     values: `${COMMON.values} ${AGENT_VALUES} --interval`,
   },
+  open: { flags: "-h --help --no-open", values: `${COMMON.values.replace("--days ", "")} --codex-sessions-dir --opencode-dir --cache-dir` },
   report: { flags: `${COMMON.flags} --hide-paths`, values: `${COMMON.values} ${AGENT_VALUES} --cwd`, paths: 0 },
   statusline: {
     flags: `${COMMON.flags} --install`,

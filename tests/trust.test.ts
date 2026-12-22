@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -49,7 +50,7 @@ const run = (...args: string[]) =>
 
 it("changes no file when you only look", () => {
   const before = everything();
-  for (const command of [".", "fix", "fix --plan", "fix -i", "skills", "skills --prune-dry-run", "report", "doctor", "watch --once", "init"]) {
+  for (const command of [".", "fix", "fix --plan", "fix -i", "skills", "skills --prune-dry-run", "report", "doctor", "watch --once", "open --no-open", "init"]) {
     const out = run(...command.split(" "));
     expect(everything(), command).toEqual(before);
     if ([".", "fix"].includes(command)) expect(out).toContain("were not changed");
@@ -65,6 +66,26 @@ it("shows no part of a password and keeps rule text out of the share link", () =
   const link = Buffer.from(run(".", "--url").trim().split("report=")[1], "base64url").toString();
   expect(link).toContain("DUPLICATE_RULES");
   expect(link).not.toContain("Log in to staging");
+}, 60_000);
+
+it("builds a browser page that cannot run code from a repository or send anything", () => {
+  const evil = "<img src=x onerror=alert(1)>";
+  fs.mkdirSync(path.join(repo, ".claude/skills", evil), { recursive: true });
+  fs.writeFileSync(path.join(repo, ".claude/skills", evil, "SKILL.md"), `---\nname: x\ndescription: ${"long ".repeat(200)}\n---\nbody\n`);
+  // One tool call, so that unused skills are judged at all.
+  const logs = path.join(home, ".claude/projects/repo");
+  fs.mkdirSync(logs, { recursive: true });
+  const message = { id: "m1", model: "claude-opus-5-6", usage: { input_tokens: 1, output_tokens: 1 }, content: [{ type: "tool_use", id: "t1", name: "Read", input: {} }] };
+  fs.writeFileSync(path.join(logs, "s1.jsonl"), `${JSON.stringify({ type: "assistant", sessionId: "s1", cwd: repo, timestamp: new Date().toISOString(), message })}\n`);
+
+  const file = run("open", "--no-open").match(/^ {2}(.*leakmeter\.html)$/m)![1];
+  const html = fs.readFileSync(file, "utf8");
+  expect(html).toContain("&#60;img src=x");
+  expect(html).not.toContain("<img");
+  expect(html).not.toMatch(/https?:/);
+  const script = html.match(/<script>([\s\S]*)<\/script>/)![1];
+  expect(html).toContain(`default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${createHash("sha256").update(script).digest("base64")}'`);
+  if (process.platform !== "win32") expect(fs.statSync(file).mode & 0o777).toBe(0o600);
 }, 60_000);
 
 it("proves that no line was deleted, touches nothing else, and undoes exactly", () => {

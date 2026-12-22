@@ -66,6 +66,17 @@ What `--apply` guarantees:
 
 Unknown or contradictory options stop the command with exit code 2 before anything changes.
 
+### `open`
+
+`leakmeter open [path]` saves one HTML page in `~/.cache/leakmeter/leakmeter.html`, readable only by you, and opens it in your default browser. It covers the savings ranking and unused skills (30 days), cache hit rates (7 days), your limits if known, and config problems in the project. The page is a snapshot: run the command again to refresh it. It only shows things; fixes stay in `leakmeter fix -i`.
+
+| Option | Meaning |
+| :-- | :-- |
+| `--no-open` | Only save the page and print its path, for example over SSH |
+| `--lang <en\|ko>` | Page language (default `en`) |
+
+A browser installed as a Snap cannot read `~/.cache`. Use `--cache-dir` with a folder that is not hidden.
+
 ### `skills`, `doctor`, `report`
 
 - `skills` lists skills, MCP servers and plugins with no recorded use in the last 14 days. `--init <template>` creates a small starter skill.

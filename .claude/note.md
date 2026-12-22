@@ -2,7 +2,7 @@
 Leakmeter by ERA — Claude Code·Codex·OpenCode의 프롬프트 캐시 누수(중도 붕괴, 서브에이전트 적중률, TTL 만료)와 구독 한도 관찰값을 로컬 로그로 계측하는 0-upload CLI(`npm i -g leakmeter`) + 공유 카드 웹 + Orca 플러그인.
 
 ## 어디에 뭐가 있나
-- `packages/cli/src/`: 무의존성 Node 22+ CLI — `statusline`, `watch`, `fix`, `report`, `sessionAudit`(파싱·캐시), `scanner`(설정 진단), `applyDiet`(백업·`--undo`·섹션 이동 규칙), `globalJournal`(전역 되돌리기 기록), `remediate`(`fix --plan/--apply/--global`, 계획·미리보기·적용이 같은 `planInstructionFiles` 사용), `cliArgs`(엄격한 옵션 검사), `skills`(+`data/skill-catalog.json`), `limitLog`, `pricing`, `levers`(30일 기록을 다시 계산해 절약 순위·전후 비교). 캐시·한도 로그는 `~/.cache/leakmeter`(XDG)
+- `packages/cli/src/`: 무의존성 Node 22+ CLI — `statusline`, `watch`, `fix`, `report`, `sessionAudit`(파싱·캐시), `scanner`(설정 진단), `applyDiet`(백업·`--undo`·섹션 이동 규칙), `globalJournal`(전역 되돌리기 기록), `remediate`(`fix --plan/--apply/--global`, 계획·미리보기·적용이 같은 `planInstructionFiles` 사용), `cliArgs`(엄격한 옵션 검사), `skills`(+`data/skill-catalog.json`), `limitLog`, `pricing`, `page`(`leakmeter open`: 브라우저용 HTML 한 장을 `~/.cache/leakmeter/leakmeter.html`에 저장하고 엶), `levers`(30일 기록을 다시 계산해 절약 순위·전후 비교). 캐시·한도 로그는 `~/.cache/leakmeter`(XDG)
 - `packages/orca-plugin/`: Orca v2 플러그인(trusted-worker가 `leakmeter report --json` 실행)
 - `packages/web/`: Next.js 정적 웹(`src/`, 랜딩 + `#report=` 공유 카드 뷰어) + Cloudflare Worker(`worker/`). 의존성·명령은 루트 `package.json`에서 실행. `tests/`: Vitest
 - 루트는 깔끔하게 유지(사용자 요청): 웹 파일은 `packages/web`, 그림은 `docs/assets`, `SECURITY.md`는 `.github`
@@ -23,6 +23,7 @@ Leakmeter by ERA — Claude Code·Codex·OpenCode의 프롬프트 캐시 누수(
 - "안 쓴다"는 날짜로 증명(`usageEvidence.mjs`): 스킬은 Claude Code의 `skillUsage`(로그 22개와 대조해 일치, 90일 이상 안 쓴 것만 옮기기 제안), MCP는 장기 기록이 없어 `~/.cache/leakmeter/mcp-usage-*.json`에 직접 쌓음(실행을 30일 쉬면 다시 셈). 기록이 증명하는 기간보다 길게 말하지 않기
 - 절약 순위는 Claude Code·Codex·OpenCode를 합친 비용 기준(에이전트마다 100요청 이상, 가격 미확인 모델 제외, 0.2.6, 테스트 202개). 자동 압축만 에이전트별 줄, Codex·OpenCode 설정 파일은 안 고치고 안내만. Codex·OpenCode는 공식 소스 형식 + 만든 기록으로만 검증(사용자가 안 씀)
 - 절약 조언은 각자 기록의 재계산 값만 %로 표시(`levers.mjs`, 바꾼 게 없으면 실제 비용과 정확히 같아야 함). 답 품질에 영향 주는 것(모델·advisor·effort)은 "원하면"으로 분리하고, `--hide <이름>`으로 영구히 숨김(사용자 결정: Opus만 쓰려는 사람 존중). xhigh 비중은 절감률 없이 비중만. 스킬 정리는 목록 상한 때문에 절감 0으로 표시. `autoCompactWindow`는 `fix -i`에서 직접 고를 때만 씀, 전역 설정 변경은 한 번의 `editJson`으로 묶어야 되돌리기가 됨
+- 브라우저 화면(`open`)은 보기만: 고치기는 터미널·에이전트에서 허락받고. 서버 없이 파일 하나, CSP로 외부 연결·남의 코드 실행 차단. 이름은 남이 만든 저장소에서 오니 전부 `esc()`로 출력
 - 웹은 사용 통계를 받지 않음(`/api/stats` 삭제)
 - 메뉴바 앱 보류. T3 Code는 상태줄을 못 그려서 프로젝트 스크립트 버튼(`leakmeter watch .`)으로 연결
 

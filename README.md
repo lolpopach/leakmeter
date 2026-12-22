@@ -69,6 +69,14 @@ leakmeter
 
 Replays your last 30 days of Claude Code, Codex and OpenCode logs and ranks what would have saved the most without changing your model: compacting before long breaks, a smaller auto-compact window for each agent, a fresh start for new topics, unused MCP servers. Changes that can affect answers, such as using Sonnet for some of the work, are listed apart. Hide any advice you don't want with `leakmeter --hide model`. The percentages are estimates from your own logs, so they differ from person to person. If nothing would save much, it says so.
 
+### See it in your browser
+
+```bash
+leakmeter open
+```
+
+Shows the ranking, the skills and MCP servers you don't use, and problems in your config as one page, with buttons to copy each command. The page is a file on your computer. It loads nothing from the internet and sends nothing.
+
 ### Watch your cache live
 
 ```bash
@@ -97,7 +105,7 @@ You put work into your `CLAUDE.md`, so here is what Leakmeter can and cannot do 
 
 | | |
 | :-- | :-- |
-| **Looking changes nothing** | `leakmeter`, `watch`, `fix`, `skills` and `report` only read your files. Changes need your approval, or a flag such as `--apply`. Leakmeter does save its own cache in `~/.cache/leakmeter` |
+| **Looking changes nothing** | `leakmeter`, `open`, `watch`, `fix`, `skills` and `report` only read your files. Changes need your approval, or a flag such as `--apply`. Leakmeter does save its own cache in `~/.cache/leakmeter` |
 | **Your text is never deleted** | Sections move to `docs/` or a skill. Leakmeter then checks every line, and puts everything back if one is missing |
 | **Your code is never touched** | In a project it changes only `CLAUDE.md`, `AGENTS.md`, `docs/`, `.claude/` and, if you approve it, tokens in `.mcp.json` |
 | **Global settings need a clear yes** | If you approve it, or add a flag such as `--global`, it can change `~/.claude/settings.json`, `~/.claude.json` and your skills, and add a small script that gets your GitHub token from `gh` instead of storing it as plain text |
@@ -214,6 +222,7 @@ Leakmeter measures your pauses and suggests the 1-hour cache only when many are 
 | Command | What it does |
 | :-- | :-- |
 | `leakmeter init` | Set up the status line and review fixes, step by step |
+| `leakmeter open` | The ranking, unused skills and config problems as a page in your browser |
 | `leakmeter watch` | Live dashboard |
 | `leakmeter fix` | Rank what would save you the most and explain cache misses. Add `-i` to review fixes, `--undo` to revert |
 | `leakmeter skills` | Find skills and MCP servers you have not used lately |
@@ -248,7 +257,7 @@ Leakmeter makes no network requests.
 - **It keeps** token counts, timestamps, IDs, project paths, the names of models, tools, skills and shell commands (`git`, not its arguments), and file extensions, in `~/.cache/leakmeter`. It also remembers when each MCP server was last called, because Claude Code deletes its logs after 30 days. Advice you hide is remembered in `~/.config/leakmeter`.
 - **It never saves or prints** your prompts or the model's replies. Secrets in config files are masked on screen.
 - **It may ask the GitHub CLI for your token.** This happens only if `~/.claude.json` holds a GitHub token in plain text. Leakmeter runs `gh auth token` to see if the two match, and never saves or sends the result.
-- **It starts no other programs** except `git`, to see which files git ignores, and `gh`, as described above.
+- **It starts no other programs** except `git`, to see which files git ignores, `gh`, as described above, and your browser when you run `leakmeter open`. That page holds project and skill names, so look at it before you share it.
 - **Backups are full copies.** `fix` saves the original files in `.leakmeter-backup/`, which git ignores. If a file held a token, so does its backup. Backups of global files are in `~/.claude/.leakmeter-global-backups`.
 
 ## FAQ

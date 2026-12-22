@@ -38,7 +38,7 @@ export function hideAdvice(names, homeDir = os.homedir()) {
 }
 
 const contextOf = (t) => t.uncachedInput + t.cacheRead + t.cacheWrite;
-const AGENTS = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
+export const AGENTS = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
 const agentOf = (t) => t.agent ?? "claude";
 const isAnthropic = (t) => (t.provider ?? "anthropic") === "anthropic";
 
@@ -350,7 +350,8 @@ export function compareWindowChange(turns, homeDir, nowMs = Date.now()) {
 
 const tokens = (n) => `${Math.round(n / 1000)}k`;
 
-function describe(l, L, agents) {
+/** [title, how to do it] of one row. */
+export function describeLever(l, L, agents) {
   const uses = (id) => agents.some((a) => a.agent === id);
   switch (l.id) {
     case "model":
@@ -422,7 +423,7 @@ export function formatAdvice(advice, { lang = "en", color = false, max = 3 } = {
   } else {
     const all = max >= advice.levers.length;
     const row = (l, n) => {
-      const [title, how] = describe(l, L, advice.agents);
+      const [title, how] = describeLever(l, L, advice.agents);
       return [`  ${n} ${bold(title)}  ${green(L(`약 -${l.savedPct}%`, `about -${l.savedPct}%`))} ${dim(`[${l.id}]`)}`, `     ${how}`];
     };
     const keep = advice.levers.filter((l) => !l.optional);

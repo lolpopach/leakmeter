@@ -20,10 +20,11 @@ Usage:
   leakmeter fix [path] [-i|--interactive] [--plan] [--apply] [--global] [--prune-unused-skills] [--undo] [--json]
   leakmeter skills [path] [--days 14] [--json] [--all] [--prune-dry-run] [--init <tpl>]
   leakmeter doctor [path] [--install-skill] [--project] [--json]
+  leakmeter open [path] [--lang en|ko] [--no-open]
   leakmeter report [--json] [--agent all|claude|codex|opencode] [--cwd <path>] [--days 7] [--hide-paths]
   leakmeter [path] [options]
 
-Init, Statusline, Watch, Fix, Skills, Doctor & Report Commands:
+Init, Statusline, Watch, Fix, Skills, Doctor, Open & Report Commands:
   init [path]            Connect statusLine + /leakmeter-doctor skill & run interactive context diet
   statusline             Read Claude Code stdin JSON & print 1-line subagent/cache/limits/TTL status
   statusline --install   Add direct node statusLine hook to ~/.claude/settings.json (backs up; never overwrites)
@@ -31,6 +32,7 @@ Init, Statusline, Watch, Fix, Skills, Doctor & Report Commands:
   fix [path]             Show cache-miss prescriptions & remediation plan (-i / --apply / --global / --undo)
   skills [path]          Behavioral Ghost audit (0-call skills/MCPs) & verified official skill recommendations
   doctor [path]          Generate closed-loop prompt or install /leakmeter-doctor skill (--install-skill)
+  open [path]            Show savings, unused skills/MCPs & config problems as a page in your browser (local file)
   report                 Machine-readable per-agent & per-worktree cache report (use --json for Orca/scripts)
 
 Scan Options:
@@ -1068,6 +1070,64 @@ Options:
   process.exit(0);
 }
 
+async function runOpenSubcommand(argv) {
+  const opts = { targetDir: ".", lang: "en", open: true };
+  const values = {
+    "--lang": "lang",
+    "--home-dir": "homeDir",
+    "--cache-dir": "cacheDir",
+    "--claude-projects-dir": "claudeProjectsDir",
+    "--codex-sessions-dir": "codexSessionsDir",
+    "--opencode-dir": "opencodeDir",
+  };
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--help") {
+      console.log(`Usage: leakmeter open [path] [options]
+
+Shows your savings ranking, unused skills and MCP servers, and config problems in your browser.
+The page is a file on your computer. It loads nothing from the internet and sends nothing.
+
+Options:
+  --no-open              Only save the page and print where it is
+  --lang <en|ko>         Page language (default: en)
+  -h, --help             Show help
+`);
+      process.exit(0);
+    }
+    if (argv[i] === "--") opts.targetDir = argv[++i] ?? opts.targetDir;
+    else if (argv[i] === "--no-open") opts.open = false;
+    else if (values[argv[i]]) opts[values[argv[i]]] = argv[++i];
+    else opts.targetDir = argv[i];
+  }
+
+  const [{ scanProject }, { adviseFromLogs }, { analyzeSkills }, { buildLeakmeterReport }, { openInBrowser, renderPage, savePage }] =
+    await Promise.all([
+      import("../src/scanner.mjs"),
+      import("../src/levers.mjs"),
+      import("../src/skills.mjs"),
+      import("../src/report.mjs"),
+      import("../src/page.mjs"),
+    ]);
+  const scan = scanProject(opts.targetDir, { homeDir: opts.homeDir });
+  const shared = { ...opts, scan, parseCacheDir: opts.cacheDir };
+  const file = savePage(
+    renderPage({
+      scan,
+      advice: adviseFromLogs(shared),
+      skills: analyzeSkills({ ...shared, days: 30 }),
+      report: buildLeakmeterReport(opts),
+      lang: opts.lang,
+    }),
+    opts.cacheDir,
+  );
+  const opened = opts.open && (await openInBrowser(file));
+  const L = (ko, en) => (opts.lang === "ko" ? ko : en);
+  console.log(opened ? L("브라우저에서 열었습니다:", "Opened in your browser:") : L("이 파일을 브라우저에서 여세요:", "Open this file in your browser:"));
+  console.log(`  ${file}\n`);
+  console.log(readOnlyNote(opts.lang));
+  process.exit(0);
+}
+
 process.on("uncaughtException", (err) => {
   console.error(`leakmeter: ${err?.message ?? err}`);
   process.exit(1);
@@ -1075,7 +1135,7 @@ process.on("uncaughtException", (err) => {
 
 let rawArgs = process.argv.slice(2);
 const subcmd = rawArgs[0];
-const command = ["init", "statusline", "watch", "fix", "skills", "doctor", "report"].includes(subcmd) ? subcmd : "scan";
+const command = ["init", "statusline", "watch", "fix", "skills", "doctor", "open", "report"].includes(subcmd) ? subcmd : "scan";
 // The status line runs on every turn: an option from another version must not blank it.
 if (command !== "statusline" || rawArgs.some((a) => a === "--install" || a.startsWith("--install="))) {
   try {
@@ -1098,6 +1158,8 @@ if (subcmd === "init") {
   await runSkillsSubcommand(rawArgs.slice(1));
 } else if (subcmd === "doctor") {
   await runDoctorSubcommand(rawArgs.slice(1));
+} else if (subcmd === "open") {
+  await runOpenSubcommand(rawArgs.slice(1));
 } else if (subcmd === "report") {
   await runReportSubcommand(rawArgs.slice(1));
 }
