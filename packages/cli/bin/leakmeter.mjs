@@ -7,7 +7,7 @@ import { checkArgs } from "../src/cliArgs.mjs";
 // Reuse V8 bytecode across runs (statusline runs every turn); no-op on Node < 22.1.
 module.enableCompileCache?.();
 
-const VERSION = "0.2.7";
+const VERSION = "0.2.8";
 
 function printHelp() {
   console.log(`Leakmeter CLI v${VERSION} (by ERA · Dec 2026 Edition)
