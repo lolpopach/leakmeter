@@ -36,7 +36,7 @@ function roundUsd(v) {
 
 function formatDayKey(tsMs) {
   const d = new Date(tsMs);
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 function normalizeCwdPath(inputPath) {
@@ -367,7 +367,7 @@ function buildPrescriptions({
 /** A key pasted where a skill name belongs must not be stored. */
 const LOOKS_SECRET_RE = /^(?:sk-|sk_|rk_|gh[pousr]_|github_pat_|AIza|AKIA|npm_|xox|eyJ)[\w-]{12,}/;
 
-const CLAUDE_PARSE_CACHE_VERSION = 8;
+const CLAUDE_PARSE_CACHE_VERSION = 9;
 const MAX_WINDOW_MS = 91 * 86_400_000; // --days is capped at 90
 
 function claudeParseCachePath(claudeProjectsDir, cacheDir) {
@@ -561,6 +561,9 @@ function parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry) {
   const bRows = entry.bRows;
   const rRows = entry.rRows;
   const dRows = entry.dRows;
+  // Advisor calls and compactions, keyed by id.
+  const advisor = (entry.advisor ??= {});
+  const compactions = (entry.compactions ??= {});
   // Claude writes one line per content block with the same message id: keep the heaviest row per key.
   const rowIdx = new Map(rows.map((r, i) => [r[0], i]));
   const bRowIdx = new Map(bRows.map((r, i) => [r[0], i]));
@@ -576,6 +579,7 @@ function parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry) {
         !line.includes("<command-name>") &&
         !line.includes('"api-request-route"') &&
         !line.includes('"session-owner"') &&
+        !line.includes('"compact_boundary"') &&
         !line.includes('"diagnostics"'))
     ) {
       return;
@@ -602,6 +606,13 @@ function parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry) {
     const rowCwd =
       typeof obj.cwd === "string" && obj.cwd.trim() ? obj.cwd.trim() : lastKnownCwd;
     const ts = obj.timestamp !== undefined ? Math.max(0, parseTimestampMs(obj.timestamp)) : 0;
+
+    if (obj.type === "system" && obj.subtype === "compact_boundary") {
+      if (!obj.isSidechain) {
+        compactions[obj.uuid ?? `${fileKey}:${curLine}`] = [String(obj.sessionId ?? fallbackSession), ts, rowCwd];
+      }
+      return;
+    }
 
     // Server-side Anthropic cache miss reason (no prompt text or IDs retained beyond dedupe key).
     const cmr = obj?.message?.diagnostics?.cache_miss_reason;
@@ -716,6 +727,19 @@ function parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry) {
     const usage = obj?.message?.usage;
     if (!usage || typeof usage !== "object") return;
     const num = (v) => Math.max(0, Number(v ?? 0) || 0);
+    // The advisor's own request is not part of the message totals.
+    for (const [i, it] of (Array.isArray(usage.iterations) ? usage.iterations : []).entries()) {
+      if (it?.type !== "advisor_message") continue;
+      advisor[`${obj.message?.id ?? obj.uuid ?? `${fileKey}:${curLine}`}:${i}`] = [
+        ts,
+        rowCwd,
+        String(it.model ?? ""),
+        num(it.input_tokens),
+        num(it.cache_read_input_tokens),
+        num(it.cache_creation_input_tokens),
+        num(it.output_tokens),
+      ];
+    }
     const uncachedInput = num(usage.input_tokens);
     const output = num(usage.output_tokens);
     const cacheRead = num(usage.cache_read_input_tokens);
@@ -746,6 +770,7 @@ function parseClaudeUsageRows(filePath, fileKey, fallbackSession, entry) {
       num(usage.cache_creation?.ephemeral_5m_input_tokens),
       num(usage.cache_creation?.ephemeral_1h_input_tokens),
       output,
+      /^(?:low|medium|high|xhigh|max)$/.test(obj.effort) ? obj.effort : null,
     ];
     const prev = rowIdx.get(key);
     if (prev === undefined) {
@@ -767,6 +792,8 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
   const bMap = new Map();
   const rMap = new Map();
   const dMap = new Map();
+  const advisorMap = new Map();
+  const compactionMap = new Map();
   let filesScanned = 0;
   let totalBytesScanned = 0;
   let loginFilesCount = 0;
@@ -819,6 +846,8 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
           !Array.isArray(entry.bRows) ||
           !Array.isArray(entry.rRows) ||
           !Array.isArray(entry.dRows) ||
+          !entry.advisor ||
+          !entry.compactions ||
           readTailFingerprint(filePath, entry.offset) !== entry.tail
         ) {
           entry = {
@@ -827,6 +856,8 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
             bRows: [],
             rRows: [],
             dRows: [],
+            advisor: {},
+            compactions: {},
             sawLoginAuth: false,
             sawApiKeyAuth: false,
             lastCwd: null,
@@ -844,7 +875,7 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
 
       let fileHadMatchedTurn = false;
       for (const r of entry.rows) {
-        const [key, sessionId, rowCwd, sidechain, rawAgentId, tsMs, model, uncachedInput, cacheRead, cacheWrite, eph5m, eph1h, output] = r;
+        const [key, sessionId, rowCwd, sidechain, rawAgentId, tsMs, model, uncachedInput, cacheRead, cacheWrite, eph5m, eph1h, output, effort] = r;
         if (tsMs > 0 && tsMs < cutoffMs) continue;
         if (filterCandidates) {
           const okByEvent = rowCwd ? matchesCwdFilter(rowCwd, filterCandidates) : dirMatched;
@@ -871,10 +902,21 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
           eph5m,
           eph1h,
           output,
+          effort,
           weight,
         };
         const existing = turnMap.get(key);
         if (!existing || candidate.weight >= existing.weight) turnMap.set(key, candidate);
+      }
+
+      const inScope = (tsMs, rowCwd) =>
+        !(tsMs > 0 && tsMs < cutoffMs) &&
+        (!filterCandidates || (rowCwd ? matchesCwdFilter(rowCwd, filterCandidates) : dirMatched));
+      for (const [id, [ts, rowCwd, model, uncachedInput, cacheRead, cacheWrite, output]] of Object.entries(entry.advisor)) {
+        if (inScope(ts, rowCwd)) advisorMap.set(id, { ts, model, uncachedInput, cacheRead, cacheWrite, eph5m: 0, eph1h: 0, output });
+      }
+      for (const [id, [sessionId, ts, rowCwd]] of Object.entries(entry.compactions)) {
+        if (inScope(ts, rowCwd)) compactionMap.set(id, { sessionId, ts });
       }
 
       if (Array.isArray(entry.bRows)) {
@@ -1016,6 +1058,8 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
   return {
     agent: "claude",
     turns: Array.from(turnMap.values()),
+    advisorCalls: Array.from(advisorMap.values()),
+    compactions: Array.from(compactionMap.values()),
     filesScanned,
     totalBytesScanned,
     dataStatus: turnMap.size > 0 ? "ok" : "no_data",
@@ -2192,6 +2236,23 @@ export function aggregateNormalizedTurns(turns, meta = {}) {
  * Constant-memory streaming JSONL usage aggregator for Claude Code.
  * Reads ONLY numeric usage metadata and booleans — 0 bytes of prompt text are ever retained or emitted.
  */
+/** Numeric per-request history (no text) for simulations. Same reader and cache as the audits. */
+export function readClaudeHistory({ days = 30, nowMs = Date.now(), homeDir = os.homedir(), claudeProjectsDir, parseCacheDir } = {}) {
+  const r = readClaudeTurns({
+    claudeProjectsDir: claudeProjectsDir ?? path.join(homeDir, ".claude/projects"),
+    cutoffMs: nowMs - days * 86_400_000,
+    nowMs,
+    cacheDir: parseCacheDir,
+  });
+  return {
+    turns: r.turns,
+    advisorCalls: r.advisorCalls,
+    compactions: r.compactions,
+    mcpServerCounts: r.extra.behaviorTelemetry.mcpServerCounts,
+    authSummary: r.extra.authSummary,
+  };
+}
+
 export function auditClaudeSessions(options = {}) {
   const days = Math.max(1, Math.min(90, Number(options.days ?? 7) || 7));
   const nowMs = options.nowMs ?? Date.now();

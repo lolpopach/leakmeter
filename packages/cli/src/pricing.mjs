@@ -252,9 +252,9 @@ export function resolveModelRate(modelName, totalTurnInputTokens = 0) {
   }
 
   if (lower.includes("opus")) {
-    if (/opus[-_.\s]?5[._-]5/.test(lower)) {
+    if (/opus[-_.\s]?5[._-][56]/.test(lower)) {
       return {
-        label: "Claude Opus 5.5",
+        label: /5[._-]6/.test(lower) ? "Claude Opus 5.6" : "Claude Opus 5.5",
         inputPerM: 4.0,
         outputPerM: 20.0,
         cacheReadMult: 0.05,
@@ -262,7 +262,7 @@ export function resolveModelRate(modelName, totalTurnInputTokens = 0) {
         sourceUrl: ANTHROPIC_PRICING_SOURCE_URL,
       };
     }
-    if (/opus[-_.\s]?5(?![._-]5)/.test(lower)) {
+    if (/opus[-_.\s]?5(?![._-][56])/.test(lower)) {
       return {
         label: "Claude Opus 5",
         inputPerM: 5.0,
@@ -719,9 +719,9 @@ export function resolveModelRate(modelName, totalTurnInputTokens = 0) {
     };
   }
 
-  if (/sonnet[-_.\s]?5[._-]5/.test(lower)) {
+  if (/sonnet[-_.\s]?5[._-][56]/.test(lower)) {
     return {
-      label: "Claude Sonnet 5.5",
+      label: /5[._-]6/.test(lower) ? "Claude Sonnet 5.6" : "Claude Sonnet 5.5",
       inputPerM: 2.0,
       outputPerM: 10.0,
       cacheReadMult: 0.05,
@@ -729,7 +729,7 @@ export function resolveModelRate(modelName, totalTurnInputTokens = 0) {
       sourceUrl: ANTHROPIC_PRICING_SOURCE_URL,
     };
   }
-  if (/sonnet[-_.\s]?5(?![._-]5)/.test(lower)) {
+  if (/sonnet[-_.\s]?5(?![._-][56])/.test(lower)) {
     return {
       label: "Claude Sonnet 5",
       inputPerM: 2.0,

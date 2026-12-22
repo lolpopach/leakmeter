@@ -38,6 +38,14 @@ leakmeter init
 
 ## What it does
 
+### See what would save you the most
+
+```bash
+leakmeter
+```
+
+Replays your last 30 days of Claude Code logs and ranks what would have saved the most: a cheaper model for everyday work, compacting before long breaks, a smaller auto-compact window, `/clear` for new topics, unused MCP servers. The percentages are estimates from your own logs, so they differ from person to person. If nothing would save much, it says so.
+
 ### Watch your cache live
 
 ```bash
@@ -93,11 +101,11 @@ Leakmeter measures your pauses and suggests the 1-hour cache only when many are 
 | :-- | :-- |
 | `leakmeter init` | Set up the status line and review fixes, step by step |
 | `leakmeter watch` | Live dashboard |
-| `leakmeter fix` | Explain cache misses. Add `-i` to review fixes, `--undo` to revert |
+| `leakmeter fix` | Rank what would save you the most and explain cache misses. Add `-i` to review fixes, `--undo` to revert |
 | `leakmeter skills` | Find skills and MCP servers you have not used lately |
 | `leakmeter doctor` | Print a checkup prompt for Claude. Add `--install-skill` to get `/leakmeter-doctor` |
 | `leakmeter report` | Cache report per agent and project. Add `--json` for scripts, `--hide-paths` to share it |
-| `leakmeter .` | One-time scan of the current project |
+| `leakmeter .` | Your top three savings, then a scan of the current project |
 
 Output is in English. Add `--lang ko` for Korean. Every flag is in the [reference](docs/reference.md).
 

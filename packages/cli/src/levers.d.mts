@@ -1,0 +1,30 @@
+export interface Lever {
+  id: string;
+  savedPct: number;
+  window?: number;
+  viaFix?: boolean;
+  [key: string]: unknown;
+}
+export interface Advice {
+  status: "ok" | "not_enough_data";
+  days: number;
+  requests: number;
+  sessions: number;
+  startupTokens: number;
+  levers: Lever[];
+  combinedPct?: number;
+  highEffortSharePct?: number;
+  beforeAfter?: {
+    since: string;
+    before: { requests: number; medianContext: number; usdPerRequest: number };
+    after: { requests: number; medianContext: number; usdPerRequest: number };
+    costChangePct: number | null;
+  } | null;
+}
+export function prepareHistory(raw: Record<string, unknown>): Record<string, unknown> & { advisorUsd: number };
+export function replay(history: Record<string, unknown>, options?: Record<string, unknown>): number;
+export function autoCompactState(homeDir: string, env?: Record<string, string | undefined>): { current: number; editable: boolean };
+export function rankLevers(raw: Record<string, unknown>, options?: Record<string, unknown>): Advice;
+export function adviseFromLogs(options?: Record<string, unknown>): Advice;
+export function compareWindowChange(turns: unknown[], homeDir: string, nowMs?: number): Advice["beforeAfter"];
+export function formatAdvice(advice: Advice, options?: { lang?: "ko" | "en"; color?: boolean; max?: number }): string;

@@ -20,6 +20,7 @@ export interface NormalizedTurn {
   eph5m: number;
   eph1h: number;
   output: number;
+  effort?: string | null;
   weight: number;
 }
 
@@ -167,3 +168,11 @@ export function sessionLogSignature(options?: {
 export function auditSessionsByAgent(
   options?: SessionAuditOptions,
 ): MultiAgentSessionAudit;
+
+export function readClaudeHistory(options?: Record<string, unknown>): {
+  turns: NormalizedTurn[];
+  advisorCalls: Array<Record<string, number | string>>;
+  compactions: Array<{ sessionId: string; ts: number }>;
+  mcpServerCounts: Record<string, number>;
+  authSummary: ClaudeAuthSummary;
+};

@@ -596,7 +596,15 @@ Options:
   const { applyFixToProject, buildFixReport, formatFixReport } =
     await import("../src/fix.mjs");
 
+  const { scanProject } = await import("../src/scanner.mjs");
+  const { adviseFromLogs } = await import("../src/levers.mjs");
+  const scan = scanProject(opts.targetDir, { projectOnly: opts.projectOnly, homeDir: opts.homeDir });
+  const wantsAdvice = !opts.projectOnly && ["all", "claude"].includes(opts.agent);
   const report = buildFixReport({
+    scan,
+    advice: wantsAdvice
+      ? adviseFromLogs({ homeDir: opts.homeDir, claudeProjectsDir: opts.claudeProjectsDir, parseCacheDir: opts.cacheDir, scan })
+      : undefined,
     targetDir: opts.targetDir,
     days: opts.days,
     lang: opts.lang === "ko" ? "ko" : "en",
@@ -1109,17 +1117,30 @@ const writtenProfiles = opts.strictMcpOut
 
 const appliedResult = opts.apply ? applyDietToProject(opts.targetDir, result) : null;
 
-if (opts.json) {
-  await printJson({
-        ...result,
-        writtenProfiles,
-        applied: appliedResult,
-      });
+if (opts.urlOnly) {
+  console.log(result.webUrl);
   process.exit(0);
 }
 
-if (opts.urlOnly) {
-  console.log(result.webUrl);
+let advice = null;
+let formatAdvice;
+if (!opts.projectOnly && ["all", "claude"].includes(opts.sessionAgent)) {
+  const levers = await import("../src/levers.mjs");
+  formatAdvice = levers.formatAdvice;
+  advice = levers.adviseFromLogs({
+    homeDir: opts.homeDir,
+    claudeProjectsDir: opts.claudeProjectsDir,
+    scan: result,
+  });
+}
+
+if (opts.json) {
+  await printJson({
+        ...result,
+        ...(advice ? { advice } : {}),
+        writtenProfiles,
+        applied: appliedResult,
+      });
   process.exit(0);
 }
 
@@ -1140,8 +1161,16 @@ console.log(
   `${c.bold(c.cyan("Leakmeter by ERA"))} ${c.dim(`(v${VERSION} · ${result.targetAgent} · 100% local scan of ${result.targetDir})`)}`,
 );
 console.log(c.dim("────────────────────────────────────────────────────────────────────────"));
+if (advice) {
+  console.log(formatAdvice(advice, { color: tty }));
+  if (advice.sessions > 0) {
+    console.log(
+      `Real startup size: ${c.bold(advice.startupTokens.toLocaleString())} tokens ${c.dim(`(first request, median of ${advice.sessions} session${advice.sessions === 1 ? "" : "s"}). The part from your files:`)}`,
+    );
+  }
+}
 console.log(
-  `Grade: ${c.bold(result.grade)} (${result.healthScore}/100)  |  Startup Context Tax: ${c.bold(result.startupTokens.toLocaleString())} tokens (${result.contextWindowPct}% of ${winLabel})`,
+  `Grade: ${c.bold(result.grade)} (${result.healthScore}/100)  |  Your files and MCP: ${c.bold(result.startupTokens.toLocaleString())} tokens (${result.contextWindowPct}% of ${winLabel})`,
 );
 console.log(
   `  ├─ Always-loaded instructions + L1 frontmatter (${result.files.filter((f) => f.kind !== "mcp_config").length}): ${result.instructionTokens.toLocaleString()}t`,
@@ -1210,7 +1239,8 @@ if (result.topCulprits.length > 0) {
 }
 
 if (result.findings.length > 0) {
-  console.log(`\n${c.bold("Triggered Diagnostics (12-Rule Engine):")}`);
+  const { describeFinding } = await import("../src/watch.mjs");
+  console.log(`\n${c.bold("Worth fixing in your files:")}`);
   for (const f of result.findings) {
     const tag =
       f.severity === "critical"
@@ -1219,7 +1249,8 @@ if (result.findings.length > 0) {
           ? c.yellow("[WARNING]")
           : c.dim("[INFO]");
     const save = f.saveableTokens > 0 ? c.green(` (-${f.saveableTokens.toLocaleString()}t est.)`) : "";
-    console.log(`  ${tag} ${f.ruleId}${save}`);
+    const [what, todo] = describeFinding(f, "en");
+    console.log(`  ${tag} ${what}${save}\n         ${c.cyan("→")} ${todo}`);
   }
 }
 
@@ -1300,6 +1331,5 @@ if (writtenProfiles.length > 0) {
   }
 }
 
-console.log(`\n${c.bold("Local #report= Hash (0 bytes uploaded — pass --base-url <url> for a web viewer link):")}`);
-console.log(c.cyan(result.webUrl));
-console.log("");
+if (opts.baseUrl) console.log(`\nWeb viewer: ${c.cyan(result.webUrl)}`);
+console.log(c.dim("\nNext: `leakmeter fix` for all of it, `leakmeter fix -i` to change settings one by one.\n"));

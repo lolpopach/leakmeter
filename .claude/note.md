@@ -2,7 +2,7 @@
 Leakmeter by ERA — Claude Code·Codex·OpenCode의 프롬프트 캐시 누수(중도 붕괴, 서브에이전트 적중률, TTL 만료)와 구독 한도 관찰값을 로컬 로그로 계측하는 0-upload CLI(`npm i -g leakmeter`) + 공유 카드 웹 + Orca 플러그인.
 
 ## 어디에 뭐가 있나
-- `packages/cli/src/`: 무의존성 Node 22+ CLI — `statusline`, `watch`, `fix`, `report`, `sessionAudit`(파싱·캐시), `scanner`(설정 진단), `applyDiet`(백업·`--undo`·섹션 이동 규칙), `globalJournal`(전역 되돌리기 기록), `remediate`(`fix --plan/--apply/--global`, 계획·미리보기·적용이 같은 `planInstructionFiles` 사용), `cliArgs`(엄격한 옵션 검사), `skills`(+`data/skill-catalog.json`), `limitLog`, `pricing`. 캐시·한도 로그는 `~/.cache/leakmeter`(XDG)
+- `packages/cli/src/`: 무의존성 Node 22+ CLI — `statusline`, `watch`, `fix`, `report`, `sessionAudit`(파싱·캐시), `scanner`(설정 진단), `applyDiet`(백업·`--undo`·섹션 이동 규칙), `globalJournal`(전역 되돌리기 기록), `remediate`(`fix --plan/--apply/--global`, 계획·미리보기·적용이 같은 `planInstructionFiles` 사용), `cliArgs`(엄격한 옵션 검사), `skills`(+`data/skill-catalog.json`), `limitLog`, `pricing`, `levers`(30일 기록을 다시 계산해 절약 순위·전후 비교). 캐시·한도 로그는 `~/.cache/leakmeter`(XDG)
 - `packages/orca-plugin/`: Orca v2 플러그인(trusted-worker가 `leakmeter report --json` 실행)
 - `packages/web/`: Next.js 정적 웹(`src/`, 랜딩 + `#report=` 공유 카드 뷰어) + Cloudflare Worker(`worker/`). 의존성·명령은 루트 `package.json`에서 실행. `tests/`: Vitest
 - 루트는 깔끔하게 유지(사용자 요청): 웹 파일은 `packages/web`, 그림은 `docs/assets`, `SECURITY.md`는 `.github`
@@ -19,6 +19,7 @@ Leakmeter by ERA — Claude Code·Codex·OpenCode의 프롬프트 캐시 누수(
 - `DEFAULT_WEB_VIEWER_URL = ""`(개인 도메인 없음). 홈 디렉터리는 프로젝트로 걸지 않음
 - 디자인: 종이 `#F1ECE2`·잉크 `#16140F`·신호 빨강 `#D9412B`, 도면 격자, Instrument Serif + IBM Plex
 - 자동 보완 안전장치: 쓰기 전에 되돌리기 기록부터 저장(동일 ms 순번·전역 손상/오판 차단·매니페스트 해시 강제·잠금 경로 정규화), 한 줄이라도 사라지면 전체 롤백, `--apply`는 날짜 붙은 변경 이력·시각 줄만 자동 이동(단어 목록으로는 규칙을 다 못 가려서) 나머지 긴 섹션·절차 스킬화는 `fix -i`에서 전문을 보고 승인, 저장소 `MEMORY.md`는 안 건드림(200줄 제한은 자동 메모리 전용), 규칙·명령·`@import`·페어 마커·참조 링크·하위 섹션은 안 옮김, git check-ignore 실패 시 fail-closed(심볼릭/서브모듈 포함), `$HOME`·`~/.claude`와 그 아래 프로젝트 쓰기 차단, 미리보기 후 변경(stale plan) 차단, 하드링크/`AGENTS.md` 심볼릭 보호, `--undo`는 적용 뒤 바뀐 파일이 있으면 거부(전역 JSON은 leakmeter 키만·비정상 큰 정수/오버플로 거부), `.mcp.json` 시크릿 치환은 `fix -i` + env 값이 똑같을 때만(긴 값 우선), MCP 프로파일은 프로젝트 서버만·시크릿/URL토큰/헤더 마스킹·`0600`, 전역 수정은 `--global` 옵트인, 스킬 정리는 로그 스팬 30일 이상 + `SKILL.md` mtime + 심볼릭 루트 제외 + 다른 설정이 언급 안 할 때만
+- 절약 조언은 각자 기록의 재계산 값만 %로 표시(`levers.mjs`, 바꾼 게 없으면 실제 비용과 정확히 같아야 함). xhigh 비중은 절감률 없이 비중만. 스킬 정리는 목록 상한 때문에 절감 0으로 표시. `autoCompactWindow`는 `fix -i`에서 직접 고를 때만 씀, 전역 설정 변경은 한 번의 `editJson`으로 묶어야 되돌리기가 됨
 - 웹은 사용 통계를 받지 않음(`/api/stats` 삭제)
 - 메뉴바 앱 보류. T3 Code는 상태줄을 못 그려서 프로젝트 스크립트 버튼(`leakmeter watch .`)으로 연결
 
@@ -26,6 +27,7 @@ Leakmeter by ERA — Claude Code·Codex·OpenCode의 프롬프트 캐시 누수(
 - npm `leakmeter` 0.2.4 배포(CI, `report --hide-paths`로 프로젝트 경로를 가려 공유 가능). 1·2차 병렬 안전성 감사(10개 에이전트: Claude + Gemini 교차 점검) 결함 전량 수정, MVP 1단계(`init`·`fix -i`), T3 Code 구독자 텔레메트리(`~/.t3/caches/claudeAgent.json` 비-PII `usageLimits` 폴백 + JSONL `login` 인증 감지 + `message.diagnostics.cache_miss_reason`, 파싱 캐시 v7), 테스트 34개 파일 175/175 통과 포함. 0.2.2: 이력만 자동 이동(테스트 181개)
 - GitHub 기록은 2026-12-21에 개인정보를 지우고 새 저장소 `lolpopach/leakmeter`로 다시 올림(로컬 폴더 이름은 `era` 그대로). GitHub 병합 버튼은 병합 커밋에 개인 이메일을 남길 수 있으니 로컬에서 병합해 푸시. 커밋은 GitHub noreply 주소로(이 저장소 git config에 설정). 저장소는 2026-12-21에 공개함, 취약점 비공개 신고 켜짐. 저장소를 새로 만들거나 이름을 바꾸면 npm Trusted Publisher도 다시 등록해야 배포됨(안 하면 E404)
 - main에는 있고 npm에는 아직 없음(0.2.5 후보): `watch`는 파일이 바뀔 때만 다시 계산(전체 재확인 60초), 7일·30일 읽기가 파싱 캐시를 서로 지우던 버그 수정(`MAX_WINDOW_MS`), `--cache-dir`가 파싱 캐시에도 적용
+- 0.2.5 후보에 추가: 절약 순위(기본 화면 맨 위·`fix`), 자동 압축 설정과 전후 비교, Opus/Sonnet 5.6 단가, advisor 비용 집계, 공유 해시에서 시크릿 위치 제거, 날짜를 현지 시간으로 (테스트 194개)
 - `watch` 설정 진단은 항목마다 쉬운 설명 + "→ 할 일" 표시
 - T3 Code 실측 완료(2026-12-21): `claudeAgent`(`claude-haiku-5-5`) 라이브 1턴 기준 `5h 27% · 7d 7%`, 구독자 모드(`$` 숨김), 서버측 `messages_changed`(1건, 44,127t) 출력 확인
 - 미검증: 실제 Orca 앱 내 플러그인 로딩, 터미널 TUI `statusLine` 훅 직접 호출 수신(`rate_limits`/`prompt_cache`)

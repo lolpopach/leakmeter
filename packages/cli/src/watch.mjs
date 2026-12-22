@@ -430,7 +430,7 @@ export function renderWatchFrame(snapshot, options = {}) {
   const subColdTok = st?.subagentColdStartWriteTokens ?? 0;
   const mainWarmN = st?.mainWarmTurns ?? st?.mainTurns ?? 0;
 
-  const overallPct = st ? `${st.cacheHitRatePct}%` : "N/A";
+  const overallPct = st?.turnsCount > 0 ? `${st.cacheHitRatePct}%` : "--";
   const mainStr = mainPct !== null ? `${mainPct}%` : "--";
   const subStr =
     subWarmN === 0 || subPct === null

@@ -656,14 +656,12 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
           dirName: s.dirName,
           l1Tokens: s.l1Tokens,
         })),
-        estimatedSavedTokens: unusedProjectSkills.reduce(
-          (sum, s) => sum + (s.l1Tokens ?? 0),
-          0,
-        ),
+        // Claude Code caps the skill list it loads, so another description takes the freed room.
+        estimatedSavedTokens: 0,
         titleKo: `프로젝트 미사용 스킬 ${unusedProjectSkills.length}개 .claude/skills.disabled/ 이동 (옵트인)`,
         titleEn: `Move ${unusedProjectSkills.length} unused project skill(s) to .claude/skills.disabled/ (opt-in)`,
-        detailKo: `${skillNames(unusedProjectSkills)} · \`leakmeter fix --apply --prune-unused-skills\`로 이동 (--undo 복원 가능)`,
-        detailEn: `${skillNames(unusedProjectSkills)} · pass --prune-unused-skills with --apply (reversible via --undo)`,
+        detailKo: `${skillNames(unusedProjectSkills)} · 목록 정리용(스킬 목록 크기에 상한이 있어 토큰은 거의 안 줄어듦) · \`leakmeter fix --apply --prune-unused-skills\`로 이동 (--undo 복원 가능)`,
+        detailEn: `${skillNames(unusedProjectSkills)} · tidies the list; saves few tokens, because Claude Code caps its size · pass --prune-unused-skills with --apply (reversible via --undo)`,
       });
     }
     if (!projectOnly && unusedGlobalSkills.length > 0) {
@@ -678,14 +676,11 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
           dirName: s.dirName,
           l1Tokens: s.l1Tokens,
         })),
-        estimatedSavedTokens: unusedGlobalSkills.reduce(
-          (sum, s) => sum + (s.l1Tokens ?? 0),
-          0,
-        ),
+        estimatedSavedTokens: 0, // same cap
         titleKo: `전역 미사용 스킬 ${unusedGlobalSkills.length}개 ~/.claude/skills.disabled/ 이동 (옵트인)`,
         titleEn: `Move ${unusedGlobalSkills.length} unused global skill(s) to ~/.claude/skills.disabled/ (opt-in)`,
-        detailKo: `${skillNames(unusedGlobalSkills)} · \`leakmeter fix --apply --global --prune-unused-skills\` (--undo --global 복원)`,
-        detailEn: `${skillNames(unusedGlobalSkills)} · pass --global --prune-unused-skills with --apply (reversible via --undo --global)`,
+        detailKo: `${skillNames(unusedGlobalSkills)} · 목록 정리용(스킬 목록 크기에 상한이 있어 토큰은 거의 안 줄어듦) · \`leakmeter fix --apply --global --prune-unused-skills\` (--undo --global 복원)`,
+        detailEn: `${skillNames(unusedGlobalSkills)} · tidies the list; saves few tokens, because Claude Code caps its size · pass --global --prune-unused-skills with --apply (reversible via --undo --global)`,
       });
     }
   }
@@ -758,6 +753,26 @@ export function buildRemediationPlan(targetDir = ".", options = {}) {
     }
   }
 
+  // 10. Auto-compact window, only when this reader's own logs say it pays off
+  const windowLever = projectOnly ? null : options.advice?.levers?.find((l) => l.id === "auto_compact_window" && l.viaFix);
+  if (windowLever) {
+    const k = `${windowLever.window / 1000}k`;
+    globalActions.push({
+      id: "global_auto_compact_window",
+      kind: "global_auto_compact_window",
+      scope: "global",
+      risk: "opt-in",
+      optInFlag: "fix -i",
+      files: ["~/.claude/settings.json"],
+      value: windowLever.window,
+      estimatedSavedTokens: 0,
+      titleKo: `대화가 ${k} 토큰을 넘으면 자동 압축 (내 기록 기준 비용 약 -${windowLever.savedPct}%)`,
+      titleEn: `Compact conversations automatically at ${k} tokens (about -${windowLever.savedPct}% cost on your logs)`,
+      detailKo: "주의: 압축하면 세부 내용이 빠질 수 있음 · 모든 모델에 적용 · 새 세션부터 · `leakmeter fix -i`에서만 적용",
+      detailEn: "Trade-off: a summary can lose details · applies to every model · from the next session · only via `leakmeter fix -i`",
+    });
+  }
+
   const allActions = [...projectActions, ...globalActions];
   const safeProjectActions = projectActions.filter((a) => a.risk === "safe");
   const estimatedSavedTokens = safeProjectActions.reduce(
@@ -783,11 +798,24 @@ function applyGlobalFixesInternal({ homeDir, plan, pruneUnusedSkills, ghLogin, s
   const actionsToRun = plan.globalActions.filter((a) => {
     if (a.risk === "manual") return false;
     if (selectedSet !== null) return selectedSet.has(a.id);
+    if (a.kind === "global_auto_compact_window") return false; // changes how every session behaves: ask for it by name
     return a.kind !== "prune_unused_skills" || Boolean(pruneUnusedSkills);
   });
   if (actionsToRun.length === 0) return null;
 
   return withGlobalJournal(homeDir, ({ record, recordPath, writeFile, editJson, moveDir }) => {
+    // One edit for all settings: undo keeps a single backup per file.
+    const settings = {};
+    for (const act of actionsToRun) {
+      if (act.kind === "global_subagent_ttl") settings.subagentPromptCacheTtl = "1h";
+      else if (act.kind === "global_auto_compact_window") settings.autoCompactWindow = act.value;
+      else continue;
+      record.actionsApplied.push(act.kind);
+    }
+    if (Object.keys(settings).length > 0) {
+      record.settingsWritten = settings;
+      editJson(path.join(homeDir, ".claude", "settings.json"), "settings", (obj) => Object.assign(obj, settings));
+    }
     for (const act of actionsToRun) {
       if (act.kind === "global_github_headers_helper") {
         const ghPlan = planGlobalGithubHeadersHelper(homeDir, ghLogin);
@@ -824,11 +852,6 @@ function applyGlobalFixesInternal({ homeDir, plan, pruneUnusedSkills, ghLogin, s
           0o600,
         );
         record.actionsApplied.push("global_github_headers_helper");
-      } else if (act.kind === "global_subagent_ttl") {
-        editJson(path.join(homeDir, ".claude", "settings.json"), "settings", (obj) => {
-          obj.subagentPromptCacheTtl = "1h";
-        });
-        record.actionsApplied.push("global_subagent_ttl");
       } else if (act.kind === "prune_unused_skills") {
         const skillsRoot = path.join(homeDir, ".claude", "skills");
         // Outside skills/ so Claude Code cannot discover them.
@@ -1075,7 +1098,6 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
           if (fs.existsSync(fromAbs) && !fs.existsSync(toAbs)) {
             snap.moveDir(fromRel, toRel);
             prunedSkills.push(fromRel.replace(/\\/g, "/"));
-            totalSavedTokens += sk.l1Tokens ?? 0;
           }
         }
         if (prunedSkills.length > 0)
@@ -1255,6 +1277,14 @@ export function previewRemediationAction(targetDir = ".", action, options = {}) 
       "! Trade-off: 1h writes cost 2.0x vs 1.25x (+60%); pays off only on >5m reuse.",
     );
     summary = 'Set subagentPromptCacheTtl to "1h" in ~/.claude/settings.json';
+  } else if (action.kind === "global_auto_compact_window") {
+    diffLines.push(
+      "--- ~/.claude/settings.json",
+      "+++ ~/.claude/settings.json",
+      `+ "autoCompactWindow": ${action.value}`,
+      "! Trade-off: Claude continues from a summary sooner, which can lose details.",
+    );
+    summary = `Set autoCompactWindow to ${action.value} in ~/.claude/settings.json`;
   } else {
     for (const rel of action.files ?? []) {
       diffLines.push(`  ${sanitizePreviewLine(rel)}`);
@@ -1410,8 +1440,8 @@ export function formatRemediationPlan(plan, options = {}) {
     c.bold(
       c.cyan(
         lang === "en"
-          ? `Auto-Remediation Plan (est. -${plan.estimatedSavedTokens.toLocaleString()}t safe project)`
-          : `자동 보완 계획 (안전 프로젝트 예상 -${plan.estimatedSavedTokens.toLocaleString()}t)`,
+          ? `Auto-Remediation Plan${plan.estimatedSavedTokens > 0 ? ` (est. -${plan.estimatedSavedTokens.toLocaleString()}t safe project)` : ""}`
+          : `자동 보완 계획${plan.estimatedSavedTokens > 0 ? ` (안전 프로젝트 예상 -${plan.estimatedSavedTokens.toLocaleString()}t)` : ""}`,
       ),
     ),
   );

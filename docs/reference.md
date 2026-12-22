@@ -72,6 +72,27 @@ Unknown or contradictory options stop the command with exit code 2 before anythi
 - `doctor --install-skill` adds `/leakmeter-doctor` to Claude Code. `--project` installs it in the current project only.
 - `report --json` prints cache data per agent and project. `--cwd <path>` limits it to one project. `--hide-paths` replaces project paths with `project 1`, `project 2` and so on, so you can share the output.
 
+### Savings ranking
+
+`leakmeter` shows the top three and `leakmeter fix` shows all of them. Claude Code logs only. It needs 100 requests in the last 30 days.
+
+Each percentage comes from replaying your real requests with one habit changed, at API prices. With nothing changed, the replay gives exactly the audited cost.
+
+| Suggestion | What the replay assumes |
+| :-- | :-- |
+| Half of your Opus work with Sonnet | The same number of tokens at Sonnet prices. It does not measure quality |
+| Compact before breaks over an hour | You do it every time the conversation is over 120k tokens |
+| Compact automatically | At 300k tokens, or 200k if that saves at least 5 points more |
+| `/clear` when you come back | Half of your returns are new topics |
+| Turn off unused MCP servers | Servers with no call in 30 days, with estimated tool sizes |
+| Call the advisor half as often | Half of the recorded advisor cost |
+
+- The size of a conversation after compacting comes from your own compactions. With fewer than three, it is a typical first request plus 45k tokens. Every compaction also pays for a 5k-token summary and 20k tokens of reading files again.
+- The rows overlap, so they do not add up. `leakmeter fix` also replays them together, without the model change and `/clear`.
+- Subscriptions: Anthropic does not publish how limits are weighted, so your limits may move differently.
+
+`leakmeter fix -i` can set `autoCompactWindow` in `~/.claude/settings.json`. It never happens with `--apply` or `--yes`. It is not offered if another setting would override it. `leakmeter fix --undo --global` reverts it. Afterwards, `leakmeter` compares the cost per request before and after once each side has 100 requests, and tells you if it did not help.
+
 ### Project scan
 
 `leakmeter [path]` grades the startup context of a project. `--project-only` skips your global config, and `--sessions 7d` adds a cache audit from your logs.

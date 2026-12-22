@@ -501,7 +501,7 @@ function keyMatchesUsage(names, countMapObj) {
   return total;
 }
 
-function mcpKeyMatchesUsage(cleanKey, mcpServerCounts) {
+export function mcpKeyMatchesUsage(cleanKey, mcpServerCounts) {
   const target = String(cleanKey ?? "").trim().toLowerCase();
   if (!target) return 0;
   let total = 0;
@@ -1001,11 +1001,11 @@ export function formatSkillsReport(report, options = {}) {
     if (g.ghostMcps.length > 0) {
       const sample = g.ghostMcps
         .slice(0, showAll ? 20 : 6)
-        .map((m) => `${m.cleanKey}(~${m.estimatedFullTokens}t)`)
+        .map((m) => m.cleanKey)
         .join(", ");
       lines.push(
         c.yellow(
-          `   • ${lang === "en" ? "Unused MCP:" : "미사용 MCP:"} ${sample}`,
+          `   • ${lang === "en" ? "Unused MCP:" : "미사용 MCP:"} ${sample} (${lang === "en" ? "together" : "합계"} ~${g.ghostMcpStartupTokens.toLocaleString()}t ${lang === "en" ? "at startup" : "시작 시"})`,
         ),
       );
     }

@@ -28,11 +28,11 @@ leakmeter init
 | :-- | :-- |
 | `leakmeter init` | Set up the status line and review fixes, step by step |
 | `leakmeter watch` | Live dashboard |
-| `leakmeter fix` | Explain cache misses. Add `-i` to review fixes, `--undo` to revert |
+| `leakmeter fix` | Rank what would save you the most and explain cache misses. Add `-i` to review fixes, `--undo` to revert |
 | `leakmeter skills` | Find skills and MCP servers you have not used lately |
 | `leakmeter doctor` | Print a checkup prompt for Claude. Add `--install-skill` to get `/leakmeter-doctor` |
 | `leakmeter report` | Cache report per agent and project. Add `--json` for scripts, `--hide-paths` to share it |
-| `leakmeter .` | One-time scan of the current project |
+| `leakmeter .` | Your top three savings, then a scan of the current project |
 
 Run any command with `--help` for its options. Add `--lang ko` for Korean.
 

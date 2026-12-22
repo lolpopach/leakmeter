@@ -1534,7 +1534,10 @@ export function scanProject(targetDir = ".", options = {}) {
     mcpCount: mcpServers.length,
     secretCount: secrets.length,
     topCulprits: topCulprits.slice(0, 8),
-    findings: findings.slice(0, 12),
+    // A shared link says that a secret exists, never where it is or how it starts and ends.
+    findings: findings.slice(0, 12).map((f) =>
+      f.ruleId === "SECRET_EXPOSURE_RISK" ? { ...f, affected: [`${secrets.length} secret(s)`] } : f,
+    ),
     afterTokens,
     afterGrade: afterInfo.grade,
     // Skill and MCP names stay out of a link that may be shared.

@@ -374,6 +374,7 @@ export async function runInteractiveFix(options = {}) {
     if (options.global) {
       for (const a of globalActions) {
         if (a.kind === "global_github_headers_helper" && !a.hasGhCli) continue;
+        if (a.kind === "global_auto_compact_window") continue; // needs its own yes
         if (a.kind === "prune_unused_skills" && !options.pruneUnusedSkills) {
           continue;
         }

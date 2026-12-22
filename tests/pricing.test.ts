@@ -28,10 +28,12 @@ describe("Anthropic official pricing & cache multiplier verification", () => {
   it("aligns CLI and web engine model rates with official Anthropic docs (including Haiku 5.5 0.1x fix)", () => {
     const cases: Array<[string, number, number, number, number]> = [
       ["claude-opus-5-5", 0, 4.0, 20.0, 0.05],
+      ["claude-opus-5-6", 0, 4.0, 20.0, 0.05],
       ["claude-opus-5", 0, 5.0, 25.0, 0.1],
       ["claude-opus-4-6", 0, 5.0, 25.0, 0.1],
       ["claude-opus-4-1-20250805", 0, 15.0, 75.0, 0.1],
       ["claude-sonnet-5-5", 0, 2.0, 10.0, 0.05],
+      ["claude-sonnet-5-6", 0, 2.0, 10.0, 0.05],
       ["claude-sonnet-5", 0, 2.0, 10.0, 0.1],
       ["claude-sonnet-4-6", 0, 3.0, 15.0, 0.1],
       ["claude-haiku-5-5", 50_000, 0.1, 0.5, 0.1],

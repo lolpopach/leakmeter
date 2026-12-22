@@ -1,3 +1,4 @@
+import { formatAdvice } from "./levers.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -227,9 +228,11 @@ export function buildFixReport(options = {}) {
                 `${h.file}:${h.line} (${h.ruleId}, key:${h.key}${h.impact === "low" ? ", 낮은 영향·날짜만" : ""})`,
             )
             .join(", ")
-        : lang === "en"
-          ? "PROMPT_CACHE_BREAKER rule triggered"
-          : "PROMPT_CACHE_BREAKER 규칙 감지";
+        : !hasBreakerRule
+          ? ""
+          : lang === "en"
+            ? "PROMPT_CACHE_BREAKER rule triggered"
+            : "PROMPT_CACHE_BREAKER 규칙 감지";
     const evidenceParts = [];
     if (sysMissCount > 0) {
       evidenceParts.push(
@@ -238,7 +241,7 @@ export function buildFixReport(options = {}) {
           : `system_prompt_changed 미스 ${sysMissCount}회`,
       );
     }
-    evidenceParts.push(
+    if (locSummary) evidenceParts.push(
       lang === "en"
         ? locSummary.replace(/, 낮은 영향·날짜만/g, ", low impact·date-only")
         : locSummary,
@@ -681,6 +684,7 @@ export function buildFixReport(options = {}) {
     ghLogin: options.ghLogin,
     claudeProjectsDir: options.claudeProjectsDir,
     parseCacheDir: options.cacheDir,
+    advice: options.advice,
   });
 
   return {
@@ -699,6 +703,7 @@ export function buildFixReport(options = {}) {
     sessionAudit: multiAudit,
     prescriptions,
     remediationPlan,
+    ...(options.advice ? { advice: options.advice } : {}),
   };
 }
 
@@ -718,6 +723,9 @@ export function formatFixReport(report, options = {}) {
     `${c.bold(c.cyan("Leakmeter Fix"))} ${c.dim(`(${report.days}d · 0-Upload Local)`)}`,
   );
   lines.push(c.dim("─".repeat(72)));
+  if (report.advice) {
+    lines.push(formatAdvice(report.advice, { lang, color, max: 9 }), c.bold(lang === "en" ? "Cache misses in detail" : "캐시가 깨진 곳 자세히"));
+  }
 
   if (report.limitSummary?.latestFiveHour || report.limitSummary?.latestSevenDay) {
     const lParts = [];

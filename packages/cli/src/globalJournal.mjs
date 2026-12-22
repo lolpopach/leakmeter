@@ -162,9 +162,12 @@ export const authHeaderKey = (headers) =>
 /** Takes back only leakmeter's own keys, so edits made after apply survive. */
 function revertOwnKeys(tag, cur, before, record) {
   if (tag === "settings") {
-    if (cur.subagentPromptCacheTtl !== "1h") return cur; // the user chose another value since
-    if (before.subagentPromptCacheTtl === undefined) delete cur.subagentPromptCacheTtl;
-    else cur.subagentPromptCacheTtl = before.subagentPromptCacheTtl;
+    // Records before 0.2.5 only ever wrote the TTL.
+    for (const [key, written] of Object.entries(record.settingsWritten ?? { subagentPromptCacheTtl: "1h" })) {
+      if (cur[key] !== written) continue; // the user chose another value since
+      if (before[key] === undefined) delete cur[key];
+      else cur[key] = before[key];
+    }
   } else if (tag === "statusline") {
     if (cur.statusLine?.command !== record.statusLineCommand) return cur;
     if (before.statusLine === undefined) delete cur.statusLine;
