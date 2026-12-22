@@ -9,7 +9,7 @@ const BAND = {
 
 const USAGE = {
   startedAt: NOW,
-  context: { windowTokens: 1_000_000 },
+  context: { window: 1_000_000, tokens: 150_000 },
   rateLimits: [],
   promptCache: { isWarm: true, expiresAt: NOW + 47 * 60_000, ttl: '1h', recacheTokens: 120_400 },
 }
@@ -64,29 +64,90 @@ test('counts only text that was paid twice as waste', async ($, on) => {
   await step(0, 120_000) // 120k read again after two hours
   // Writes 400k at $8 and reads 140k at $0.20 per million = $3.228; the last 120k would have cost $0.024.
   expect(await shows(/^29%$/)).toBe(true)
-  expect(await shows(/^a long break$/)).toBe(true)
-  expect(await shows(/^once$/)).toBe(true)
+  expect(await shows(/^mostly a long break \(1x\)$/)).toBe(true)
 })
 
-test('Report runs the CLI of this plugin, and /compact only fills the box', async ($, on) => {
+test('Report runs the CLI of this plugin, and Compact runs only when pressed', async ($, on) => {
   on('clock.now', () => ({ value: NOW }))
   on('session.usage', () => ({ value: USAGE as never }))
   on('session.cwd', () => ({ value: '/repo; rm -rf x' }))
   let argv: readonly string[] = []
-  let filled = ''
+  let compacted = 0
   on('process.run', (_, e) => {
     argv = e.argv
     return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
+  on('session.compact', () => {
+    compacted++
+    return { skip: 'test' }
+  })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.press({ key: 'report' })
+  expect(argv[1]).toMatch(/bin\/leakmeter\.mjs$/)
+  expect(argv.slice(2)).toEqual(['open', '--lang', 'en', '--', '/repo; rm -rf x'])
+  expect(compacted).toBe(0)
+  await ui.press({ key: 'compact' })
+  expect(compacted).toBe(1)
+  await ui.unmount()
+})
+
+test('says when to compact, by the length and the size of the window', async ($, on) => {
+  let context = {}
+  on('clock.now', () => ({ value: NOW }))
+  on('session.usage', () => ({ value: { ...USAGE, context } as never }))
+  for (const [tokens, window, verdict, hasButton] of [
+    [40_000, 1_000_000, /^Light$/, false],
+    [200_000, 1_000_000, /^Still fine$/, true],
+    [300_000, 1_000_000, /^Good time to compact$/, true],
+    [145_000, 200_000, /^Good time to compact$/, true],
+  ] as const) {
+    context = { tokens, window }
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    expect(await ui.find({ type: 'Text', text: verdict })).toBeDefined()
+    expect((await ui.find({ key: 'compact' })) !== undefined).toBe(hasButton)
+    await ui.unmount()
+  }
+})
+
+test('suggests a new chat for a new topic, and leaves the draft alone when it cannot open one', async ($, on) => {
+  on('clock.now', () => ({ value: NOW }))
+  on('session.usage', () => ({ value: USAGE as never }))
+  const about = 'the panel above the prompt shows wasted tokens cache breaks compact button report page session length plugin validate tests release version publish'
+  on('session.messages', () => ({ value: [{ role: 'user', text: about, toolUses: [] }] as never }))
+  const other = 'plan our summer holiday in portugal with cheap flights hotels near beaches museums restaurants surfing lessons rental cars and three rainy day ideas for small children'
+  on('prompt.read', () => ({ value: { text: other, cursor: 0 } }))
+  let loaded: unknown
+  let filled = ''
+  on('session.load', (_, e) => {
+    loaded = e.messages
+    return { skip: 'test' }
+  })
+  let toast = ''
+  on('ui.toast', (_, e) => {
+    toast = e.text
+    return { value: undefined }
+  })
+  on('prompt.change', (_, e) => ({ text: e.text }))
   on('prompt.fill', (_, e) => {
     filled = e.text
     return { isFilled: true }
   })
-  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  await ui.press({ key: 'report' })
-  await ui.press({ key: 'compact' })
-  expect(argv[1]).toMatch(/bin\/leakmeter\.mjs$/)
-  expect(argv.slice(2)).toEqual(['open', '--lang', 'en', '--', '/repo; rm -rf x'])
-  expect(filled).toMatch(/^\/compact /)
+  const type = async (text: string) => {
+    // The engine raises this event; no plugin does, so the types leave it off `$`.
+    await ($.prompt as unknown as { change(e: object): Promise<unknown> }).change({ text, cursor: text.length, origin: { kind: 'engine' } })
+    // The check runs beside the event, never in its way.
+    for (let i = 0; i < 100; i++) await Promise.resolve()
+  }
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await type(`${about} please`)
+  expect(await ui.find({ key: 'new' })).toBeUndefined()
+  await type(other)
+  expect(await ui.find({ type: 'Text', text: /^Looks like a new topic$/ })).toBeDefined()
+  await ui.press({ key: 'new' })
+  expect(loaded).toEqual([])
+  expect(filled).toBe('')
+  expect(toast).toMatch(/This one stays as it is/)
+  await type('')
+  expect(await ui.find({ key: 'new' })).toBeUndefined()
   await ui.unmount()
 })

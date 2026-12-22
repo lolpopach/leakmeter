@@ -11,6 +11,6 @@ export type Session = {
 
 declare module 'claude-code' {
   interface PluginState {
-    leakmeter: { session: Session; isSmall: boolean }
+    leakmeter: { session: Session; isSmall: boolean; isNewTopic: boolean }
   }
 }
