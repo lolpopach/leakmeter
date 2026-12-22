@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import readline from "node:readline";
+import { formatLinesKept } from "./applyDiet.mjs";
 import { buildFixReport } from "./fix.mjs";
 import {
   applyRemediationPlan,
@@ -246,6 +247,8 @@ function printBeforeAfterSummary(stdout, { beforeScan, afterScan, applied, c, la
       `  ${L("비활성 스킬", "Disabled skills")}: ${applied.prunedSkills.join(", ")}\n`,
     );
   }
+  const kept = formatLinesKept(applied, lang);
+  if (kept) stdout.write(`  ${c.green(kept)}\n`);
   if (applied?.backupDir) {
     stdout.write(
       `  ${L("백업 스냅샷", "Backup")}: ${applied.backupDir} (${L("원복", "Undo")}: \`leakmeter fix --undo\`)\n`,
@@ -392,6 +395,9 @@ export async function runInteractiveFix(options = {}) {
       writeOut(
         `\n${c.bold(c.cyan(`${stepHeader}${L(`프로젝트 컨텍스트 다이어트 계획 — ${repoName}`, `Project Context Diet Plan — ${repoName}`)}`))}` +
           `${estSave > 0 ? ` ${c.green(`(est. -${estSave.toLocaleString()}t ${L("시작 토큰", "startup")})`)}` : ""}\n`,
+      );
+      writeOut(
+        `  ${c.dim(L("승인하기 전에는 아무것도 바뀌지 않음 · d: 바뀔 내용 먼저 보기 · 되돌리기: leakmeter fix --undo", "Nothing changes until you approve it · d: see the exact change first · undo: leakmeter fix --undo"))}\n`,
       );
 
       for (const a of manualProjectActions) {

@@ -410,7 +410,7 @@ function runInSnapshot(absRoot, kind, fn) {
       writeFileAtomic(abs, text, mode);
       return manifest.backedUpFiles.includes(rel);
     },
-    /** Throws (and so rolls back) unless every line of the changed Markdown files still exists somewhere. */
+    /** Throws (and so rolls back) unless every line of the changed Markdown files still exists somewhere. Returns how many it checked. */
     assertNothingLost() {
       const isMd = (rel) => /\.md$/i.test(rel);
       const before = countLines(
@@ -421,6 +421,7 @@ function runInSnapshot(absRoot, kind, fn) {
       );
       const lost = [...before].filter(([line, n]) => (after.get(line) ?? 0) < n).length;
       if (lost > 0) throw new Error(`Safety check failed: ${lost} line(s) would have been lost.`);
+      return [...before.values()].reduce((a, b) => a + b, 0);
     },
     moveDir(fromRel, toRel) {
       const from = assertInsideRoot(absRoot, path.join(absRoot, fromRel));
@@ -540,6 +541,7 @@ export function applyDietToProject(targetDir = ".", scanResult) {
   const modifiedFiles = [];
   const createdFiles = [];
 
+  let linesKept = 0;
   const backupDir = withSnapshot(absRoot, "legacy_apply", (snap) => {
     const write = (rel, text, options) =>
       (snap.write(rel, text, options) ? modifiedFiles : createdFiles).push(rel);
@@ -571,7 +573,7 @@ export function applyDietToProject(targetDir = ".", scanResult) {
     if (slimContent !== originalContent) {
       write(primaryRel, slimContent, { expected: originalContent });
     }
-    snap.assertNothingLost();
+    linesKept = snap.assertNothingLost();
 
     for (const { rel, obj } of newProfiles) {
       write(rel, `${JSON.stringify(obj, null, 2)}\n`, { modeFrom: mcpSources[0] });
@@ -587,7 +589,17 @@ export function applyDietToProject(targetDir = ".", scanResult) {
     beforeTokens,
     afterTokens,
     savedTokens: Math.max(0, beforeTokens - afterTokens),
+    linesKept,
   };
+}
+
+/** Result of the check above, for people who fear losing text. Empty when no text file changed. */
+export function formatLinesKept(applied, lang) {
+  const n = applied?.linesKept ?? 0;
+  if (n === 0) return "";
+  return lang === "ko"
+    ? `확인함: 바뀐 파일에 있던 글 ${n.toLocaleString()}줄이 모두 프로젝트 안에 그대로 있음 (삭제 0줄)`
+    : `Checked: all ${n.toLocaleString()} lines of text from the changed files are still in your project (0 deleted)`;
 }
 
 /**

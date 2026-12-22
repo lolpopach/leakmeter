@@ -60,11 +60,17 @@ async function printJson(value) {
   console.log(anonymizePath(JSON.stringify(value, null, 2)));
 }
 
+const readOnlyNote = (lang) =>
+  lang === "ko"
+    ? "검사만 했습니다. 프로젝트 파일과 에이전트 설정은 바뀌지 않았습니다.\n"
+    : "This was only a check. Your project files and agent settings were not changed.\n";
+
 async function printUndone(undone, { json, scope = "", again }) {
   if (json) return printJson(undone);
   console.log(`\nRestored ${scope}snapshot ${undone.snapshot}`);
   console.log(`  Restored files: ${undone.restoredFiles.join(", ") || "none"}`);
   console.log(`  Removed created files: ${undone.removedFiles.join(", ") || "none"}`);
+  if (!scope && undone.restoredFiles.length > 0) console.log("  The restored files are exactly as they were before the change.");
   if (undone.remaining > 0) {
     console.log(`  ${undone.remaining} older snapshot(s) left. Run \`${again}\` again to undo the one before.`);
   }
@@ -712,6 +718,9 @@ Options:
       if (applied.prunedSkills?.length > 0) {
         console.log(`  Moved to .claude/skills.disabled/: ${applied.prunedSkills.join(", ")}`);
       }
+      const { formatLinesKept } = await import("../src/applyDiet.mjs");
+      const kept = formatLinesKept(applied, opts.lang);
+      if (kept) console.log(`  ${kept}`);
       if (applied.backupDir) {
         console.log(
           `  Backup snapshot: ${applied.backupDir} (rollback anytime with \`leakmeter fix --undo\`)`,
@@ -738,6 +747,8 @@ Options:
     } else {
       console.log("\nNo CLAUDE.md found to modify (nothing modified).");
     }
+  } else {
+    console.log(readOnlyNote(opts.lang));
   }
   process.exit(0);
 }
@@ -1102,7 +1113,7 @@ if (opts.version) {
 
 if (opts.hide) (await import("../src/levers.mjs")).hideAdvice(opts.hide, opts.homeDir);
 
-const [{ applyDietToProject, undoLastDiet }, { scanProject, writeStrictMcpProfiles }] =
+const [{ applyDietToProject, formatLinesKept, undoLastDiet }, { scanProject, writeStrictMcpProfiles }] =
   await Promise.all([
     import("../src/applyDiet.mjs"),
     import("../src/scanner.mjs"),
@@ -1236,6 +1247,8 @@ if (appliedResult) {
   console.log(
     `\n${c.green("Applied Diet Safely:")} ${appliedResult.primaryFile} (${appliedResult.beforeTokens}t -> ${appliedResult.afterTokens}t, saved ${appliedResult.savedTokens}t)`,
   );
+  const kept = formatLinesKept(appliedResult, opts.lang);
+  if (kept) console.log(`  ${kept}`);
   console.log(`  Backup snapshot: ${appliedResult.backupDir} (rollback anytime with --undo)`);
 }
 
@@ -1351,3 +1364,4 @@ if (writtenProfiles.length > 0) {
 
 if (opts.baseUrl) console.log(`\nWeb viewer: ${c.cyan(result.webUrl)}`);
 console.log(c.dim("\nNext: `leakmeter fix` for all of it, `leakmeter fix -i` to change settings one by one.\n"));
+if (!opts.apply && !opts.strictMcpOut) console.log(readOnlyNote(opts.lang));

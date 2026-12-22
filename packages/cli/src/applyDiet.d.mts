@@ -9,7 +9,10 @@ export function applyDietToProject(
   beforeTokens: number;
   afterTokens: number;
   savedTokens: number;
+  linesKept: number;
 };
+
+export function formatLinesKept(applied: { linesKept?: number } | null, lang?: string): string;
 
 export function undoLastDiet(targetDir?: string): {
   snapshot: string;

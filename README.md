@@ -11,7 +11,7 @@
 [![node](https://img.shields.io/node/v/leakmeter)](https://nodejs.org)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[Quick start](#quick-start) · [What it does](#what-it-does) · [Does it help?](#how-much-does-it-help) · [Commands](#commands) · [Privacy](#privacy) · [FAQ](#faq) · [Reference](docs/reference.md)
+[Quick start](#quick-start) · [What it does](#what-it-does) · [Is it safe?](#is-it-safe-to-run) · [Does it help?](#how-much-does-it-help) · [Commands](#commands) · [Privacy](#privacy) · [FAQ](#faq) · [Reference](docs/reference.md)
 
 <img src="docs/assets/statusline.svg" width="729" alt="Status line: 5h limit 42%, cache 94%, subagents 48%, 2 misses caused by tools, 47 minutes until the cache expires">
 
@@ -22,7 +22,7 @@ Coding agents resend the whole conversation on every turn. A prompt cache makes 
 Claude Code shows the cache hit rate of your main conversation. It leaves out your **subagents**, whose cache expires after 5 minutes by default. Leakmeter measures both, names the cause of each miss, and helps you fix the ones you can.
 
 - **Local only.** No uploads, no telemetry, no runtime dependencies.
-- **Asks first.** You can see a diff before each change, and undo it with one command.
+- **Never deletes your text.** Checking changes nothing. Fixes move text after a backup, and one command puts it back. [Is it safe?](#is-it-safe-to-run)
 - **Works with** Claude Code, Codex CLI and OpenCode. If you use more than one, the savings ranking covers them together.
 
 ## Quick start
@@ -90,6 +90,30 @@ Finds long history sections in instruction files, timestamps that break the cach
 <img src="docs/assets/fix.svg" width="822" alt="Interactive fix: shows a diff, asks before each change, then reports startup context going from 4,676 to 3,554 tokens">
 
 <sub>All screenshots are real CLI output on made-up demo data. Your numbers will differ. Regenerate them with <code>node scripts/readme-screens.mjs</code>.</sub>
+
+## Is it safe to run?
+
+You put work into your `CLAUDE.md`, so here is what Leakmeter can and cannot do to it.
+
+| | |
+| :-- | :-- |
+| **Looking changes nothing** | `leakmeter`, `watch`, `fix`, `skills` and `report` only read your files. Changes need your approval, or a flag such as `--apply` |
+| **Your text is never deleted** | Sections move to `docs/` or a skill. Leakmeter then checks every line, and puts everything back if one is missing |
+| **Your code is never touched** | In a project it changes only `CLAUDE.md`, `AGENTS.md`, `docs/`, `.claude/` and, if you approve it, tokens in `.mcp.json` |
+| **Global settings need a clear yes** | `~/.claude` and `~/.claude.json` change only if you approve it, or add a flag such as `--global` |
+| **Undo is exact** | `leakmeter fix --undo` restores the original files byte for byte. If you edited one since, it stops, so your edits are safe |
+
+After a fix, you see the result of the check:
+
+```text
+Applied remediation actions: slim_instructions (est. -1,042t)
+  Checked: all 65 lines of text from the changed files are still in your project (0 deleted)
+  Backup snapshot: .leakmeter-backup/2026-12-22T07-47-53-963Z (rollback anytime with `leakmeter fix --undo`)
+```
+
+Still unsure? Commit first, run `leakmeter fix -i`, then look at `git diff`. Our [tests](tests/trust.test.ts) compare every file before and after, byte for byte.
+
+**The trade-off:** the agent no longer reads moved text at startup, only when it opens that file. That is why only dated history and timestamps can move without you reading them first.
 
 ## How much does it help?
 

@@ -45,6 +45,13 @@ leakmeter init
 
 `init` connects the Claude Code status line, then walks you through suggested fixes one at a time. Nothing changes until you say yes.
 
+## Is it safe to run?
+
+- **Looking changes nothing.** Changes need your approval, or a flag such as `--apply`.
+- **Your text is never deleted.** Sections move to `docs/` or a skill. Every line is checked afterwards, and everything is put back if one is missing.
+- **Your code is never touched.** Only `CLAUDE.md`, `AGENTS.md`, `docs/`, `.claude/` and, if you approve it, tokens in `.mcp.json`.
+- **Undo is exact.** `leakmeter fix --undo` restores the original files byte for byte, and stops if you edited one since.
+
 ## Commands
 
 | Command | What it does |

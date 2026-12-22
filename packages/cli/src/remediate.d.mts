@@ -52,6 +52,7 @@ export interface RemediationApplyResult {
   promotedSkills: string[];
   prunedSkills: string[];
   totalSavedTokens: number;
+  linesKept?: number;
   globalResult: {
     backupRecord: string;
     actionsApplied: string[];

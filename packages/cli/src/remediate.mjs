@@ -974,6 +974,7 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
   let movedKeys = [];
   let volatileArchiveFile = null;
   let totalSavedTokens = 0;
+  let linesKept = 0;
 
   const applyProject = (snap) => {
     const write = (relPath, text, writeOptions) => {
@@ -1061,7 +1062,7 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
       totalSavedTokens += Math.max(0, estimateTokens(content) - estimateTokens(next) - l1Tokens);
     }
 
-    snap.assertNothingLost();
+    linesKept = snap.assertNothingLost();
 
     for (const mp of planProjectMcpSecretRedaction(absRoot)) {
       const id = `redact_project_mcp_secrets:${mp.file}`;
@@ -1138,6 +1139,7 @@ export function applyRemediationPlan(targetDir = ".", options = {}) {
     promotedSkills,
     prunedSkills,
     totalSavedTokens,
+    linesKept,
     globalResult,
   };
 }
