@@ -1,6 +1,6 @@
 # Leakmeter
 
-**See where your AI coding agent loses its prompt cache, and fix it.** Works with Claude Code, Codex CLI and OpenCode.
+**See which habits use up your Claude Code limits, ranked from your own logs, and fix them.** Works with Claude Code, Codex CLI and OpenCode. The savings ranking is Claude Code only.
 
 ```text
 5h 42% ↺2:10 · Cache 94% · Sub 48% (n=18) ⚠ · Miss 2 tools · TTL 47:11 → fix
@@ -13,7 +13,30 @@ Claude Code shows the cache hit rate of your main conversation, but leaves out y
 
 ## Quick start
 
-Needs Node.js 22 or newer.
+Needs Node.js 22 or newer. Try it without installing:
+
+```bash
+npx leakmeter
+```
+
+It reads your last 30 days of Claude Code logs on your machine and shows what would have saved the most. Made-up demo data:
+
+```text
+What would save you the most, on the same model
+  1. Compact before breaks longer than an hour  about -33% [breaks]
+     /compact keep exact values and decisions, before you step away
+  2. Start fresh when you come back to a new topic  about -23% [clear]
+     /clear (assumes half of your returns are new topics)
+  3. Compact automatically at 300k tokens  about -18% [window]
+     turn it on in leakmeter fix -i (reversible; a summary can lose details)
+Only if you want to (answers may change)
+  · Do half of your Opus work with Sonnet  about -25% [model]
+     start everyday conversations on Sonnet; if it gets stuck, start a new one (switching midway rebuilds the cache)
+  Estimates: your last 30 days (2,200 requests) replayed at API prices. They overlap, so don't add them up.
+  Not for you? Hide it for good: leakmeter --hide window
+```
+
+Like it? Install it and connect the live status line:
 
 ```bash
 npm i -g leakmeter

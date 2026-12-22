@@ -156,6 +156,7 @@ Checked 2026-12-19. cacheburn checked 2026-12-21 by reading its source and runni
 | 5h and 7d limits | Yes | Estimates the 5h block | Yes, with forecast | Yes, with pace | Yes | Yes |
 | Main cache hits and misses | Yes (2.1.251+) | No | Yes | Cache timer only | Yes | Yes |
 | Usage by day or week | Yes | Yes | Yes | Yes | Per day | 7-day cache trend |
+| Savings estimated from your own logs | Flags habits above 10% of usage, no estimate | No | No | No | Cache misses, in dollars (from its README, 2026-12-22) | Yes, including long conversations, model and advisor |
 | Subagent cache hit rate | No | No | No | No | Tracks subagents, but shows one combined rate | Yes |
 | Fixes with backup and undo | General tips and a prompt | No | No | No | Preview, no backup or undo | Yes |
 | Limit change after a miss | No | No | No | No | No | Yes, observed only |
@@ -169,4 +170,4 @@ cacheburn also reads logs from Gemini CLI, Antigravity and DeepSeek Harness, whi
 - OpenAI: [pricing](https://developers.openai.com/api/docs/pricing), [prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)
 - Google: [pricing](https://aistudio.google.com/docs/pricing), [caching](https://aistudio.google.com/docs/caching)
 - xAI: [pricing](https://docs.grok.com/developers/pricing)
-- Other tools: [ccusage](https://github.com/ryoppippi/ccusage/blob/main/docs/guide/statusline.md), [ccstatusline](https://github.com/sirmalloc/ccstatusline), [claude-powerline](https://github.com/Owloops/claude-powerline), [cacheburn](https://github.com/wojiaobulu/cacheburn), [context-hygiene](https://github.com/epoko77-ai/context-hygiene)
+- Other tools: [ccusage](https://github.com/ryoppippi/ccusage/blob/main/docs/guide/statusline.md), [ccstatusline](https://github.com/sirmalloc/ccstatusline), [claude-powerline](https://github.com/Owloops/claude-powerline), [cacheburn](https://www.npmjs.com/package/cacheburn), [context-hygiene](https://github.com/epoko77-ai/context-hygiene)

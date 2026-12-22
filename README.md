@@ -4,7 +4,7 @@
 
 # Leakmeter
 
-**See where your AI coding agent loses its prompt cache, and fix it.**
+**See which habits use up your Claude Code limits, ranked from your own logs, and fix them.**
 
 [![npm](https://img.shields.io/npm/v/leakmeter?color=D9412B)](https://www.npmjs.com/package/leakmeter)
 [![CI](https://github.com/lolpopach/leakmeter/actions/workflows/ci.yml/badge.svg)](https://github.com/lolpopach/leakmeter/actions/workflows/ci.yml)
@@ -23,11 +23,34 @@ Claude Code shows the cache hit rate of your main conversation. It leaves out yo
 
 - **Local only.** No uploads, no telemetry, no runtime dependencies.
 - **Asks first.** You can see a diff before each change, and undo it with one command.
-- **Works with** Claude Code, Codex CLI and OpenCode.
+- **Works with** Claude Code, Codex CLI and OpenCode. The savings ranking is Claude Code only.
 
 ## Quick start
 
-Needs Node.js 22 or newer.
+Needs Node.js 22 or newer. Try it without installing:
+
+```bash
+npx leakmeter
+```
+
+It reads your last 30 days of Claude Code logs on your machine and shows what would have saved the most. Made-up demo data:
+
+```text
+What would save you the most, on the same model
+  1. Compact before breaks longer than an hour  about -33% [breaks]
+     /compact keep exact values and decisions, before you step away
+  2. Start fresh when you come back to a new topic  about -23% [clear]
+     /clear (assumes half of your returns are new topics)
+  3. Compact automatically at 300k tokens  about -18% [window]
+     turn it on in leakmeter fix -i (reversible; a summary can lose details)
+Only if you want to (answers may change)
+  · Do half of your Opus work with Sonnet  about -25% [model]
+     start everyday conversations on Sonnet; if it gets stuck, start a new one (switching midway rebuilds the cache)
+  Estimates: your last 30 days (2,200 requests) replayed at API prices. They overlap, so don't add them up.
+  Not for you? Hide it for good: leakmeter --hide window
+```
+
+Like it? Install it and connect the live status line:
 
 ```bash
 npm i -g leakmeter
@@ -113,11 +136,12 @@ Output is in English. Add `--lang ko` for Korean. Every flag is in the [referenc
 
 These tools do different jobs. Claude Code shows one status line at a time, and `init` keeps yours if you already have one. `watch` and `fix` work either way.
 
-| | Claude Code built-in | [ccusage](https://github.com/ryoppippi/ccusage) | [ccstatusline](https://github.com/sirmalloc/ccstatusline) | [cacheburn](https://github.com/wojiaobulu/cacheburn) | Leakmeter |
+| | Claude Code built-in | [ccusage](https://github.com/ryoppippi/ccusage) | [ccstatusline](https://github.com/sirmalloc/ccstatusline) | [cacheburn](https://www.npmjs.com/package/cacheburn) | Leakmeter |
 | :-- | :-: | :-: | :-: | :-: | :-: |
 | Subscription limits | ✅ | – | ✅ | ✅ | ✅ |
 | Main conversation cache | ✅ | – | ✅ | ✅ | ✅ |
 | **Subagent cache hit rate** | – | – | – | Combined with main | ✅ |
+| **Savings ranked from your logs** | Flags habits, no estimate | – | – | Cache misses only, in $ | ✅ |
 | **Fixes with diff and undo** | – | – | – | Preview, no undo | ✅ |
 | Cost over time | ✅ | ✅ | ✅ | ✅ | Basic |
 
