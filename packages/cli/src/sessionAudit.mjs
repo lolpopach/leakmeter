@@ -212,6 +212,27 @@ function streamLinesSync(filePath, onLine, fileSizeHint = 0) {
   }
 }
 
+/** Changes when any session log grows, appears or goes away. Costs one stat per file and reads nothing. */
+export function sessionLogSignature({ homeDir = os.homedir(), claudeProjectsDir, codexSessionsDir, opencodeDir } = {}) {
+  const files = [
+    ...collectJsonlFiles(claudeProjectsDir ?? path.join(homeDir, ".claude", "projects"), 3),
+    ...collectJsonlFiles(codexSessionsDir ?? path.join(homeDir, ".codex", "sessions"), 4),
+    ...discoverOpenCodeDirs({ opencodeDir, homeDir }).flatMap(({ dir }) =>
+      ["opencode.db", "opencode.db-wal"].map((name) => path.join(dir, name)),
+    ),
+  ];
+  return fileSignature(files);
+}
+
+export function fileSignature(files) {
+  const hash = crypto.createHash("sha1");
+  for (const file of files) {
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    hash.update(`${file}|${stat ? `${stat.ino}|${stat.size}|${stat.mtimeMs}` : "-"}\n`);
+  }
+  return hash.digest("hex");
+}
+
 export function normalizeSessionAgent(agentArg) {
   const lower = String(agentArg || "all").toLowerCase().trim();
   if (lower === "claude" || lower === "claude-code" || lower === "claude-code-tool-search" || lower === "claude-code-legacy") {
@@ -347,6 +368,7 @@ function buildPrescriptions({
 const LOOKS_SECRET_RE = /^(?:sk-|sk_|rk_|gh[pousr]_|github_pat_|AIza|AKIA|npm_|xox|eyJ)[\w-]{12,}/;
 
 const CLAUDE_PARSE_CACHE_VERSION = 8;
+const MAX_WINDOW_MS = 91 * 86_400_000; // --days is capped at 90
 
 function claudeParseCachePath(claudeProjectsDir, cacheDir) {
   const dir = cacheDir ?? defaultStatuslineCacheDir();
@@ -355,10 +377,23 @@ function claudeParseCachePath(claudeProjectsDir, cacheDir) {
   return path.join(dir, `claude-parse-v${CLAUDE_PARSE_CACHE_VERSION}-${(h >>> 0).toString(36)}.json`);
 }
 
+/** The cache as this process last read or wrote it, so `watch` and `fix` do not re-parse megabytes of JSON. */
+let parseCacheMemo = null;
+
+function rememberParseCache(cachePath, stat, files) {
+  parseCacheMemo = { cachePath, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, files };
+}
+
 function loadClaudeParseCache(cachePath) {
   try {
+    const stat = fs.statSync(cachePath);
+    const m = parseCacheMemo;
+    if (m?.cachePath === cachePath && m.ino === stat.ino && m.size === stat.size && m.mtimeMs === stat.mtimeMs) return m.files;
     const obj = JSON.parse(fs.readFileSync(cachePath, "utf8"));
-    if (obj?.v === CLAUDE_PARSE_CACHE_VERSION && obj.files && typeof obj.files === "object") return obj.files;
+    if (obj?.v === CLAUDE_PARSE_CACHE_VERSION && obj.files && typeof obj.files === "object") {
+      rememberParseCache(cachePath, stat, obj.files);
+      return obj.files;
+    }
   } catch {
     // missing or corrupt cache: full parse
   }
@@ -368,9 +403,18 @@ function loadClaudeParseCache(cachePath) {
 function saveClaudeParseCache(cachePath, files) {
   try {
     fs.mkdirSync(path.dirname(cachePath), { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(cachePath)) {
+      // First run after an upgrade: older versions' caches can never be read again.
+      for (const name of fs.readdirSync(path.dirname(cachePath))) {
+        const v = Number(/^claude-parse-v(\d+)-[0-9a-z]+\.json$/.exec(name)?.[1] ?? Infinity);
+        if (v < CLAUDE_PARSE_CACHE_VERSION) fs.rmSync(path.join(path.dirname(cachePath), name), { force: true });
+      }
+    }
     const tmp = `${cachePath}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({ v: CLAUDE_PARSE_CACHE_VERSION, files }), { mode: 0o600 });
+    const stat = fs.statSync(tmp);
     fs.renameSync(tmp, cachePath);
+    rememberParseCache(cachePath, stat, files);
   } catch {
     // cache is an optimization only
   }
@@ -741,7 +785,7 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
       ? claudeParseCachePath(claudeProjectsDir, cacheDir)
       : null;
   const oldCache = cachePath ? loadClaudeParseCache(cachePath) : {};
-  // Cache holds files in this run's time window; a --cwd filter must not evict them.
+  // A shorter time window or a --cwd filter must not evict files another run needs (`watch` reads 7 and 30 days in turn).
   const newCache = {};
   let cacheDirty = false;
 
@@ -750,6 +794,7 @@ function readClaudeTurns({ claudeProjectsDir, cutoffMs, nowMs, filterCwd, cacheD
       const stat = fs.statSync(filePath);
       if (stat.mtimeMs < cutoffMs - 86_400_000) {
         noteLogMs(stat.mtimeMs);
+        if (oldCache[filePath] && stat.mtimeMs >= nowMs - MAX_WINDOW_MS) newCache[filePath] = oldCache[filePath];
         continue;
       }
       const dirMatched = claudeDirMatchesFilter(filePath, claudeProjectsDir, filterCandidates);

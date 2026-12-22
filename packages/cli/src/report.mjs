@@ -124,6 +124,7 @@ export function buildLeakmeterReport(options = {}) {
     cwd: filterCwdRaw ?? undefined,
     includeWorktrees: true,
     maxWorktrees: options.maxWorktrees ?? 12,
+    parseCacheDir: options.cacheDir,
   });
 
   const observations =

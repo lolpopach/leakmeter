@@ -51,7 +51,7 @@ const GITHUB_MCP_HOSTS = /^(?:api\.githubcopilot\.com|api\.github\.com)$/;
 const PRUNE_MIN_DAYS = 30;
 
 /** The gh login that Claude Code's helper script would use, or null. */
-function readGhLogin() {
+export function readGhLogin() {
   if (process.platform === "win32") return null; // the helper is a shell script
   const ghPath = (process.env.PATH ?? "")
     .split(path.delimiter)
@@ -184,7 +184,7 @@ function planGlobalGithubHeadersHelper(homeDir, ghLogin) {
     }
   });
   if (servers.length === 0) return null;
-  const login = ghLogin === undefined ? readGhLogin() : ghLogin;
+  const login = ghLogin === undefined ? readGhLogin() : typeof ghLogin === "function" ? ghLogin() : ghLogin;
   const usable = Boolean(login) && !/[\s'"`$\\;&|()<>!*?[\]#~]/.test(homeDir);
   return {
     claudeJsonPath,

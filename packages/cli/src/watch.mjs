@@ -6,14 +6,18 @@ import { buildFixReport } from "./fix.mjs";
 import {
   defaultStatuslineCacheDir,
   mergeLimitSummaryWithT3Fallback,
+  observationLogPath,
   readLimitObservations,
   readT3ClaudeUsageLimits,
   summarizeLimitObservations,
 } from "./limitLog.mjs";
+import { readGhLogin } from "./remediate.mjs";
 import { scanProject } from "./scanner.mjs";
 import {
   auditSessionsByAgent,
+  fileSignature,
   normalizeSessionAgent,
+  sessionLogSignature,
 } from "./sessionAudit.mjs";
 import { formatMissCauseLabel, formatResetCountdown } from "./statusline.mjs";
 
@@ -730,6 +734,7 @@ export function collectWatchSnapshot(options = {}) {
     claudeProjectsDir,
     codexSessionsDir: options.codexSessionsDir,
     opencodeDir: options.opencodeDir,
+    parseCacheDir: options.cacheDir,
   });
   const telemetry =
     sessionAudit.byAgent.claude ??
@@ -737,7 +742,7 @@ export function collectWatchSnapshot(options = {}) {
     null;
   const scanAgent =
     sessionAgent === "codex" ? "codex" : options.agent && !["all", "claude", "opencode"].includes(String(options.agent).toLowerCase()) ? options.agent : "claude-code-tool-search";
-  const scan = scanProject(targetDir, {
+  const scan = options.scan ?? scanProject(targetDir, {
     projectOnly: Boolean(options.projectOnly),
     agent: scanAgent,
     includeSystemBaseline: true,
@@ -771,7 +776,8 @@ export function collectWatchSnapshot(options = {}) {
     days,
     nowMs,
     homeDir,
-    cacheDir,
+    cacheDir: options.cacheDir,
+    ghLogin: options.ghLogin,
     claudeProjectsDir,
     codexSessionsDir: options.codexSessionsDir,
     opencodeDir: options.opencodeDir,
@@ -798,6 +804,9 @@ export function collectWatchSnapshot(options = {}) {
     fixReport,
   };
 }
+
+/** Longest time a new config file outside the watched folder can stay unnoticed. */
+const FULL_REFRESH_MS = 60_000;
 
 function collectWatchTargets(claudeProjectsDir, targetDir) {
   const dirs = [];
@@ -873,7 +882,41 @@ export async function runWatchDashboard(options = {}) {
     }
   };
 
-  const draw = () => {
+  // A refresh re-reads logs, config and `gh`. Polls first check whether any of those files changed.
+  const homeDir = options.homeDir ?? os.homedir();
+  const targetDir = path.resolve(options.targetDir ?? ".");
+  const configSignature = (scan) =>
+    fileSignature([
+      ...(scan?.files ?? []).map(({ name }) => (name.startsWith("~") ? path.join(homeDir, name.slice(1)) : path.join(targetDir, name))),
+      path.join(homeDir, ".claude.json"),
+      options.t3ClaudeCachePath ?? path.join(homeDir, ".t3", "caches", "claudeAgent.json"),
+      observationLogPath(options.cacheDir),
+    ]);
+  let logsSig = null;
+  let configSig = null;
+  let fullRefreshAt = 0;
+  let gh = null;
+  const ghLogin = () => {
+    if (!gh || Date.now() - gh.at > 60_000) gh = { at: Date.now(), login: readGhLogin() };
+    return gh.login;
+  };
+
+  const refreshSnapshot = (force) => {
+    const now = Date.now();
+    const full =
+      force || !lastSnapshot || now - fullRefreshAt >= FULL_REFRESH_MS || configSignature(lastSnapshot.scan) !== configSig;
+    const nextLogsSig = sessionLogSignature({ ...options, homeDir });
+    if (!full && nextLogsSig === logsSig) {
+      lastSnapshot = { ...lastSnapshot, updatedAtMs: options.nowMs ?? now }; // countdowns keep moving
+      return;
+    }
+    lastSnapshot = collectWatchSnapshot({ ghLogin, ...options, ...(full ? {} : { scan: lastSnapshot.scan }) });
+    logsSig = nextLogsSig;
+    configSig = configSignature(lastSnapshot.scan);
+    if (full) fullRefreshAt = now;
+  };
+
+  const draw = (force = true) => {
     const width = stdout.columns || 80;
     const height = stdout.rows || 24;
     if (mode === "fix" && cachedPlan) {
@@ -884,7 +927,7 @@ export async function runWatchDashboard(options = {}) {
       writeFrame(cachedSkills.__render(cachedSkills.report, { width, height, color: useColor, lang }));
       return;
     }
-    lastSnapshot = collectWatchSnapshot(options);
+    refreshSnapshot(force);
     const frame = renderWatchFrame(lastSnapshot, {
       width,
       height,
@@ -943,11 +986,14 @@ export async function runWatchDashboard(options = {}) {
       resolve();
     };
 
-    const scheduleRefresh = () => {
+    let forceNext = false;
+    const scheduleRefresh = (force) => {
       if (closed || mode !== "main") return;
+      forceNext ||= force;
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
-        if (!closed && mode === "main") draw();
+        if (!closed && mode === "main") draw(forceNext);
+        forceNext = false;
       }, 1500);
     };
 
@@ -1087,7 +1133,7 @@ export async function runWatchDashboard(options = {}) {
 
     for (const dir of collectWatchTargets(claudeProjectsDir, options.targetDir ?? ".")) {
       try {
-        const watcher = fs.watch(dir, { persistent: false }, scheduleRefresh);
+        const watcher = fs.watch(dir, { persistent: false }, () => scheduleRefresh(dir === targetDir));
         watcher.on("error", () => {});
         watchers.push(watcher);
       } catch {
@@ -1096,7 +1142,7 @@ export async function runWatchDashboard(options = {}) {
     }
 
     const pollTimer = setInterval(() => {
-      if (!closed && mode === "main") draw();
+      if (!closed && mode === "main") draw(false);
     }, intervalMs);
 
     draw();

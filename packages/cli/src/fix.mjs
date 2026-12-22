@@ -148,6 +148,7 @@ export function buildFixReport(options = {}) {
         claudeProjectsDir,
         codexSessionsDir: options.codexSessionsDir,
         opencodeDir: options.opencodeDir,
+        parseCacheDir: options.cacheDir,
       }));
   const telemetry = options.telemetry ?? multiAudit.byAgent.claude ?? null;
   const observations = options.observations ?? (includeClaude

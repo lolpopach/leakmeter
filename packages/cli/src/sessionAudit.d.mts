@@ -158,6 +158,12 @@ export function auditOpenCodeSessions(options?: {
   cwd?: string;
 }): AgentSessionTelemetry;
 
+export function sessionLogSignature(options?: {
+  homeDir?: string;
+  claudeProjectsDir?: string;
+  codexSessionsDir?: string;
+  opencodeDir?: string;
+}): string;
 export function auditSessionsByAgent(
   options?: SessionAuditOptions,
 ): MultiAgentSessionAudit;
