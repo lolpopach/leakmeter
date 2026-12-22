@@ -75,7 +75,7 @@ Replays your last 30 days of Claude Code, Codex and OpenCode logs and ranks what
 leakmeter open
 ```
 
-Shows how much of your last 30 days was wasted and why, the ranking, the skills and MCP servers you don't use, and problems in your config as one page, with buttons to copy each command. The page is a file on your computer. It loads nothing from the internet and sends nothing.
+Shows how much of your last 30 days was wasted and why, the ranking, the skills and MCP servers you don't use, and problems in your config as one page, with buttons to copy each command. For the skills and servers you don't use, it writes a request for your own AI: check each one again, tell you what it found, and set aside only what you pick. The page is a file on your computer. It loads nothing from the internet and sends nothing.
 
 ### Keep it above the prompt in Claude Code
 
