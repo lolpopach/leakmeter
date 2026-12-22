@@ -42,20 +42,48 @@ const learn = (messages: readonly SessionMessage[]) => {
 }
 
 /** Only compares words. On the author's logs it missed 4 in 10 changes of topic and was wrong on 7% of longer prompts, so it only suggests. */
+const looksNew = async ($: EngineInterface, text: string) => {
+  const words = text.startsWith('/') ? new Set<string>() : wordsOf(text.slice(0, 2_000))
+  if (words.size < 20 || ((await $.session.usage()).context.tokens ?? 0) < LONG) return false
+  if (isKnownStale) {
+    isKnownStale = false
+    const messages = await $.session.messages()
+    learn(messages)
+  }
+  return known.size > 0 && [...words].filter(w => !known.has(w)).length >= words.size / 2
+}
+
 const checkTopic = async ($: EngineInterface, text: string) => {
   draft = text
-  const words = text.startsWith('/') ? new Set<string>() : wordsOf(text.slice(0, 2_000))
-  let isNew = false
-  if (words.size >= 20 && ((await $.session.usage()).context.tokens ?? 0) >= LONG) {
-    if (isKnownStale) {
-      isKnownStale = false
-      const messages = await $.session.messages()
-      learn(messages)
-    }
-    isNew = known.size > 0 && [...words].filter(w => !known.has(w)).length >= words.size / 2
-  }
+  const isNew = await looksNew($, text)
   if (draft === text && (await read($, isNewTopic)) !== isNew) await update($, isNewTopic, () => isNew)
 }
+
+/** T3 Code and `--resume` go on with a conversation in a new process, often after the very break that wastes the most. */
+const restore = async ($: EngineInterface) => {
+  if ((await read($, session)).cost > 0) return
+  const saved = (await $.store.get(await $.session.id())) as Session | undefined
+  if (saved) await update($, session, s => (s.cost > 0 ? s : saved))
+}
+
+const save = async ($: EngineInterface) => {
+  const s = await read($, session)
+  if (s.cost === 0) return
+  // Subagents don't outlive the process.
+  await $.store.set(await $.session.id(), { ...s, latest: s.latest.main ? { main: s.latest.main } : {} })
+  for (const old of (await $.store.keys()).slice(0, -100)) await $.store.delete(old)
+}
+
+/** What was wasted, in percent, with the main reason first. */
+const wasteIn = (s: Session) => {
+  const causes = Object.entries(s.causes).sort((a, b) => b[1].usd - a[1].usd) as [Cause, { usd: number; times: number }][]
+  const wasted = causes.reduce((n, [, c]) => n + c.usd, 0)
+  return { percent: s.cost > 0 ? (wasted / s.cost) * 100 : 0, top: causes[0] }
+}
+
+const lengthOf = (tokens: number, window: number) =>
+  // 300k cut the most in replays of real logs without summing up too often; a small window fills up first.
+  tokens >= Math.min(300_000, window * 0.7) ? 'tooLong' : tokens >= Math.min(LONG, window * 0.5) ? 'long' : 'light'
 
 export const register: Register = (on, options) => {
   const isKorean = options.language === 'ko'
@@ -72,11 +100,18 @@ export const register: Register = (on, options) => {
     const minutes = Math.max(1, Math.floor(ms / 60_000))
     return L(`${minutes}분`, `${minutes} min`)
   }
+  const k = (n: number) => L(`${Math.round(n / 1000)}k 토큰`, `${Math.round(n / 1000)}k tokens`)
+  const VERDICT = {
+    light: L('가벼워요', 'Light'),
+    long: L('아직 괜찮아요', 'Still fine'),
+    tooLong: L('지금 정리하면 좋아요', 'Good time to compact'),
+  }
   const share = (n: number) => (n > 0 && n < 1 ? L('1% 미만', 'under 1%') : `${Math.round(n)}%`)
 
   on('session.start', async ($, e, next) => {
     // The countdown moves without anything else happening. A reload stops this timer and starts a new one.
     $.clock.every(60_000, () => $.ui.invalidate('ui.render'))
+    await restore($).catch(() => undefined)
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -97,6 +132,7 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     isKnownStale = true
+    if (e.agentId === undefined) await save($).catch(() => undefined)
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -116,6 +152,7 @@ export const register: Register = (on, options) => {
     const step = yield* next(e)
     const u = step.usage
     if (u) {
+      await restore($).catch(() => undefined)
       const id = e.agentId ?? 'main'
       const eph1h = u.ephemeral_1h_input_tokens ?? 0
       const turn = {
@@ -142,14 +179,33 @@ export const register: Register = (on, options) => {
     return step
   })
 
+  // T3 Code draws no panel, but shows what a UserPromptSubmit command says. That command (hooks.json) runs beneath
+  // this hook and prints the variable.
+  on('classic.UserPromptSubmit', async ($, e, next) => {
+    if ((await $.env.get('T3CODE_THREAD_ID')) === undefined || (await $.session.surfaces()).length > 0) return next(e)
+    await restore($).catch(() => undefined)
+    const [s, usage, isNew] = await Promise.all([read($, session), $.session.usage(), looksNew($, e.prompt)])
+    const { tokens, window } = usage.context
+    if (!tokens) return next(e)
+    const length = lengthOf(tokens, window)
+    const verdict = isNew
+      ? L('새 주제 같아요. 새 스레드가 나아요', 'this looks like a new topic; a new thread is cheaper')
+      : VERDICT[length] + (length === 'tooLong' ? ' (/compact)' : '')
+    const parts = [`${L('대화 길이', 'conversation')} ${k(tokens)}: ${verdict}`]
+    if (s.cost > 0) parts.push(`${L('이 대화에서 낭비', 'wasted')} ${share(wasteIn(s).percent)}`)
+    await $.env.set('LEAKMETER_NOTICE', JSON.stringify({ systemMessage: `Leakmeter · ${parts.join(' · ')}` }))
+    try {
+      return await next(e)
+    } finally {
+      await $.env.set('LEAKMETER_NOTICE', undefined)
+    }
+  }).catch(($, e, next) => next(e))
+
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
 
     const [s, small, isNew, usage, now] = await Promise.all([read($, session), read($, isSmall), read($, isNewTopic), $.session.usage(), $.clock.now()])
-    const causes = Object.entries(s.causes).sort((a, b) => b[1].usd - a[1].usd) as [Cause, { usd: number; times: number }][]
-    const wasted = causes.reduce((n, [, c]) => n + c.usd, 0)
-    const percent = s.cost > 0 ? (wasted / s.cost) * 100 : 0
-    const top = causes[0]
+    const { percent, top } = wasteIn(s)
 
     const cells: Cell[] = [
       {
@@ -164,10 +220,7 @@ export const register: Register = (on, options) => {
     ]
 
     const tokens = usage.context.tokens ?? 0
-    const k = (n: number) => L(`${Math.round(n / 1000)}k 토큰`, `${Math.round(n / 1000)}k tokens`)
-    const isLong = tokens >= Math.min(LONG, usage.context.window * 0.5)
-    // 300k cut the most in replays of real logs without summing up too often; a small window fills up first.
-    const isTooLong = tokens >= Math.min(300_000, usage.context.window * 0.7)
+    const length = lengthOf(tokens, usage.context.window)
     if (tokens > 0) {
       cells.push({
         key: 'length',
@@ -178,11 +231,15 @@ export const register: Register = (on, options) => {
               sub: L('새 대화가 나아요. 이건 남아요', 'a new chat is cheaper; this one is kept'),
               isWarning: true,
             }
-          : isTooLong
-            ? { value: L('지금 정리하면 좋아요', 'Good time to compact'), sub: L('길수록 답마다 더 많이 써요', 'every answer rereads all of it'), isWarning: true }
-            : isLong
-              ? { value: L('아직 괜찮아요', 'Still fine'), sub: L('오래 쉴 거면 먼저 정리하세요', 'compact before a long break') }
-              : { value: L('가벼워요', 'Light'), sub: L('정리할 필요 없어요', 'no need to compact') }),
+          : {
+              value: VERDICT[length],
+              sub: {
+                light: L('정리할 필요 없어요', 'no need to compact'),
+                long: L('오래 쉴 거면 먼저 정리하세요', 'compact before a long break'),
+                tooLong: L('길수록 답마다 더 많이 써요', 'every answer rereads all of it'),
+              }[length],
+              isWarning: length === 'tooLong',
+            }),
       })
     }
 
@@ -236,7 +293,7 @@ export const register: Register = (on, options) => {
     const buttons = [
       <Button key="report" plain label={L('자세히', 'Report')} onPress={openReport} />,
       ...(isNew ? [<Button key="new" plain label={L('새 대화로', 'New chat')} onPress={startNew} />] : []),
-      ...(isLong ? [<Button key="compact" plain label={L('대화 정리', 'Compact')} onPress={compact} />] : []),
+      ...(length !== 'light' ? [<Button key="compact" plain label={L('대화 정리', 'Compact')} onPress={compact} />] : []),
       <Button key="size" plain label={small ? L('펼치기', 'More') : L('줄이기', 'Less')} onPress={toggle} />,
     ]
 

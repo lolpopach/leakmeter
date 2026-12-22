@@ -90,7 +90,11 @@ Wasted in this session         Conversation: 320k tokens     Waste starts after 
 mostly a long break (3x)       every answer rereads all of it  go on before that to save
 ```
 
-A small panel in the terminal and in the desktop app's Code tab. **Wasted** is the share of this session's cost (at API prices) spent on reading again what the cache had already held. New text and the re-read after `/compact` don't count. **Report** opens the browser page. **Conversation** says when it's worth compacting, and **Compact** does it when you press it. If what you type looks like a new topic in a long conversation, it suggests a new chat: **New chat** works like `/clear` but takes your draft along, and `/resume` brings the old one back. It finds a new topic by comparing words on your computer, so it misses some and is sometimes wrong. It only suggests. It counts from the moment the panel is on. For Korean, set the plugin's `language` option to `ko`. In the desktop app, install it with **+ → Plugins → Add marketplace** and `lolpopach/leakmeter`. To remove it, run `claude plugin uninstall leakmeter`.
+A small panel in the terminal and in the desktop app's Code tab. **Wasted** is the share of this session's cost (at API prices) spent on reading again what the cache had already held. New text and the re-read after `/compact` don't count. **Report** opens the browser page. **Conversation** says when it's worth compacting, and **Compact** does it when you press it. If what you type looks like a new topic in a long conversation, it suggests a new chat: **New chat** works like `/clear` but takes your draft along, and `/resume` brings the old one back. It finds a new topic by comparing words on your computer, so it misses some and is sometimes wrong. It only suggests. It counts from the moment the panel is on.
+
+T3 Code can't draw panels, so there the plugin adds one line to the chat each time you send a message: the conversation's length, whether to compact, and what was wasted. The model doesn't see that line.
+
+For Korean, set the plugin's `language` option to `ko`. In the desktop app, install it with **+ → Plugins → Add marketplace** and `lolpopach/leakmeter`. To remove it, run `claude plugin uninstall leakmeter`.
 
 ### Watch your cache live
 
@@ -270,7 +274,7 @@ Leakmeter makes no network requests.
 
 - **It reads** your agents' session logs, config files and instruction files, and T3 Code's saved usage limits if you use it. All on your machine.
 - **It keeps** token counts, timestamps, IDs, project paths, the names of models, tools, skills and shell commands (`git`, not its arguments), and file extensions, in `~/.cache/leakmeter`. It also remembers when each MCP server was last called, because Claude Code deletes its logs after 30 days. Advice you hide is remembered in `~/.config/leakmeter`.
-- **It never saves or prints** your prompts or the model's replies. The Claude Code plugin compares the words you type with those in the conversation, in memory only. Secrets in config files are masked on screen.
+- **It never saves or prints** your prompts or the model's replies. The Claude Code plugin compares the words you type with those in the conversation, in memory only. To pick up where it left off, it keeps the token counts, model name and times of your last 100 sessions in Claude Code's plugin storage. Secrets in config files are masked on screen.
 - **It may ask the GitHub CLI for your token.** This happens only if `~/.claude.json` holds a GitHub token in plain text. Leakmeter runs `gh auth token` to see if the two match, and never saves or sends the result.
 - **It starts no other programs** except `git`, to see which files git ignores, `gh`, as described above, and your browser when you run `leakmeter open`. The Claude Code plugin starts `node` for its **Report** button. That page holds project and skill names, so look at it before you share it.
 - **Backups are full copies.** `fix` saves the original files in `.leakmeter-backup/`, which git ignores. If a file held a token, so does its backup. Backups of global files are in `~/.claude/.leakmeter-global-backups`.

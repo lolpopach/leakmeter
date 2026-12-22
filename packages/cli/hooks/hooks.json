@@ -1,1 +1,6 @@
-{ "modules": ["./register.tsx"] }
+{
+  "modules": ["./register.tsx"],
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "printf '%s' \"$LEAKMETER_NOTICE\"" }] }]
+  }
+}

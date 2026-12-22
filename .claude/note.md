@@ -28,7 +28,7 @@ Leakmeter by ERA — Claude Code·Codex·OpenCode의 프롬프트 캐시 누수(
 - 브라우저 화면(`open`)은 보기만: 고치기는 터미널·에이전트에서 허락받고. 서버 없이 파일 하나, CSP로 외부 연결·남의 코드 실행 차단. 이름은 남이 만든 저장소에서 오니 전부 `esc()`로 출력
 - 웹은 사용 통계를 받지 않음(`/api/stats` 삭제)
 - 띠와 브라우저 화면은 **낭비 비율** 중심(사용자 결정: 한도 사용량·적중률은 뜻을 알기 어려움). 계산은 `src/waste.mjs` 하나를 같이 씀(띠에서도 돌아서 Node import 금지): 직전 요청이 캐시에 갖고 있던 글을 다시 낸 차액만, 압축·되감기 뒤와 새 글은 제외. 그래서 `report`의 옛 bust 값(20%)보다 작음(16%). 띠의 "대화 정리"는 누르면 바로 압축(사용자 요청), 12만 토큰부터 보이고 30만(작은 창은 70%)부터 권장. 새 주제 추천은 Haiku 대신 낱말 비교(외부 전송·사용량 0 약속 때문): 실제 기록에서 긴 글 오경보 7%·포착 57%라 추천만 함. "새 대화로"는 쓰던 글을 옮겨 줌(터미널만, 그 외엔 안내)
-- 메뉴바 앱 보류. T3 Code는 상태줄을 못 그려서 프로젝트 스크립트 버튼(`leakmeter watch .`)으로 연결
+- 메뉴바 앱 보류. T3 Code는 상태줄·띠를 못 그려서 프로젝트 스크립트 버튼(`leakmeter watch .`) + 질문을 보낼 때마다 대화에 한 줄. 길: 모듈의 `classic.UserPromptSubmit` → 환경 변수 `LEAKMETER_NOTICE` → `hooks.json`의 `printf`가 `systemMessage`로 출력(모듈은 직접 못 보냄, T3는 답이 끝난 뒤 알림과 `Stop says:`를 버림). `T3CODE_THREAD_ID`가 있을 때만
 
 ## 지금 상태
 - npm `leakmeter` 0.2.11 배포(CI, `open` 브라우저 화면과 Claude Code 띠 포함, `report --hide-paths`로 프로젝트 경로를 가려 공유 가능). 1·2차 병렬 안전성 감사(10개 에이전트: Claude + Gemini 교차 점검) 결함 전량 수정, MVP 1단계(`init`·`fix -i`), T3 Code 구독자 텔레메트리(`~/.t3/caches/claudeAgent.json` 비-PII `usageLimits` 폴백 + JSONL `login` 인증 감지 + `message.diagnostics.cache_miss_reason`, 파싱 캐시 v7), 테스트 34개 파일 175/175 통과 포함. 0.2.2: 이력만 자동 이동(테스트 181개)

@@ -151,3 +151,29 @@ test('suggests a new chat for a new topic, and leaves the draft alone when it ca
   expect(await ui.find({ key: 'new' })).toBeUndefined()
   await ui.unmount()
 })
+
+test('in T3 Code, hands one line to the prompt hook, with what was wasted before a restart', async ($, on) => {
+  let thread: string | undefined = 'x'
+  let notice: string | undefined
+  let heard: string | undefined
+  on('session.usage', () => ({ value: { ...USAGE, context: { window: 1_000_000, tokens: 320_000 } } as never }))
+  on('session.id', () => ({ value: 'a' }))
+  on('session.surfaces', () => ({ value: [] }))
+  on('store.get', () => ({ value: { cost: 10, causes: { break: { usd: 2, times: 1 } }, latest: {} } }))
+  on('env.get', () => ({ value: thread }))
+  on('env.set', (_, e) => {
+    notice = e.value
+    return { value: {} }
+  })
+  on('classic.UserPromptSubmit', () => {
+    heard = notice
+    return {}
+  })
+  const submit = () => $.classic.UserPromptSubmit({ prompt: 'hi', hook_event_name: 'UserPromptSubmit', session_id: 'a', transcript_path: '', cwd: '/' } as never)
+  await submit()
+  expect(JSON.parse(heard ?? '{}').systemMessage).toBe('Leakmeter · conversation 320k tokens: Good time to compact (/compact) · wasted 20%')
+  expect(notice).toBeUndefined()
+  thread = undefined
+  await submit()
+  expect(heard).toBeUndefined()
+})
