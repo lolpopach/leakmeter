@@ -6,6 +6,9 @@ coverage/
 .DS_Store
 *.log
 *.tsbuildinfo
+# Claude Code writes this one when it loads the plugin from here
+packages/cli/tsconfig.json
+packages/cli/.claude-plugin/types/
 .env
 .env.*
 !.env.example

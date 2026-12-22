@@ -1,0 +1,11 @@
+{
+  "name": "leakmeter",
+  "owner": { "name": "ERA", "url": "https://github.com/lolpopach/leakmeter" },
+  "plugins": [
+    {
+      "name": "leakmeter",
+      "description": "Usage limits, prompt-cache hit rates and the time until the cache expires, above the prompt.",
+      "source": "./packages/cli"
+    }
+  ]
+}

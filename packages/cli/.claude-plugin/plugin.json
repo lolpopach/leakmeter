@@ -1,0 +1,8 @@
+{
+  "name": "leakmeter",
+  "version": "0.2.8",
+  "description": "Usage limits, prompt-cache hit rates and the time until the cache expires, above the prompt.",
+  "author": { "name": "ERA", "url": "https://github.com/lolpopach/leakmeter" },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

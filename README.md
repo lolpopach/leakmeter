@@ -77,6 +77,21 @@ leakmeter open
 
 Shows the ranking, the skills and MCP servers you don't use, and problems in your config as one page, with buttons to copy each command. The page is a file on your computer. It loads nothing from the internet and sends nothing.
 
+### Keep it above the prompt in Claude Code
+
+```text
+/plugin install leakmeter --marketplace lolpopach/leakmeter
+```
+
+```text
+Leakmeter                                                      Report  /compact  Less
+5h limit            7d limit            from cache          cache expires
+42%                 61%                 94%                 in 47m
+resets in 2h 10m    resets in 3d 4h     subagents 48%       then 120k tokens are paid again
+```
+
+A small panel in the terminal and in the desktop app's Code tab. **Report** opens the browser page. **/compact** only writes the command into the prompt box, so you decide whether to send it. In the desktop app, install it with **+ → Plugins → Add marketplace** and `lolpopach/leakmeter`. To remove it, run `claude plugin uninstall leakmeter`.
+
 ### Watch your cache live
 
 ```bash
@@ -257,7 +272,7 @@ Leakmeter makes no network requests.
 - **It keeps** token counts, timestamps, IDs, project paths, the names of models, tools, skills and shell commands (`git`, not its arguments), and file extensions, in `~/.cache/leakmeter`. It also remembers when each MCP server was last called, because Claude Code deletes its logs after 30 days. Advice you hide is remembered in `~/.config/leakmeter`.
 - **It never saves or prints** your prompts or the model's replies. Secrets in config files are masked on screen.
 - **It may ask the GitHub CLI for your token.** This happens only if `~/.claude.json` holds a GitHub token in plain text. Leakmeter runs `gh auth token` to see if the two match, and never saves or sends the result.
-- **It starts no other programs** except `git`, to see which files git ignores, `gh`, as described above, and your browser when you run `leakmeter open`. That page holds project and skill names, so look at it before you share it.
+- **It starts no other programs** except `git`, to see which files git ignores, `gh`, as described above, and your browser when you run `leakmeter open`. The Claude Code plugin starts `node` for its **Report** button. That page holds project and skill names, so look at it before you share it.
 - **Backups are full copies.** `fix` saves the original files in `.leakmeter-backup/`, which git ignores. If a file held a token, so does its backup. Backups of global files are in `~/.claude/.leakmeter-global-backups`.
 
 ## FAQ

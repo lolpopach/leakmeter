@@ -3,6 +3,7 @@ Leakmeter by ERA — Claude Code·Codex·OpenCode의 프롬프트 캐시 누수(
 
 ## 어디에 뭐가 있나
 - `packages/cli/src/`: 무의존성 Node 22+ CLI — `statusline`, `watch`, `fix`, `report`, `sessionAudit`(파싱·캐시), `scanner`(설정 진단), `applyDiet`(백업·`--undo`·섹션 이동 규칙), `globalJournal`(전역 되돌리기 기록), `remediate`(`fix --plan/--apply/--global`, 계획·미리보기·적용이 같은 `planInstructionFiles` 사용), `cliArgs`(엄격한 옵션 검사), `skills`(+`data/skill-catalog.json`), `limitLog`, `pricing`, `page`(`leakmeter open`: 브라우저용 HTML 한 장을 `~/.cache/leakmeter/leakmeter.html`에 저장하고 엶), `levers`(30일 기록을 다시 계산해 절약 순위·전후 비교). 캐시·한도 로그는 `~/.cache/leakmeter`(XDG)
+- `packages/cli`는 Claude Code 플러그인이기도 함: `hooks/register.tsx`(입력창 위 띠: 한도·캐시 적중률·만료까지 남은 시간·Report 버튼), `.claude-plugin/plugin.json`, `types/`, `tests/band.test.tsx`. 루트 `.claude-plugin/marketplace.json`으로 설치. 검사: `claude plugin validate packages/cli` + `claude plugin test packages/cli`(CI에는 claude가 없어 로컬에서만)
 - `packages/orca-plugin/`: Orca v2 플러그인(trusted-worker가 `leakmeter report --json` 실행)
 - `packages/web/`: Next.js 정적 웹(`src/`, 랜딩 + `#report=` 공유 카드 뷰어) + Cloudflare Worker(`worker/`). 의존성·명령은 루트 `package.json`에서 실행. `tests/`: Vitest
 - 루트는 깔끔하게 유지(사용자 요청): 웹 파일은 `packages/web`, 그림은 `docs/assets`, `SECURITY.md`는 `.github`
@@ -25,6 +26,7 @@ Leakmeter by ERA — Claude Code·Codex·OpenCode의 프롬프트 캐시 누수(
 - 절약 조언은 각자 기록의 재계산 값만 %로 표시(`levers.mjs`, 바꾼 게 없으면 실제 비용과 정확히 같아야 함). 답 품질에 영향 주는 것(모델·advisor·effort)은 "원하면"으로 분리하고, `--hide <이름>`으로 영구히 숨김(사용자 결정: Opus만 쓰려는 사람 존중). xhigh 비중은 절감률 없이 비중만. 스킬 정리는 목록 상한 때문에 절감 0으로 표시. `autoCompactWindow`는 `fix -i`에서 직접 고를 때만 씀, 전역 설정 변경은 한 번의 `editJson`으로 묶어야 되돌리기가 됨
 - 브라우저 화면(`open`)은 보기만: 고치기는 터미널·에이전트에서 허락받고. 서버 없이 파일 하나, CSP로 외부 연결·남의 코드 실행 차단. 이름은 남이 만든 저장소에서 오니 전부 `esc()`로 출력
 - 웹은 사용 통계를 받지 않음(`/api/stats` 삭제)
+- 입력창 위 띠의 수치는 Claude Code가 주는 값(`$.session.usage()`)과 `turn.step` 사용량만. `/compact` 버튼은 입력창에 써 주기만(사용자가 보냄)
 - 메뉴바 앱 보류. T3 Code는 상태줄을 못 그려서 프로젝트 스크립트 버튼(`leakmeter watch .`)으로 연결
 
 ## 지금 상태
@@ -37,6 +39,6 @@ Leakmeter by ERA — Claude Code·Codex·OpenCode의 프롬프트 캐시 누수(
 - 미검증: 실제 Orca 앱 내 플러그인 로딩, 터미널 TUI `statusLine` 훅 직접 호출 수신(`rate_limits`/`prompt_cache`)
 
 ## 다음 할 일
-- 배포: `packages/cli/package.json` + `bin/leakmeter.mjs` `VERSION` 올리고 커밋 → `vX.Y.Z` 태그 푸시
+- 배포: `packages/cli/package.json` + `packages/cli/.claude-plugin/plugin.json` + `bin/leakmeter.mjs` `VERSION` 올리고 커밋 → `vX.Y.Z` 태그 푸시
 - Orca 등재: `orca-plugin` 토픽 + 실제 Orca 스크린샷(사용자 결정)
 - Cloudflare 배포는 요청 시에만
