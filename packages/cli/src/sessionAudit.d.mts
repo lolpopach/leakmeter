@@ -169,6 +169,7 @@ export function auditSessionsByAgent(
   options?: SessionAuditOptions,
 ): MultiAgentSessionAudit;
 
+export function readOtherAgentTurns(options?: Record<string, unknown>): NormalizedTurn[];
 export function readClaudeHistory(options?: Record<string, unknown>): {
   turns: NormalizedTurn[];
   advisorCalls: Array<Record<string, number | string>>;

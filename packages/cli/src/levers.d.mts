@@ -12,6 +12,9 @@ export interface Advice {
   requests: number;
   sessions: number;
   startupTokens: number;
+  agents: Array<{ agent: string; requests: number; sharePct: number }>;
+  tooFew: Array<{ agent: string; requests: number }>;
+  unpriced: number;
   levers: Lever[];
   hidden?: string[];
   combinedPct?: number;

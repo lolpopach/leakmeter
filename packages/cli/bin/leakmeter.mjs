@@ -604,11 +604,19 @@ Options:
   const { scanProject } = await import("../src/scanner.mjs");
   const { adviseFromLogs } = await import("../src/levers.mjs");
   const scan = scanProject(opts.targetDir, { projectOnly: opts.projectOnly, homeDir: opts.homeDir });
-  const wantsAdvice = !opts.projectOnly && ["all", "claude"].includes(opts.agent);
+  const { normalizeSessionAgent } = await import("../src/sessionAudit.mjs");
   const report = buildFixReport({
     scan,
-    advice: wantsAdvice
-      ? adviseFromLogs({ homeDir: opts.homeDir, claudeProjectsDir: opts.claudeProjectsDir, parseCacheDir: opts.cacheDir, scan })
+    advice: !opts.projectOnly
+      ? adviseFromLogs({
+          homeDir: opts.homeDir,
+          agent: normalizeSessionAgent(opts.agent),
+          claudeProjectsDir: opts.claudeProjectsDir,
+          codexSessionsDir: opts.codexSessionsDir,
+          opencodeDir: opts.opencodeDir,
+          parseCacheDir: opts.cacheDir,
+          scan,
+        })
       : undefined,
     targetDir: opts.targetDir,
     days: opts.days,
@@ -1131,12 +1139,15 @@ if (opts.urlOnly) {
 
 let advice = null;
 let formatAdvice;
-if (!opts.projectOnly && ["all", "claude"].includes(opts.sessionAgent)) {
+if (!opts.projectOnly) {
   const levers = await import("../src/levers.mjs");
   formatAdvice = levers.formatAdvice;
   advice = levers.adviseFromLogs({
     homeDir: opts.homeDir,
+    agent: opts.sessionAgent,
     claudeProjectsDir: opts.claudeProjectsDir,
+    codexSessionsDir: opts.codexSessionsDir,
+    opencodeDir: opts.opencodeDir,
     scan: result,
   });
 }

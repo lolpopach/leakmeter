@@ -4,7 +4,7 @@
 
 # Leakmeter
 
-**See which habits use up your Claude Code limits, ranked from your own logs, and fix them.**
+**See which habits use up your coding agent's limits, ranked from your own logs, and fix them.**
 
 [![npm](https://img.shields.io/npm/v/leakmeter?color=D9412B)](https://www.npmjs.com/package/leakmeter)
 [![CI](https://github.com/lolpopach/leakmeter/actions/workflows/ci.yml/badge.svg)](https://github.com/lolpopach/leakmeter/actions/workflows/ci.yml)
@@ -23,7 +23,7 @@ Claude Code shows the cache hit rate of your main conversation. It leaves out yo
 
 - **Local only.** No uploads, no telemetry, no runtime dependencies.
 - **Asks first.** You can see a diff before each change, and undo it with one command.
-- **Works with** Claude Code, Codex CLI and OpenCode. The savings ranking is Claude Code only.
+- **Works with** Claude Code, Codex CLI and OpenCode. If you use more than one, the savings ranking covers them together.
 
 ## Quick start
 
@@ -33,7 +33,7 @@ Needs Node.js 22 or newer. Try it without installing:
 npx leakmeter
 ```
 
-It reads your last 30 days of Claude Code logs on your machine and shows what would have saved the most. Made-up demo data:
+It reads your last 30 days of logs on your machine and shows what would have saved the most. Made-up demo data:
 
 ```text
 What would save you the most, on the same model
@@ -67,7 +67,7 @@ leakmeter init
 leakmeter
 ```
 
-Replays your last 30 days of Claude Code logs and ranks what would have saved the most without changing your model: compacting before long breaks, a smaller auto-compact window, `/clear` for new topics, unused MCP servers. Changes that can affect answers, such as using Sonnet for some of the work, are listed apart. Hide any advice you don't want with `leakmeter --hide model`. The percentages are estimates from your own logs, so they differ from person to person. If nothing would save much, it says so.
+Replays your last 30 days of Claude Code, Codex and OpenCode logs and ranks what would have saved the most without changing your model: compacting before long breaks, a smaller auto-compact window for each agent, a fresh start for new topics, unused MCP servers. Changes that can affect answers, such as using Sonnet for some of the work, are listed apart. Hide any advice you don't want with `leakmeter --hide model`. The percentages are estimates from your own logs, so they differ from person to person. If nothing would save much, it says so.
 
 ### Watch your cache live
 

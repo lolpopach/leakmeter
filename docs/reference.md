@@ -74,21 +74,24 @@ Unknown or contradictory options stop the command with exit code 2 before anythi
 
 ### Savings ranking
 
-`leakmeter` shows the top three and `leakmeter fix` shows all of them. Claude Code logs only. It needs 100 requests in the last 30 days.
+`leakmeter` shows the top three and `leakmeter fix` shows all of them. It reads Claude Code, Codex and OpenCode logs, and names any agent it leaves out for having fewer than 100 requests in the last 30 days. `--agent codex` looks at one agent only.
 
-Each percentage comes from replaying your real requests with one habit changed, at API prices. With nothing changed, the replay gives exactly the audited cost.
+Each percentage comes from replaying your real requests with one habit changed, at API prices. With nothing changed, the replay of Claude Code logs gives exactly the audited cost.
 
 | Suggestion | What the replay assumes |
 | :-- | :-- |
 | Half of your Opus work with Sonnet | The same number of tokens at Sonnet prices, chosen when a conversation starts: switching midway rebuilds the cache. It does not measure quality |
 | Compact before breaks over an hour | You do it every time the conversation is over 120k tokens |
 | Compact automatically | At 300k tokens, or 200k if that saves at least 5 points more |
-| `/clear` when you come back | Half of your returns are new topics |
+| `/clear` or `/new` when you come back | Half of your returns are new topics |
 | Turn off unused MCP servers | Servers with no call in 30 days, with estimated tool sizes |
 | Call the advisor half as often | Half of the recorded advisor cost |
 
 - The size of a conversation after compacting comes from your own compactions. With fewer than three, it is a typical first request plus 45k tokens. Every compaction also pays for a 5k-token summary and 20k tokens of reading files again.
-- The rows overlap, so they do not add up. `leakmeter fix` also replays the ones that keep your model and advisor together, without `/clear`.
+- The rows overlap, so they do not add up. `leakmeter fix` also replays the ones that keep your model and advisor together, without the fresh starts.
+- With several agents, percentages are of their total cost. Each agent gets its own auto-compact row, because each has its own setting: `fix -i` for Claude Code, `model_auto_compact_token_limit` in `~/.codex/config.toml`, `compaction.buffer` in `opencode.json`. Leakmeter does not edit the last two.
+- Unused MCP servers, the advisor, effort and the before/after comparison are Claude Code only.
+- Requests to models without an official price are left out and counted. Codex and OpenCode compactions are recognised by a lasting drop in conversation size.
 - Sonnet, the advisor and effort can change the answers you get, so they are listed apart under "Only if you want to".
 - `--hide <names>` stops showing advice for good: `model`, `breaks`, `window`, `clear`, `mcp`, `advisor`, `effort`. Hidden advice is not offered in `fix -i` either. `--hide none` shows everything again. The choice is stored in `~/.config/leakmeter`.
 - Subscriptions: Anthropic does not publish how limits are weighted, so your limits may move differently.

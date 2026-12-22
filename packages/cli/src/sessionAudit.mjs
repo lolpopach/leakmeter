@@ -1093,7 +1093,6 @@ function readCodexTurns({ codexSessionsDir, cutoffMs, nowMs, filterCwd }) {
     try {
       const stat = fs.statSync(filePath);
       if (stat.mtimeMs < cutoffMs - 86_400_000) {
-        noteLogMs(stat.mtimeMs);
         continue;
       }
       filesScanned++;
@@ -1200,7 +1199,12 @@ function readCodexTurns({ codexSessionsDir, cutoffMs, nowMs, filterCwd }) {
             totalInput,
             Math.max(0, Number(last.cached_input_tokens ?? 0) || 0),
           );
-          const uncachedInput = Math.max(0, totalInput - cacheRead);
+          // Part of input_tokens, like the cached ones (newer Codex versions only).
+          const cacheWrite = Math.min(
+            totalInput - cacheRead,
+            Math.max(0, Number(last.cache_write_input_tokens ?? 0) || 0),
+          );
+          const uncachedInput = totalInput - cacheRead - cacheWrite;
           const output = Math.max(0, Number(last.output_tokens ?? 0) || 0);
           const weight = totalInput + output;
           if (weight === 0) return;
@@ -1217,7 +1221,7 @@ function readCodexTurns({ codexSessionsDir, cutoffMs, nowMs, filterCwd }) {
             provider: normalizeProviderName(currentProvider, currentModel),
             uncachedInput,
             cacheRead,
-            cacheWrite: 0,
+            cacheWrite,
             cacheWriteTtl: null,
             eph5m: 0,
             eph1h: 0,
@@ -1385,8 +1389,8 @@ function readOpenCodeLegacyJsonDir(dataDir, { cutoffMs, nowMs, turns, filterCand
           typeof obj.parentID === "string" && obj.parentID.startsWith("ses_");
         const isChildSession =
           sessionParents.has(sessionId) || msgParentIsSession;
-        const model = String(obj.modelID ?? "unknown-model");
-        const provider = normalizeProviderName(obj.providerID, model);
+        const model = String(obj.modelID ?? obj.model?.id ?? "unknown-model");
+        const provider = normalizeProviderName(obj.providerID ?? obj.model?.providerID, model);
 
         turns.push({
           agent: "opencode",
@@ -1453,16 +1457,12 @@ function readOpenCodeSqliteDb(dbPath, { cutoffMs, nowMs, turns, filterCandidates
         .map((r) => r.name),
     );
 
-    const sessionTable = tables.has("session_v2")
-      ? "session_v2"
-      : tables.has("session")
-        ? "session"
-        : null;
-    const messageTable = tables.has("session_message")
-      ? "session_message"
-      : tables.has("message")
-        ? "message"
-        : null;
+    // A half-upgraded database can hold the new tables while they are still empty.
+    const isNew =
+      tables.has("session_message") &&
+      (!tables.has("message") || Boolean(db.prepare("SELECT 1 FROM session_message LIMIT 1").get()));
+    const messageTable = isNew ? "session_message" : tables.has("message") ? "message" : null;
+    const sessionTable = (isNew ? ["session_v2", "session"] : ["session", "session_v2"]).find((t) => tables.has(t)) ?? null;
 
     if (!messageTable) {
       return { filesScanned: 1, totalBytesScanned, sqliteSkipped: false };
@@ -1577,8 +1577,8 @@ function readOpenCodeSqliteDb(dbPath, { cutoffMs, nowMs, turns, filterCandidates
         typeof obj.parentID === "string" && obj.parentID.startsWith("ses_");
       const isChildSession =
         sessionParents.has(sessionId) || msgParentIsSession;
-      const model = String(obj.modelID ?? "unknown-model");
-      const provider = normalizeProviderName(obj.providerID, model);
+      const model = String(obj.modelID ?? obj.model?.id ?? "unknown-model");
+      const provider = normalizeProviderName(obj.providerID ?? obj.model?.providerID, model);
 
       turns.push({
         agent: "opencode",
@@ -2236,6 +2236,15 @@ export function aggregateNormalizedTurns(turns, meta = {}) {
  * Constant-memory streaming JSONL usage aggregator for Claude Code.
  * Reads ONLY numeric usage metadata and booleans — 0 bytes of prompt text are ever retained or emitted.
  */
+/** Numeric per-request history (no text) of Codex and OpenCode, for simulations. */
+export function readOtherAgentTurns({ days = 30, nowMs = Date.now(), homeDir = os.homedir(), codexSessionsDir, opencodeDir } = {}) {
+  const cutoffMs = nowMs - days * 86_400_000;
+  return [
+    ...readCodexTurns({ codexSessionsDir: codexSessionsDir ?? path.join(homeDir, ".codex", "sessions"), cutoffMs, nowMs }).turns,
+    ...readOpenCodeTurns({ opencodeDir, homeDir, cutoffMs, nowMs }).turns,
+  ];
+}
+
 /** Numeric per-request history (no text) for simulations. Same reader and cache as the audits. */
 export function readClaudeHistory({ days = 30, nowMs = Date.now(), homeDir = os.homedir(), claudeProjectsDir, parseCacheDir } = {}) {
   const r = readClaudeTurns({

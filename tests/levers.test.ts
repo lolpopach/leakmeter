@@ -13,7 +13,8 @@ import {
   replay,
 } from "../packages/cli/src/levers.mjs";
 import { applyRemediationPlan, buildRemediationPlan, undoGlobalFixes } from "../packages/cli/src/remediate.mjs";
-import { auditClaudeSessions, readClaudeHistory } from "../packages/cli/src/sessionAudit.mjs";
+import { resolveModelRate } from "../packages/cli/src/pricing.mjs";
+import { auditClaudeSessions, readClaudeHistory, readOtherAgentTurns } from "../packages/cli/src/sessionAudit.mjs";
 
 const NOW = Date.now();
 const MIN = 60_000;
@@ -111,7 +112,7 @@ describe("savings ranking", () => {
   it("says so when there is too little history, or none", () => {
     expect(rankLevers({ turns: [] }).status).toBe("not_enough_data");
     const few = adviseFromLogs({ homeDir: home([{ minute: 1, read: 0, write: 9_000 }]), nowMs: NOW });
-    expect(formatAdvice(few)).toContain("Not enough Claude Code history");
+    expect(formatAdvice(few)).toContain("Not enough history");
   });
 });
 
@@ -204,6 +205,101 @@ describe("advice that fits the user", () => {
 
     expect(scan("--hide", "none")).toContain("Sonnet");
     expect(() => scan("--hide", "modle")).toThrow();
+  });
+});
+
+describe("several agents", () => {
+  /** Adds a Codex conversation that grows to 390k and pauses once for two hours. */
+  function withCodex(dir: string, { model = "gpt-5.6-sol", count = 130, logWrites = true } = {}) {
+    const folder = path.join(dir, ".codex/sessions/2026/12/10");
+    fs.mkdirSync(folder, { recursive: true });
+    const start = NOW - 10 * 86_400_000;
+    let total = 0;
+    const lines = Array.from({ length: count }, (_, i) => {
+      const input = (i + 1) * 3_000;
+      const cached = i === 80 ? 0 : i * 3_000;
+      total += input;
+      const usage = { input_tokens: input, cached_input_tokens: cached, cache_write_input_tokens: logWrites ? input - cached : 0, output_tokens: 200 };
+      return {
+        type: "event_msg",
+        timestamp: new Date(start + (i + (i >= 80 ? 120 : 0)) * MIN).toISOString(),
+        payload: { type: "token_count", info: { last_token_usage: usage, total_token_usage: { input_tokens: total } } },
+      };
+    });
+    const head = [
+      { type: "session_meta", payload: { id: "cx", cwd: "/work/app", model_provider: "openai" } },
+      { type: "turn_context", payload: { model } },
+    ];
+    fs.writeFileSync(path.join(folder, "rollout-1.jsonl"), [...head, ...lines].map((l) => JSON.stringify(l)).join("\n") + "\n");
+    return dir;
+  }
+
+  it("ranks Claude Code and Codex together, with the right step for each", () => {
+    const advice = adviseFromLogs({ homeDir: withCodex(home(longConversation())), nowMs: NOW });
+    expect(advice.agents.map((a) => a.agent).sort()).toEqual(["claude", "codex"]);
+    expect(advice.agents.reduce((n, a) => n + a.sharePct, 0)).toBe(100);
+    const text = formatAdvice(advice, { max: 9 });
+    expect(text).toMatch(/Cost by agent: .*Claude Code \d+%/);
+    expect(text).toMatch(/tokens in Claude Code/);
+    expect(text).toContain("/clear or /new");
+  });
+
+  it("works for someone who only uses Codex, and respects a limit they already set", () => {
+    const dir = withCodex(home([]));
+    const text = () => formatAdvice(adviseFromLogs({ homeDir: dir, nowMs: NOW }), { max: 9 });
+    expect(text()).toContain("model_auto_compact_token_limit = 200000");
+    expect(text()).not.toMatch(/\/clear|fix -i|Sonnet/);
+    fs.writeFileSync(path.join(dir, ".codex/config.toml"), 'model = "x"\nmodel_auto_compact_token_limit = 200_000\n[tui]\n');
+    expect(text()).not.toContain("Compact automatically");
+  });
+
+  it("says per agent how much history is missing", () => {
+    const text = formatAdvice(adviseFromLogs({ homeDir: withCodex(home(longConversation().slice(0, 80)), { count: 70 }), nowMs: NOW }));
+    expect(text).toContain("Claude Code 80, Codex 70; needs 100 from one agent");
+  });
+
+  it("removes rebuilt history from plain input when the agent does not log cache writes", () => {
+    const turns = readOtherAgentTurns({ homeDir: withCodex(home([]), { logWrites: false }), nowMs: NOW });
+    const cold = { ...turns[80], cacheRead: 40_000, uncachedInput: 200_000 };
+    const history = prepareHistory({ turns: [cold] });
+    const rate = resolveModelRate(cold.model, 240_000);
+    expect(replay(history) - replay(history, { startupCut: 150_000 })).toBeCloseTo((150_000 * rate.inputPerM) / 1e6, 6);
+  });
+
+  it("reads the current OpenCode database, where the model is an object", () => {
+    const dir = home([]);
+    const oc = path.join(dir, ".local/share/opencode");
+    fs.mkdirSync(oc, { recursive: true });
+    const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+    const db = new DatabaseSync(path.join(oc, "opencode.db"));
+    db.exec("CREATE TABLE session (id TEXT, parent_id TEXT, directory TEXT); INSERT INTO session VALUES ('s', 'parent', '/work/old'); CREATE TABLE session_v2 (id TEXT, parent_id TEXT, directory TEXT); CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT); CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT)");
+    const created = NOW - 5 * 86_400_000;
+    const tokens = (i: number) => ({ input: 5, output: 200, reasoning: 0, cache: { read: i * 3_000, write: 3_000 } });
+    const model = { id: "claude-opus-5-6", providerID: "anthropic" };
+    const old = db.prepare("INSERT INTO message VALUES (?, 's', ?, ?)");
+    old.run("old", created, JSON.stringify({ role: "assistant", modelID: model.id, providerID: "anthropic", tokens: tokens(1) }));
+    // The new tables are still empty.
+    expect(readOtherAgentTurns({ homeDir: dir, nowMs: NOW })).toMatchObject([{ isSidechain: true, cwd: "/work/old" }]);
+    db.exec("INSERT INTO session_v2 VALUES ('s', NULL, '/work/new')");
+    const add = db.prepare("INSERT INTO session_message VALUES (?, 's', 'assistant', ?, ?, ?)");
+    for (let i = 0; i < 130; i++) add.run(`m${i}`, i, created + i * MIN, JSON.stringify({ model, tokens: tokens(i), time: { created: created + i * MIN } }));
+    db.close();
+
+    const advice = adviseFromLogs({ homeDir: dir, nowMs: NOW });
+    expect(advice).toMatchObject({ status: "ok", unpriced: 0, agents: [{ agent: "opencode", requests: 130, sharePct: 100 }] });
+    expect(formatAdvice(advice, { max: 9 })).toContain("minus 200000 (800000 for a 1M model)");
+  });
+
+  it("counts Codex cache writes at the write price, and leaves unknown prices out", () => {
+    const turns = readOtherAgentTurns({ homeDir: withCodex(home([])), nowMs: NOW });
+    expect(turns[1]).toMatchObject({ uncachedInput: 0, cacheRead: 3_000, cacheWrite: 3_000 });
+    const rate = resolveModelRate("gpt-5.6-sol", 6_000);
+    const usd = replay(prepareHistory({ turns: [turns[1]] }));
+    expect(usd).toBeCloseTo((3_000 * rate.inputPerM * (rate.cacheReadMult + 1.25) + 200 * rate.outputPerM) / 1e6, 10);
+
+    const unknown = adviseFromLogs({ homeDir: withCodex(home([]), { model: "gpt-5-codex" }), nowMs: NOW });
+    expect(unknown).toMatchObject({ status: "not_enough_data", unpriced: 130 });
+    expect(formatAdvice(unknown)).toContain("no official price");
   });
 });
 

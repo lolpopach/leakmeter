@@ -1,6 +1,6 @@
 # Leakmeter
 
-**See which habits use up your Claude Code limits, ranked from your own logs, and fix them.** Works with Claude Code, Codex CLI and OpenCode. The savings ranking is Claude Code only.
+**See which habits use up your coding agent's limits, ranked from your own logs, and fix them.** Works with Claude Code, Codex CLI and OpenCode. If you use more than one, the savings ranking covers them together.
 
 ```text
 5h 42% ↺2:10 · Cache 94% · Sub 48% (n=18) ⚠ · Miss 2 tools · TTL 47:11 → fix
@@ -19,7 +19,7 @@ Needs Node.js 22 or newer. Try it without installing:
 npx leakmeter
 ```
 
-It reads your last 30 days of Claude Code logs on your machine and shows what would have saved the most. Made-up demo data:
+It reads your last 30 days of logs on your machine and shows what would have saved the most. Made-up demo data:
 
 ```text
 What would save you the most, on the same model
